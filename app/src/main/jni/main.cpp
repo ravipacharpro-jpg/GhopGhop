@@ -2724,7 +2724,7 @@ void RunMemoryFeatures()
         {
             float XHitEffectSize = ((float)XEffectSizez * 30.0f);
             auto &IconList = AHUD->HitPerform.IconList;
-            if (Tools::IsPtrValid(IconList.Data))
+            if (IconList.Num() > 0 && Tools::IsPtrValid(&IconList[0]))
             {
                 for (int i = 0; i < IconList.Num() && i < 4; i++)
                     IconList[i].Offset = XHitEffectSize;
