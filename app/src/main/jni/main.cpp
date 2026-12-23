@@ -3170,7 +3170,7 @@ void RunMemoryFeatures()
             {
                 if (isObjectInvalid(Actor) || !bioCls || !Actor->IsA(bioCls))
                     continue;
-                auto BioMove = ((ABioVehicleBase *)Actor)->GetBioVehicleMovement();
+                auto BioMove = ((ABioVehicleBase *)Actor)->VehicleMovement;
                 if (Tools::IsPtrValid(BioMove) && !isObjectInvalid(BioMove))
                 {
                     uint8_t *flags = (uint8_t *)((uintptr_t)BioMove + 0x13B6);
