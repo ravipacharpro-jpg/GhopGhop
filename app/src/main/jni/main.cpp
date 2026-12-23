@@ -2525,8 +2525,8 @@ ImGui::EndChild();
                                                 OBFUSCATE("IN MATCH"), OBFUSCATE("NONE"));
                                 const char *aimModesDbg[] = {"Off", "Silent Aim", "Bullet Tracking", "Silent Aim v3", "Aimbot Camera"};
                                 const char *curModeName = (AimMode >= 0 && AimMode <= 4) ? aimModesDbg[AimMode] : "Unknown";
-                                ImGui::Text(OBFUSCATE("AimBot: %s | Mode: %s | FOV: %.0f | 360: %s | FakeFix: %s"),
-                                            AimEnable ? "ON" : "OFF", curModeName, FOV,
+                                ImGui::Text(OBFUSCATE("AimBot: %s | Mode: %s | FOV: %d (%s) | 360: %s | FakeFix: %s"),
+                                            AimEnable ? "ON" : "OFF", curModeName, AimFovValue, AimFov ? "ON" : "OFF",
                                             BypassFovLimit ? "ON" : "OFF", FixFakeDamage ? "ON" : "OFF");
 
                                 ImGui::Spacing();
