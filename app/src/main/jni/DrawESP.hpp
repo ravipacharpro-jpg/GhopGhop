@@ -22,48 +22,41 @@ blinkState = !blinkState;
 		if (ImGui::Begin(OBFUSCATE("###Gameinformation"), 0, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize))
 		{
 			auto GWorld = GetWorld();
-	        UNetDriver *NetDriver = GWorld ? GWorld->NetDriver : nullptr;
+			UNetDriver *NetDriver = GWorld ? GWorld->NetDriver : nullptr;
 
 			ImGui::Text(OBFUSCATE("Game Information"));
 			ImGui::Separator();
-			
-			if (GWorld)
+
+			if (GWorld && NetDriver)
 			{
-				if (NetDriver)
-				{
-					Textt4 = oxorany("Travelled distance: ");
-					Textt5 = oxorany("m (");
-					Textt6 = oxorany("m/s)");
-					Textt3 = oxorany(" team, real players: ");
-					Textt2 = oxorany(" players alive with ");
-					stringstream format2stream2;
-					stringstream forma2stream;
-					format2stream2 << std::fixed << std::setprecision(2) << GameInfovelocity;
-					string format2str2 = format2stream2.str();
-					forma2stream << std::fixed << std::setprecision(0) << DistanceTravelled;
-					string format2str2g = forma2stream.str();
-					string Textt = to_string((int)alivePlayerNum) + Textt2 + to_string((int)aliveTeamNum) + Textt3 + to_string((int)OnlinePlayer);
-					string Textttt = Textt4 + forma2stream.str() + Textt5 + format2stream2.str() + Textt6;
-					ImGui::Text((Textt).c_str());
-					ImGui::Text((Textttt).c_str());
-					ImGui::Separator();
-					ImGui::Text(isMatchFinish.c_str());
-					ImGui::SameLine();
-                    ImGuiIO &io = ImGui::GetIO();
-        (void)io;
-					char fpsText[64];
-                    sprintf(fpsText, oxorany(" FPS %.2f"), io.Framerate);
-                    ImGui::Text(OBFUSCATE("%s"), fpsText);
-                    	
-					ImGui::End();
-				}
-				else
-				{
-					ImGui::Text(OBFUSCATE("Not in match."));
-					DistanceTravelled = 0;
-				}
+				Textt4 = oxorany("Travelled distance: ");
+				Textt5 = oxorany("m (");
+				Textt6 = oxorany("m/s)");
+				Textt3 = oxorany(" team, real players: ");
+				Textt2 = oxorany(" players alive with ");
+				stringstream format2stream2;
+				stringstream forma2stream;
+				format2stream2 << std::fixed << std::setprecision(2) << GameInfovelocity;
+				forma2stream << std::fixed << std::setprecision(0) << DistanceTravelled;
+				string Textt = to_string((int)alivePlayerNum) + Textt2 + to_string((int)aliveTeamNum) + Textt3 + to_string((int)OnlinePlayer);
+				string Textttt = Textt4 + forma2stream.str() + Textt5 + format2stream2.str() + Textt6;
+				ImGui::Text((Textt).c_str());
+				ImGui::Text((Textttt).c_str());
+				ImGui::Separator();
+				ImGui::Text(isMatchFinish.c_str());
+				ImGui::SameLine();
+				ImGuiIO &io = ImGui::GetIO();
+				char fpsText[64];
+				sprintf(fpsText, oxorany(" FPS %.2f"), io.Framerate);
+				ImGui::Text(OBFUSCATE("%s"), fpsText);
+			}
+			else
+			{
+				ImGui::Text(OBFUSCATE("Not in match."));
+				DistanceTravelled = 0;
 			}
 		}
+		ImGui::End();
 		ImGui::PopStyleColor();
 		ImGui::PopStyleVar();
 	}
@@ -71,12 +64,11 @@ blinkState = !blinkState;
 }
 void *GameInformation(void *)
 {
-	int time = 100;
 	vector<float> avgVelo;
-	float v1 = 0;
-	float v2 = 0;
 	while (true)
 	{
+		int tickMs = (UpdateTickValue >= 16) ? UpdateTickValue : 100;
+		bool slept = false;
 		if (GameInfo)
 		{
 			auto GWorld = GetWorld();
@@ -85,38 +77,40 @@ void *GameInformation(void *)
 				UNetDriver *NetDriver = GWorld->NetDriver;
 				if (NetDriver)
 				{
-					if (g_PlayerCharacter && g_PlayerCharacter->RootComponent)
+					if (g_PlayerCharacter && Tools::IsPtrValid(g_PlayerCharacter->RootComponent))
 					{
 						auto rootc = g_PlayerCharacter->RootComponent;
-						// FVector PlayerPos =
 						FVector Pi = rootc->RelativeLocation;
 						Pi.Z = 0;
-						std::this_thread::sleep_for(std::chrono::milliseconds(UpdateTickValue));
-						FVector Pf = rootc->RelativeLocation;
-						Pf.Z = 0;
+						std::this_thread::sleep_for(std::chrono::milliseconds(tickMs));
+						slept = true;
+						if (g_PlayerCharacter && Tools::IsPtrValid(g_PlayerCharacter->RootComponent))
+						{
+							FVector Pf = g_PlayerCharacter->RootComponent->RelativeLocation;
+							Pf.Z = 0;
 
-						float displacement = ((GetDistVec(Pf, Pi)) / 100); // metre
-						float velocity = ((displacement * 1000) / time);   // m/s
-						DistanceTravelled += displacement;
-						if (avgVelo.size() < 5)
-						{
-							avgVelo.push_back(velocity);
+							float displacement = ((GetDistVec(Pf, Pi)) / 100); // metre
+							float velocity = ((displacement * 1000) / (float)tickMs); // m/s
+							DistanceTravelled += displacement;
+							if (avgVelo.size() < 5)
+							{
+								avgVelo.push_back(velocity);
+							}
+							else
+							{
+								double maxii = *max_element(avgVelo.begin(), avgVelo.end());
+								GameInfovelocity = maxii;
+								avgVelo.clear();
+							}
+							GameInfovelocity = velocity;
 						}
-						else
-						{
-							double maxii = *max_element(avgVelo.begin(), avgVelo.end());
-							GameInfovelocity = maxii;
-							avgVelo.clear();
-						}
-						GameInfovelocity = velocity;
 					}
 				}
-				else
-				{
-					std::this_thread::sleep_for(std::chrono::milliseconds(UpdateTickValue));
-					g_PlayerCharacter = NULL;
-				}
 			}
+		}
+		if (!slept)
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(tickMs));
 		}
 	}
 }
@@ -1330,6 +1324,7 @@ DrawBorderString(
 					ImGui::Text(OBFUSCATE("  BOTS: %d "), totalBots);
 					ImGui::SameLine();
 					ImGui::Text(OBFUSCATE(" PLAYERS: %d "), totalEnemies);
+					ImGui::End();
 				} else {
 						auto Flags69 = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoTitleBar;
 					ImVec2 center = ImGui::GetMainViewport()->GetCenter();
@@ -1379,6 +1374,7 @@ DrawBorderString(
 					ImGui::Text(OBFUSCATE("       Players: %d  "), totalEnemies);
 					ImGui::SameLine();
 					ImGui::Text(OBFUSCATE(" Bots: %d       "), totalBots);
+					ImGui::End();
 				} else {
 						auto Flags69 = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoTitleBar;
 					ImVec2 center = ImGui::GetMainViewport()->GetCenter();

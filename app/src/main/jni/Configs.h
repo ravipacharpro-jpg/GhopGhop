@@ -218,7 +218,7 @@ void SaveConfig()
     ini.SetDoubleValue("Memory", "Slow Mode", SlowMode);
     ini.SetDoubleValue("Memory", "Ipad View Value", IpadViewValue);
     ini.SetDoubleValue("Memory", "Instant Hit Value", InstantHitValue);
-    ini.SetDoubleValue("Memory", "Fly Car Value", FlyPlayerValue);
+    ini.SetDoubleValue("Memory", "Fly Car Value", FlyCarValue);
     ini.SetDoubleValue("Memory", "Magic Bullet Value", MagicValue);
     ini.SetDoubleValue("Memory", "Fly Player Value", FlyPlayerValue);
     ini.SetDoubleValue("Memory", "Spin Player Value", SpinPlayerValue);
@@ -554,7 +554,7 @@ void UnloadConfig()
     FastRunV5Mode = 1;
     FastRunV5Value = 0.000f;
     FastRunV5Value2 = 25.725f;
-    FastShootValue = 0.100f;
+    FastShootValue = 0;
     FastRunV4Value = 0.100f;
     FastRunV4Value2 = 23.100f;
     FastRunV2Value;

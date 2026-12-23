@@ -2161,7 +2161,12 @@ ImGui::EndChild();
                             if (Settingstab == 0)
                             {
                             ImGui::PushItemWidth(248);
-                            ImGui::Button(OBFUSCATE("Unload Hack"), {663, 47.f});                
+                            if (ImGui::Button(OBFUSCATE("Unload Hack"), {663, 47.f}))
+                            {
+                                UnloadConfig();
+                                UnloadNotification = true;
+                                ShowMenu = false;
+                            }
                             ImGui::Separator();                            
                             ImGui::SliderInt(OBFUSCATE("Update Tick"), &UpdateTickValue, 0.f, 500.f);
                             ImGui::SameLine();
@@ -2216,7 +2221,11 @@ ImGui::EndChild();
                             ImGui::PushItemWidth(607);
                             ImGui::InputTextWithHint(OBFUSCATE("##savekey"), (OBFUSCATE(ICON_FA_FILE_CODE"Config Name")), savegey, IM_ARRAYSIZE(savegey));
                             ImGui::SameLine();
-                            ImGui::Button(OBFUSCATE(" Save "), {0.f, 30.f});
+                            if (ImGui::Button(OBFUSCATE(" Save "), {0.f, 30.f}))
+                            {
+                                SaveConfig();
+                                SaveNotification = true;
+                            }
                             ImGui::EndChild();
                         }
 
@@ -2806,7 +2815,7 @@ void RunMemoryFeatures()
                         ShootWeaponEntityComp->ShootInterval = s_origShootInterval;
                     }
 
-                    if (FastScope || ScopeFov)
+                    if (FastScope)
                     {
                         s_fastScopeWasOn = true;
                         ShootWeaponEntityComp->WeaponAimInTime = 7000.f;
@@ -2969,7 +2978,11 @@ void RunMemoryFeatures()
         }
     }
 
-    if (MagicBullet)
+    static bool s_magicWasOn = false;
+    static uintptr_t s_magicBoxElems = 0;
+    static float s_origMagicY = 0.f;
+    static float s_origMagicZ = 0.f;
+    if (MagicBullet || s_magicWasOn)
     {
         uintptr_t Mesh = *(uintptr_t *)((uintptr_t)g_PlayerCharacter + Magic::Mesh_offset);
         if (Tools::IsPtrValid((void *)Mesh))
@@ -2991,8 +3004,24 @@ void RunMemoryFeatures()
                             int32_t BoxCount = *(int32_t *)(SkeletalBodySetup + Magic::BoxElems_Offset + sizeof(uintptr_t));
                             if (Tools::IsPtrValid((void *)BoxElems) && BoxCount > 0)
                             {
-                                *(float *)(BoxElems + Magic::Ypos) = MagicValue;
-                                *(float *)(BoxElems + Magic::Zpos) = MagicValue;
+                                if (s_magicBoxElems != BoxElems)
+                                {
+                                    s_magicBoxElems = BoxElems;
+                                    s_origMagicY = *(float *)(BoxElems + Magic::Ypos);
+                                    s_origMagicZ = *(float *)(BoxElems + Magic::Zpos);
+                                }
+                                if (MagicBullet)
+                                {
+                                    s_magicWasOn = true;
+                                    *(float *)(BoxElems + Magic::Ypos) = (float)MagicValue;
+                                    *(float *)(BoxElems + Magic::Zpos) = (float)MagicValue;
+                                }
+                                else if (s_magicWasOn)
+                                {
+                                    s_magicWasOn = false;
+                                    *(float *)(BoxElems + Magic::Ypos) = s_origMagicY;
+                                    *(float *)(BoxElems + Magic::Zpos) = s_origMagicZ;
+                                }
                             }
                         }
                     }
