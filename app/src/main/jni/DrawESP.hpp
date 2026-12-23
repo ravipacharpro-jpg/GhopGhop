@@ -175,18 +175,41 @@ if (CheckAccess && CheckAccess2 == 1)
 				g_PlayerController = localController;
 				g_PlayerCharacter = localPlayer;
 			
-			if (BypassFovLimit)	
-           	 {
-       		if (localPlayer->PartHitComponent)
+			static UPartHitComponent *s_cachedPartHitComp = nullptr;
+			static std::vector<float> s_origHitAngles;
+			static bool s_bypassFovWasOn = false;
+			if (!isObjectInvalid(localPlayer->PartHitComponent))
+			{
+				auto &angles = localPlayer->PartHitComponent->ConfigCollisionDistSqAngles;
+				if (s_cachedPartHitComp != localPlayer->PartHitComponent)
 				{
-					auto ConfigCollisionDistSqAngles = localPlayer->PartHitComponent->ConfigCollisionDistSqAngles;
-					for (int j = 0; j < ConfigCollisionDistSqAngles.Num(); j++)
+					s_cachedPartHitComp = localPlayer->PartHitComponent;
+					s_origHitAngles.clear();
+					if (angles.Num() > 0 && Tools::IsPtrValid(&angles[0]))
 					{
-						ConfigCollisionDistSqAngles[j].Angle = 180.0f;
+						for (int j = 0; j < angles.Num(); j++)
+							s_origHitAngles.push_back(angles[j].Angle);
 					}
-					localPlayer->PartHitComponent->ConfigCollisionDistSqAngles = ConfigCollisionDistSqAngles;
-				  }             
-                }
+				}
+				if (BypassFovLimit)
+				{
+					s_bypassFovWasOn = true;
+					if (angles.Num() > 0 && Tools::IsPtrValid(&angles[0]))
+					{
+						for (int j = 0; j < angles.Num(); j++)
+							angles[j].Angle = 180.0f;
+					}
+				}
+				else if (s_bypassFovWasOn)
+				{
+					s_bypassFovWasOn = false;
+					if (angles.Num() > 0 && Tools::IsPtrValid(&angles[0]))
+					{
+						for (int j = 0; j < angles.Num() && j < (int)s_origHitAngles.size(); j++)
+							angles[j].Angle = s_origHitAngles[j];
+					}
+				}
+			}
                 
 					
 						
@@ -525,23 +548,6 @@ if (CheckAccess && CheckAccess2 == 1)
 						 }					  
                          }
                          }
-                         
-	
-												
-						if (MethodAimLine)
-						{												
-							ASTExtraPlayerCharacter *Target = GetBestLineTarget();
-
-							if (Target && !Target->IsInvincible)
-							{
-								FVector lAnklePos = Target->GetBonePos("foot_l", {});
-								ImVec2 lAnklePosSC;
-								if (W2S(lAnklePos, (FVector2D *)&lAnklePosSC))
-								{
-				draw->AddLine(lAnklePosSC, {glWidth / 2, FromCenterAimLine ? glHeight / 2 : glHeight / 1}, ImColor(Settings::ESP::Color::Aimline[0], Settings::ESP::Color::Aimline[1], Settings::ESP::Color::Aimline[2], Settings::ESP::Color::Aimline[3]), Settings::ESP::Size::Aimline);
-								}
-							}
-						}						
 
 
 						
@@ -1233,6 +1239,23 @@ DrawBorderString(
 					}
 					
 				} // Actor Finish
+
+			if (MethodAimLine)
+			{
+				ASTExtraPlayerCharacter *Target = GetBestLineTarget();
+				if (!isObjectInvalid(Target) && !Target->IsInvincible && Tools::IsPtrValid(Target->RootComponent))
+				{
+					FVector aimBonePos = Target->GetBonePos("Head", {});
+					if (!IsValidVector(aimBonePos) || (aimBonePos.X == 0.f && aimBonePos.Y == 0.f && aimBonePos.Z == 0.f))
+						aimBonePos = Target->K2_GetActorLocation() + FVector{0.f, 0.f, 60.f};
+					aimBonePos.Z += (float)MethodAimPostitionZ;
+					ImVec2 aimBonePosSC;
+					if (W2S(aimBonePos, (FVector2D *)&aimBonePosSC))
+					{
+						draw->AddLine(aimBonePosSC, {glWidth / 2.f, FromCenterAimLine ? glHeight / 2.f : (float)glHeight}, ImColor(Settings::ESP::Color::Aimline[0], Settings::ESP::Color::Aimline[1], Settings::ESP::Color::Aimline[2], Settings::ESP::Color::Aimline[3]), Settings::ESP::Size::Aimline);
+					}
+				}
+			}
 
 
 

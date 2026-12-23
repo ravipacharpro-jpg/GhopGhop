@@ -152,6 +152,7 @@ void SaveConfig()
     ini.SetBoolValue("Aim", "Vis Check", VisCheck);
     ini.SetBoolValue("Aim", "Ignore Knocked", IgnoreKnocked);
     ini.SetBoolValue("Aim", "Ignore Bot", IgnoreBot);
+    ini.SetBoolValue("Aim", "Target Training Dummies", TargetTrainingDummies);
     ini.SetBoolValue("Aim", "Silent Fake Fix", SilentAimFix);
     ini.SetBoolValue("Aim", "Aim Enable", AimEnable);
     ini.SetBoolValue("Aim", "From Center Aim Line", FromCenterAimLine);
@@ -268,6 +269,7 @@ void LoadConfig()
     VisCheck = ini.GetBoolValue("Aim", "Vis Check", false);
     IgnoreKnocked = ini.GetBoolValue("Aim", "Ignore Knocked", false);
     IgnoreBot = ini.GetBoolValue("Aim", "Ignore Bot", false);
+    TargetTrainingDummies = ini.GetBoolValue("Aim", "Target Training Dummies", true);
     SilentAimFix = ini.GetBoolValue("Aim", "Silent Fake Fix", false);
     MethodAimLine = ini.GetBoolValue("Aim", "Aim Line", false);
     BypassFovLimit = ini.GetBoolValue("Aim", "Bypass Fov Limit", false);
@@ -490,6 +492,7 @@ void UnloadConfig()
     VisCheck = false;
     IgnoreKnocked = false;
     IgnoreBot = false;
+    TargetTrainingDummies = true;
     SilentAimFix = false;
     MethodAimLine = false;
     BypassFovLimit = false;

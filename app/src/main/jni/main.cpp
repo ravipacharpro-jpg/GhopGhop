@@ -206,9 +206,16 @@ static bool ComputeTargetAimPos(ASTExtraPlayerCharacter *Target, float BulletFir
     if (isObjectInvalid(Target) || isObjectInvalid(g_PlayerCharacter))
         return false;
     OutPos = Target->GetBonePos("Head", {});
+    if (!IsValidVector(OutPos) || (OutPos.X == 0.f && OutPos.Y == 0.f && OutPos.Z == 0.f))
+    {
+        if (!Tools::IsPtrValid(Target->RootComponent))
+            return false;
+        OutPos = Target->K2_GetActorLocation();
+        OutPos.Z += 60.f;
+    }
     OutPos.Z += (float)MethodAimPostitionZ;
-    if (BulletFireSpeed <= 0.f)
-        BulletFireSpeed = 1.f;
+    if (BulletFireSpeed <= 100.f)
+        BulletFireSpeed = 88000.f;
 
     ASTExtraVehicleBase *CurrentVehicle = Target->CurrentVehicle;
     FVector CurrentPlayerVelocity = (!isObjectInvalid(CurrentVehicle))
@@ -223,13 +230,57 @@ static bool ComputeTargetAimPos(ASTExtraPlayerCharacter *Target, float BulletFir
 
 ASTExtraPlayerCharacter *GetBestLineTarget()
 {
+    IsSilentVisibleValueX = 0;
+    IsSilentVisibleValueY = 0;
+    IsSilentVisibleValueZ = 0;
+
     ASTExtraPlayerCharacter *Target = nullptr;
-    float maxDistance = std::numeric_limits<float>::infinity();
+    float bestScore = std::numeric_limits<float>::infinity();
+    FVector bestSilentOffset{0.f, 0.f, 0.f};
 
     auto localPlayer = g_PlayerCharacter;
     auto localController = g_PlayerController;
     if (isObjectInvalid(localPlayer) || isObjectInvalid(localController) || !Tools::IsPtrValid(localPlayer->RootComponent))
         return nullptr;
+
+    bool useFovCone = false;
+    FVector camLoc{};
+    FVector camFwd{1.f, 0.f, 0.f};
+    if (!BypassFovLimit && Tools::IsPtrValid(localController->PlayerCameraManager))
+    {
+        const auto &pov = localController->PlayerCameraManager->CameraCache.POV;
+        camLoc = pov.Location;
+        float radP = DEG2RAD(pov.Rotation.Pitch);
+        float radY = DEG2RAD(pov.Rotation.Yaw);
+        camFwd.X = std::cos(radP) * std::cos(radY);
+        camFwd.Y = std::cos(radP) * std::sin(radY);
+        camFwd.Z = std::sin(radP);
+        useFovCone = true;
+    }
+
+    FVector originalMuzzlePosition{};
+    bool hasVisOrigin = false;
+    if (VisCheck)
+    {
+        auto WeaponMgr = localPlayer->WeaponManagerComponent;
+        if (Tools::IsPtrValid(WeaponMgr))
+        {
+            auto CurrentWeaponReplicated = (ASTExtraShootWeapon *)WeaponMgr->CurrentWeaponReplicated;
+            if (!isObjectInvalid(CurrentWeaponReplicated) && Tools::IsPtrValid(CurrentWeaponReplicated->RootComponent))
+            {
+                FVector weaponLocation = CurrentWeaponReplicated->K2_GetActorLocation();
+                FRotator weaponRotation = CurrentWeaponReplicated->K2_GetActorRotation();
+                float weaponBodyLength = CurrentWeaponReplicated->GetWeaponBodyLength();
+                originalMuzzlePosition = CalculateWeaponMuzzlePosition(weaponLocation, weaponRotation, weaponBodyLength / 1.5);
+                hasVisOrigin = true;
+            }
+        }
+        if (!hasVisOrigin && Tools::IsPtrValid(localController->PlayerCameraManager))
+        {
+            originalMuzzlePosition = localController->PlayerCameraManager->CameraCache.POV.Location;
+            hasVisOrigin = true;
+        }
+    }
 
     auto Actors = GetActors();
     for (auto Actor : Actors)
@@ -238,7 +289,8 @@ ASTExtraPlayerCharacter *GetBestLineTarget()
             continue;
 
         auto m_Player = static_cast<ASTExtraPlayerCharacter *>(Actor);
-        if (m_Player == localPlayer || m_Player->TeamID == localPlayer->TeamID || !Tools::IsPtrValid(m_Player->RootComponent) || m_Player->bDead)
+        if (m_Player == localPlayer || m_Player->TeamID == localPlayer->TeamID ||
+            !Tools::IsPtrValid(m_Player->RootComponent) || m_Player->bDead || m_Player->IsInvincible)
             continue;
 
         if (!TargetTrainingDummies)
@@ -254,44 +306,37 @@ ASTExtraPlayerCharacter *GetBestLineTarget()
         if (IgnoreKnocked && m_Player->Health <= 0.00f)
             continue;
 
+        float distance = localPlayer->GetDistanceTo(m_Player);
+        float candidateScore = distance;
+
+        if (useFovCone)
+        {
+            FVector toEnemy = m_Player->K2_GetActorLocation() - camLoc;
+            toEnemy.Z += 45.f;
+            float len = std::sqrt(toEnemy.X * toEnemy.X + toEnemy.Y * toEnemy.Y + toEnemy.Z * toEnemy.Z);
+            if (len <= 1.f)
+                continue;
+            float dot = (toEnemy.X * camFwd.X + toEnemy.Y * camFwd.Y + toEnemy.Z * camFwd.Z) / len;
+            // Require target within ~49 deg half-angle in front of camera when 360 Bullet is OFF
+            if (dot < 0.65f)
+                continue;
+            candidateScore = (1.0f - dot) * 50000.f + distance;
+        }
+
+        FVector candidateOffset{0.f, 0.f, 0.f};
         if (VisCheck)
         {
-            FVector originalMuzzlePosition{};
-            bool hasOrigin = false;
-            auto WeaponMgr = localPlayer->WeaponManagerComponent;
-            if (Tools::IsPtrValid(WeaponMgr))
-            {
-                auto CurrentWeaponReplicated = (ASTExtraShootWeapon *)WeaponMgr->CurrentWeaponReplicated;
-                if (!isObjectInvalid(CurrentWeaponReplicated) && Tools::IsPtrValid(CurrentWeaponReplicated->RootComponent))
-                {
-                    FVector weaponLocation = CurrentWeaponReplicated->K2_GetActorLocation();
-                    FRotator weaponRotation = CurrentWeaponReplicated->K2_GetActorRotation();
-                    float weaponBodyLength = CurrentWeaponReplicated->GetWeaponBodyLength();
-                    originalMuzzlePosition = CalculateWeaponMuzzlePosition(weaponLocation, weaponRotation, weaponBodyLength / 1.5);
-                    hasOrigin = true;
-                }
-            }
-            if (!hasOrigin && Tools::IsPtrValid(localController->PlayerCameraManager))
-            {
-                originalMuzzlePosition = localController->PlayerCameraManager->CameraCache.POV.Location;
-                hasOrigin = true;
-            }
-            if (!hasOrigin)
+            if (!hasVisOrigin)
                 continue;
 
-            FVector muzzlePosition = originalMuzzlePosition;
             bool isVisible = false;
-            std::vector<FVector> offsets;
-
-            if (localController->LineOfSightTo(m_Player, muzzlePosition, true))
+            if (localController->LineOfSightTo(m_Player, originalMuzzlePosition, true))
             {
                 isVisible = true;
-                IsSilentVisibleValueX = 0;
-                IsSilentVisibleValueY = 0;
-                IsSilentVisibleValueZ = 0;
             }
             else if (AutoSilentGodView)
             {
+                std::vector<FVector> offsets;
                 if (AutoSilentGodViewFake)
                 {
                     offsets = {
@@ -309,36 +354,32 @@ ASTExtraPlayerCharacter *GetBestLineTarget()
 
                 for (const auto &offset : offsets)
                 {
-                    if (localController->LineOfSightTo(m_Player, muzzlePosition + offset, true))
+                    if (localController->LineOfSightTo(m_Player, originalMuzzlePosition + offset, true))
                     {
                         isVisible = true;
-                        IsSilentVisibleValueX = offset.X;
-                        IsSilentVisibleValueY = offset.Y;
-                        IsSilentVisibleValueZ = offset.Z;
+                        candidateOffset = offset;
                         break;
                     }
                 }
             }
 
-            if (isVisible)
-            {
-                float distance = localPlayer->GetDistanceTo(m_Player);
-                if (distance < maxDistance)
-                {
-                    maxDistance = distance;
-                    Target = m_Player;
-                }
-            }
+            if (!isVisible)
+                continue;
         }
-        else
+
+        if (candidateScore < bestScore)
         {
-            float distance = localPlayer->GetDistanceTo(m_Player);
-            if (distance < maxDistance)
-            {
-                maxDistance = distance;
-                Target = m_Player;
-            }
+            bestScore = candidateScore;
+            Target = m_Player;
+            bestSilentOffset = candidateOffset;
         }
+    }
+
+    if (Target)
+    {
+        IsSilentVisibleValueX = bestSilentOffset.X;
+        IsSilentVisibleValueY = bestSilentOffset.Y;
+        IsSilentVisibleValueZ = bestSilentOffset.Z;
     }
 
     return Target;
@@ -373,8 +414,12 @@ void hShootBulletInner_Impl(USTExtraShootWeaponComponent *ShootComponent, FVecto
                     {
                         // Keep BulletStart at weapon muzzle & leave CameraCache untouched to avoid server ShootPoint termination
                         FVector ShootDirection = TargetAimPosition - BulletStart;
-                        FRotator RotDirection = MakeRotFromX(ShootDirection);
-                        BulletRotations = RotDirection;
+                        float shootLenSq = ShootDirection.X * ShootDirection.X + ShootDirection.Y * ShootDirection.Y + ShootDirection.Z * ShootDirection.Z;
+                        if (shootLenSq > 0.0001f)
+                        {
+                            FRotator RotDirection = MakeRotFromX(ShootDirection);
+                            BulletRotations = RotDirection;
+                        }
 
                         static long long s_lastAim23LogMs = 0;
                         long long nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -402,7 +447,7 @@ void hUpdateVolley(USTExtraShootWeaponComponent *ShootComponent, const FVector &
 
     if (!isObjectInvalid(g_PlayerController) && !isObjectInvalid(g_PlayerCharacter) && Tools::IsPtrValid(ShootComponent))
     {
-        if (AimEnable && AimMode == 1)
+        if (AimEnable && (AimMode == 1 || AimMode == 3))
         {
             ASTExtraPlayerCharacter *Target = GetBestLineTarget();
             if (!isObjectInvalid(Target))
@@ -449,7 +494,7 @@ void hUpdateVolley(USTExtraShootWeaponComponent *ShootComponent, const FVector &
             if (nowMs - s_lastNativeAim1LogMs >= 1000)
             {
                 s_lastNativeAim1LogMs = nowMs;
-                __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "[Aim1] Native UpdateVolley locked dist=%.1fm", lockedDistM);
+                __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "[Aim%d] Native UpdateVolley locked dist=%.1fm", AimMode, lockedDistM);
             }
         }
     }
@@ -510,6 +555,7 @@ void ProcessEventModule(AHUD *HUD, int ScreenWidth, int ScreenHeight)
             // Execute all memory/weapon/camera features safely on GameThread (eliminates background pthread UAF)
             RunMemoryFeatures();
 
+            bool wantAutoFireHold = false;
             if (AutoFire && Tools::IsPtrValid(g_PlayerCharacter->RootComponent))
             {
                 ASTExtraPlayerCharacter *Target = GetBestLineTarget();
@@ -532,19 +578,20 @@ void ProcessEventModule(AHUD *HUD, int ScreenWidth, int ScreenHeight)
 
                             if (canFire)
                             {
+                                wantAutoFireHold = true;
                                 g_PlayerController->bIsPressingFireBtn = true;
                                 g_PlayerController->OnPressFire();
                                 AutoFireModules = false;
                             }
-                            else if (!AutoFireModules)
-                            {
-                                g_PlayerController->bIsPressingFireBtn = false;
-                                g_PlayerController->OnReleaseFire();
-                                AutoFireModules = true;
-                            }
                         }
                     }
                 }
+            }
+            if (!wantAutoFireHold && !AutoFireModules)
+            {
+                g_PlayerController->bIsPressingFireBtn = false;
+                g_PlayerController->OnReleaseFire();
+                AutoFireModules = true;
             }
         }
     }
@@ -2374,12 +2421,14 @@ void RunMemoryFeatures()
     static float s_origAccVRecoil = 1.f;
     static float s_origAccHRecoil = 1.f;
     static float s_origAccRecovery = 1.f;
+    static float s_origBulletTrackDistanceFix = 0.f;
     static bool s_noRecoilWasOn = false;
     static bool s_noSpreadWasOn = false;
     static bool s_crossWasOn = false;
     static bool s_fastShootWasOn = false;
     static bool s_fastScopeWasOn = false;
     static bool s_instantHitWasOn = false;
+    static bool s_fixFakeDamageWasOn = false;
 
     auto WeaponManagerComponent = g_PlayerCharacter->WeaponManagerComponent;
     if (Tools::IsPtrValid(WeaponManagerComponent))
@@ -2426,10 +2475,19 @@ void RunMemoryFeatures()
                         s_origAccVRecoil = ShootWeaponEntityComp->AccessoriesVRecoilFactor;
                         s_origAccHRecoil = ShootWeaponEntityComp->AccessoriesHRecoilFactor;
                         s_origAccRecovery = ShootWeaponEntityComp->AccessoriesRecoveryFactor;
+                        s_origBulletTrackDistanceFix = ShootWeaponEntityComp->BulletTrackDistanceFix;
                     }
 
                     if (FixFakeDamage)
+                    {
+                        s_fixFakeDamageWasOn = true;
                         ShootWeaponEntityComp->BulletTrackDistanceFix = 1000.f;
+                    }
+                    else if (s_fixFakeDamageWasOn)
+                    {
+                        s_fixFakeDamageWasOn = false;
+                        ShootWeaponEntityComp->BulletTrackDistanceFix = s_origBulletTrackDistanceFix;
+                    }
 
                     if (NoRecoil)
                     {
@@ -3014,7 +3072,7 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
         }
     
 
-    if (!isObjectInvalid(g_PlayerCharacter) && !isObjectInvalid(g_PlayerController) && AimEnable && AimMode == 1 &&
+    if (!isObjectInvalid(g_PlayerCharacter) && !isObjectInvalid(g_PlayerController) && AimEnable && (AimMode == 1 || AimMode == 3) &&
         pFunc->GetFullName().find("UpdateVolleyShootParameters") != string::npos)
     {
         auto params = (USTExtraShootWeaponComponent_UpdateVolleyShootParameters_Params *)pArgs;
@@ -3059,7 +3117,7 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
             if (nowMs - s_lastAim1LogMs >= 1000)
             {
                 s_lastAim1LogMs = nowMs;
-                __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "[Aim1] UpdateVolley locked dist=%.1fm", g_PlayerCharacter->GetDistanceTo(Target) / 100.f);
+                __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "[Aim%d] UpdateVolley locked dist=%.1fm", AimMode, g_PlayerCharacter->GetDistanceTo(Target) / 100.f);
             }
         }
         return ret;

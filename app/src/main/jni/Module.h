@@ -510,7 +510,8 @@ FRotator MakeRotFromX(const FVector &X)
     }
 
     float Yaw = std::atan2(XAxis.Y, XAxis.X) * (180.0f / 3.14159265f);
-    float Pitch = std::atan2(-XAxis.Z, std::sqrt(XAxis.X * XAxis.X + XAxis.Y * XAxis.Y)) * (180.0f / 3.14159265f);
+    // UE4 uses +Z up and +Pitch up (forward.Z = +sin(Pitch))
+    float Pitch = std::atan2(XAxis.Z, std::sqrt(XAxis.X * XAxis.X + XAxis.Y * XAxis.Y)) * (180.0f / 3.14159265f);
 
     // **Yeni Kod (Constructor Hatası Çözümü)**
     FRotator Rot;
