@@ -691,7 +691,18 @@ static void hook_sig(int sig, struct sigaction *prev_slot, bool *has_prev) {
     }
 }
 
+static stack_t g_alt_stack{};
+static char g_alt_buf[64 * 1024];
+
 static void install() {
+    // Fix #26: SA_ONSTACK requires a real alternate stack; register it once.
+    if (!g_alt_stack.ss_sp) {
+        memset(&g_alt_stack, 0, sizeof(g_alt_stack));
+        g_alt_stack.ss_sp = g_alt_buf;
+        g_alt_stack.ss_size = sizeof(g_alt_buf);
+        g_alt_stack.ss_flags = 0;
+        sigaltstack(&g_alt_stack, nullptr);
+    }
     hook_sig(SIGSEGV, &g_prev_segv, &g_has_segv);
     hook_sig(SIGBUS, &g_prev_bus, &g_has_bus);
     hook_sig(SIGABRT, &g_prev_abrt, &g_has_abrt);

@@ -40,10 +40,17 @@ bool pvm(void *address, void *buffer, size_t size, bool write = false) {
 }
 
 void Tools::Hook(void *target, void *replace, void **backup) {
-    unsigned long page_size = sysconf(_SC_PAGESIZE);
-    unsigned long size = page_size * sizeof(uintptr_t);
-    if (mprotect((void *) ((uintptr_t) target - ((uintptr_t) target % page_size) - page_size), (size_t) size, PROT_EXEC | PROT_READ | PROT_WRITE) == 0) {
+    // Fix #26: mprotect ONLY the pages covering the inline hook (2 pages),
+    // never 8 pages starting one page before target, and restore RX afterwards
+    // to avoid persistent RWX windows flagged by mincore/RWX anti-tamper.
+    if (!target || !replace) return;
+    const uintptr_t page_size = (uintptr_t)sysconf(_SC_PAGESIZE);
+    const uintptr_t addr = (uintptr_t)target;
+    void *page = (void *)(addr & ~(page_size - 1));
+    const size_t span = (size_t)page_size * 2;
+    if (mprotect(page, span, PROT_READ | PROT_WRITE | PROT_EXEC) == 0) {
         DobbyHook(target, replace, backup);
+        mprotect(page, span, PROT_READ | PROT_EXEC);
     }
 }
 
