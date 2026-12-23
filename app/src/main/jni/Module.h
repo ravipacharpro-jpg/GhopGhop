@@ -1116,6 +1116,8 @@ struct D3DMatrix
 };
 
 
+SDK::UWorld *GetWorld();
+
 D3DMatrix GetMatrix()
 {
 	static UCanvas *Canvas = nullptr;
