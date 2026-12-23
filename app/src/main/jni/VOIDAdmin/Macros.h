@@ -10,10 +10,17 @@
 #include "Substrate/CydiaSubstrate.h"
 #endif
 
+// Fix #29: canonicalize code pointers before inline hooking (strip TBI/PAC top byte
+// that can turn a branch target into 0x70000000xxxxxxx -> SIGBUS BUS_ADRALN).
+static inline void *canonical_code_ptr(void *p) {
+    return reinterpret_cast<void *>(reinterpret_cast<uintptr_t>(p) & 0x00FFFFFFFFFFFFFFULL);
+}
+
 void hook(void *offset, void* ptr, void **orig)
 {
 #if defined(__aarch64__)
-    A64HookFunction(offset, ptr, orig);
+    A64HookFunction(canonical_code_ptr(offset), canonical_code_ptr(ptr), orig);
+    if (orig && *orig) *orig = canonical_code_ptr(*orig);
 #else
     MSHookFunction(offset, ptr, orig);
 #endif

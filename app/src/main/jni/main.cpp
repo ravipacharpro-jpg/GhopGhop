@@ -3662,9 +3662,26 @@ void *main_thread(void *) {
     }
     
     Tools::Hook((void *)(UE4 + ProcessEvent_Offset), (void *)hkProcessEvent, (void **)&oProcessEvent);
+    // Fix #29 A/B switches: disable risky gameplay inline hooks to isolate SIGBUS
+    // (BanFix remains fully active). Set to 1 one-by-one to find the culprit.
+#ifndef HOOK_UPDATEVOLLEY
+#define HOOK_UPDATEVOLLEY 0
+#endif
+#ifndef HOOK_SHOOTBULLETINNER
+#define HOOK_SHOOTBULLETINNER 0
+#endif
+#ifndef HOOK_GETMUZZLETRANSFORM
+#define HOOK_GETMUZZLETRANSFORM 0
+#endif
+#if HOOK_UPDATEVOLLEY
     Tools::Hook((void *)(UE4 + UpdateVolley), (void *)hUpdateVolley, (void **)&oUpdateVolley);
-	Tools::Hook((void *)(UE4 + ShootBulletInner_Offset), (void *)hShootBulletInner, (void **)&oShootBulletInner);    
-	Tools::Hook((void *)(UE4 + GetMuzzleTransform_Offset), (void *)GetMuzzleTransform, (void **)&O_GetMuzzleTransform);    
+#endif
+#if HOOK_SHOOTBULLETINNER
+    Tools::Hook((void *)(UE4 + ShootBulletInner_Offset), (void *)hShootBulletInner, (void **)&oShootBulletInner);
+#endif
+#if HOOK_GETMUZZLETRANSFORM
+    Tools::Hook((void *)(UE4 + GetMuzzleTransform_Offset), (void *)GetMuzzleTransform, (void **)&O_GetMuzzleTransform);
+#endif
     GhopCrash::install();
     __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "main_thread: hooks + GhopCrash armed (UE4=0x%lx)", (unsigned long)UE4);
     GhopDebug::log(1, "main_thread: hooks + GhopCrash armed (UE4=0x%lx)", (unsigned long)UE4);

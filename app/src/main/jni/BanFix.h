@@ -507,7 +507,7 @@ void hook_4D3594(int64_t a1, uint64_t a2) {
 }
 
 ulong (*osub_239B40)(uint64_t, const char *, bool, int);
-__int64 hsub_239B40(__int64 a1, const char *a2, bool a3, int a4) {
+__int64 hsub_239B40(__int64 a1, const char *a2, uint32_t a3, uint32_t a4) {
     if (bad_cfg(a2)) {
         ban_fire("libanogs.so+0x239B40", "bad_cfg filtered");
         return 0;
@@ -766,7 +766,7 @@ static volatile sig_atomic_t g_in_crash = 0;
 static void handler(int sig, siginfo_t *info, void *uctx) {
     if (!g_in_crash) {
         g_in_crash = 1;
-        uintptr_t pc = 0, lr = 0, sp = 0, fp = 0, fault = 0;
+        uintptr_t pc = 0, lr = 0, sp = 0, fp = 0, fault = 0, x8 = 0;
         if (info) fault = (uintptr_t)info->si_addr;
 #if defined(__aarch64__)
         if (uctx) {
@@ -775,6 +775,7 @@ static void handler(int sig, siginfo_t *info, void *uctx) {
             lr = (uintptr_t)uc->uc_mcontext.regs[30];
             fp = (uintptr_t)uc->uc_mcontext.regs[29];
             sp = (uintptr_t)uc->uc_mcontext.sp;
+            x8 = (uintptr_t)uc->uc_mcontext.regs[8]; // vtable/indirect-call target at libUE4+0x8EDF258
         }
 #endif
         char pc_s[200], lr_s[200], fa_s[200];
@@ -786,7 +787,7 @@ static void handler(int sig, siginfo_t *info, void *uctx) {
             "CRASH sig=%d code=%d errno=%d tid=%ld fault=%s",
             sig, info ? info->si_code : 0, info ? info->si_errno : 0, (long)syscall(SYS_gettid), fa_s);
         __android_log_print(ANDROID_LOG_ERROR, "GhopGhopCrash",
-            "CRASH PC=%s | LR=%s", pc_s, lr_s);
+            "CRASH PC=%s | LR=%s | X8=0x%lx", pc_s, lr_s, (unsigned long)x8);
 
         // Async-signal-safe persistent write to GhopDebug.log
         int cfd = -1;

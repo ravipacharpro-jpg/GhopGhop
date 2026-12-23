@@ -41,15 +41,22 @@ bool pvm(void *address, void *buffer, size_t size, bool write = false) {
 
 void Tools::Hook(void *target, void *replace, void **backup) {
     // Fix #26: mprotect ONLY the pages covering the inline hook (2 pages),
-    // never 8 pages starting one page before target, and restore RX afterwards
-    // to avoid persistent RWX windows flagged by mincore/RWX anti-tamper.
+    // never 8 pages starting one page before target, and restore RX afterwards.
+    // Fix #29: canonicalize code pointers (strip TBI/PAC top byte) and reject
+    // out-of-range targets before DobbyHook to prevent tagged trampoline jumps.
     if (!target || !replace) return;
+    uintptr_t t = reinterpret_cast<uintptr_t>(target) & 0x00FFFFFFFFFFFFFFULL;
+    uintptr_t r = reinterpret_cast<uintptr_t>(replace) & 0x00FFFFFFFFFFFFFFULL;
+    if ((t >> 48) != 0 || (r >> 48) != 0) return;
+    target = reinterpret_cast<void *>(t);
+    replace = reinterpret_cast<void *>(r);
     const uintptr_t page_size = (uintptr_t)sysconf(_SC_PAGESIZE);
-    const uintptr_t addr = (uintptr_t)target;
-    void *page = (void *)(addr & ~(page_size - 1));
+    void *page = (void *)(t & ~(page_size - 1));
     const size_t span = (size_t)page_size * 2;
     if (mprotect(page, span, PROT_READ | PROT_WRITE | PROT_EXEC) == 0) {
         DobbyHook(target, replace, backup);
+        if (backup && *backup)
+            *backup = reinterpret_cast<void *>(reinterpret_cast<uintptr_t>(*backup) & 0x00FFFFFFFFFFFFFFULL);
         mprotect(page, span, PROT_READ | PROT_EXEC);
     }
 }
