@@ -3662,16 +3662,16 @@ void *main_thread(void *) {
     }
     
     Tools::Hook((void *)(UE4 + ProcessEvent_Offset), (void *)hkProcessEvent, (void **)&oProcessEvent);
-    // Fix #29 A/B switches: disable risky gameplay inline hooks to isolate SIGBUS
-    // (BanFix remains fully active). Set to 1 one-by-one to find the culprit.
+    // Fix #30: SIGBUS root cause was the misaligned +0x42 vtable call inside
+    // hsub_7E67494 (now pure no-orig 999). Gameplay hooks restored ON.
 #ifndef HOOK_UPDATEVOLLEY
-#define HOOK_UPDATEVOLLEY 0
+#define HOOK_UPDATEVOLLEY 1
 #endif
 #ifndef HOOK_SHOOTBULLETINNER
-#define HOOK_SHOOTBULLETINNER 0
+#define HOOK_SHOOTBULLETINNER 1
 #endif
 #ifndef HOOK_GETMUZZLETRANSFORM
-#define HOOK_GETMUZZLETRANSFORM 0
+#define HOOK_GETMUZZLETRANSFORM 1
 #endif
 #if HOOK_UPDATEVOLLEY
     Tools::Hook((void *)(UE4 + UpdateVolley), (void *)hUpdateVolley, (void **)&oUpdateVolley);

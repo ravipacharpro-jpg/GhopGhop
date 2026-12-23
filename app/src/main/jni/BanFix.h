@@ -402,15 +402,13 @@ static inline bool bad_cfg(const char *a2) {
 // ===================== HOOK IMPLEMENTATIONS =====================
 
 // 30-MIN FIX (libUE4.so+0x7E67494): call original for valid side-effects, return sentinel 999
-// Fix #28: DO NOT call original 0x7E67494 (indirect timeout/termination handler);
-// preserve only required side-effects (counter + virtual call + *a3) and return 999 sentinel.
+// Fix #30 (ROOT CAUSE of all SIGBUS): pure no-orig 999 sentinel.
+// Older handler did *(_QWORD *)(a2+99) (unaligned +0x63) and a virtual call through
+// *(_QWORD *)a1 + 66 (unaligned +0x42 vtable slot) -> ldur x8,[x8,#0x42] -> blr x8
+// to garbage 0x70000000xxxxxxx -> SIGBUS BUS_ADRALN. Never dereference misaligned pointers here.
 __int64 hsub_7E67494(__int64 a1, __int64 a2, __int64 *a3) {
-    __int64 v3 = *(_QWORD *)(a2 + 99);
-    if (v3) ++v3;
-    *(_QWORD *)(a2 + 99) = v3;
-    __int64 result = (*(__int64 (__fastcall **)(__int64))(*(_QWORD *)a1 + 66LL))(a1);
-    if (a3) *a3 = result;
-    ban_fire("libUE4.so+0x7E67494", "sentinel 999 (original SKIPPED)");
+    (void)a1; (void)a2; (void)a3;
+    ban_fire("libUE4.so+0x7E67494", "sentinel 999 (pure no-orig)");
     return 999LL;
 }
 
