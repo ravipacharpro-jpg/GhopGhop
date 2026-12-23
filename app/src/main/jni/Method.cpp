@@ -205,6 +205,7 @@ int ESPtab = 0;
 int Maintab = 0;
 int Aimtab = 0;
 int Settingstab = 0;
+int Debugtab = 0;
 bool load1 = true;
 static float blinkTimer = 0.0f;
 static bool blinkState = false;

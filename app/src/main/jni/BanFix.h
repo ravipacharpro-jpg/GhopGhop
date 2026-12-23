@@ -14,6 +14,7 @@
 #include <cstring>
 #include <cstdint>
 #include <ctime>
+#include <atomic>
 #include <string>
 #include <vector>
 #include <mutex>
@@ -54,6 +55,146 @@ typedef unsigned long ulong;
 #ifndef TLG_CHAT_ID_VALUE
 #define TLG_CHAT_ID_VALUE "YOUR_CHAT_ID"
 #endif
+
+namespace GhopDebug {
+struct LogEntry {
+    char text[180];
+    uint8_t level; // 0=INFO, 1=OK, 2=WARN/FIRE, 3=ERR/CRASH
+};
+
+static std::mutex g_log_mu;
+static std::vector<LogEntry> g_logs;
+static std::atomic<int> g_ban_fire_cnt{0};
+static std::atomic<int> g_ban_catch_cnt{0};
+static std::atomic<bool> g_anogs_ok{false};
+static std::atomic<bool> g_ue4_ok{false};
+static std::atomic<bool> g_anort_ok{false};
+static std::atomic<bool> g_hdmpve_ok{false};
+static std::atomic<bool> g_crash_armed{false};
+static std::atomic<bool> g_shoot_vtable_ok{false};
+static std::atomic<bool> g_auto_file_log{false};
+static std::atomic<uintptr_t> g_anogs_base{0};
+static std::atomic<uintptr_t> g_ue4_base{0};
+static std::atomic<uintptr_t> g_anort_base{0};
+static std::atomic<uintptr_t> g_hdmpve_base{0};
+static char g_log_path[256] = {0};
+
+static inline void init_log_path() {
+    if (g_log_path[0] != '\0')
+        return;
+    int fd = open("/proc/self/cmdline", O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        char pkg[128] = {0};
+        ssize_t n = read(fd, pkg, sizeof(pkg) - 1);
+        close(fd);
+        if (n > 0 && pkg[0] != '\0') {
+            pkg[sizeof(pkg) - 1] = '\0';
+            snprintf(g_log_path, sizeof(g_log_path), "/data/user/0/%s/files/GhopDebug.log", pkg);
+        }
+    }
+}
+
+static inline void append_file_line(const char *line) {
+    init_log_path();
+    if (g_log_path[0] == '\0' || !line)
+        return;
+    int fd = open(g_log_path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+    if (fd >= 0) {
+        off_t sz = lseek(fd, 0, SEEK_END);
+        if (sz > 65536) {
+            close(fd);
+            char old_path[264];
+            snprintf(old_path, sizeof(old_path), "%s.old", g_log_path);
+            rename(g_log_path, old_path);
+            fd = open(g_log_path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+            if (fd < 0) return;
+        }
+        size_t len = strlen(line);
+        if (len > 0)
+            write(fd, line, len);
+        write(fd, "\n", 1);
+        close(fd);
+    }
+}
+
+static inline void load_tail_from_file() {
+    init_log_path();
+    if (g_log_path[0] == '\0')
+        return;
+    FILE *f = fopen(g_log_path, "r");
+    if (!f)
+        return;
+    std::vector<LogEntry> prev;
+    char buf[220];
+    while (fgets(buf, sizeof(buf), f)) {
+        size_t len = strlen(buf);
+        while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r'))
+            buf[--len] = '\0';
+        if (len == 0) continue;
+        LogEntry e{};
+        e.level = 0;
+        if (strstr(buf, "[CRASH]") || strstr(buf, "CRASH ") || strstr(buf, "SIGSEGV") || strstr(buf, "SIGABRT"))
+            e.level = 3;
+        else if (strstr(buf, "[BAN-") || strstr(buf, "FAIL") || strstr(buf, "WARN"))
+            e.level = 2;
+        snprintf(e.text, sizeof(e.text), "%s", buf);
+        if (prev.size() >= 20)
+            prev.erase(prev.begin());
+        prev.push_back(e);
+    }
+    fclose(f);
+    if (!prev.empty()) {
+        std::lock_guard<std::mutex> lk(g_log_mu);
+        LogEntry hdr{};
+        hdr.level = 0;
+        snprintf(hdr.text, sizeof(hdr.text), "--- Previous Session Saved Logs ---");
+        g_logs.push_back(hdr);
+        for (const auto &e : prev) {
+            if (g_logs.size() >= 60)
+                g_logs.erase(g_logs.begin());
+            g_logs.push_back(e);
+        }
+    }
+}
+
+static inline void log(uint8_t level, const char *fmt, ...) {
+    char msg[148];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(msg, sizeof(msg), fmt, ap);
+    va_end(ap);
+
+    std::time_t now = std::time(nullptr);
+    struct tm tm_now{};
+    localtime_r(&now, &tm_now);
+
+    LogEntry e{};
+    e.level = level;
+    snprintf(e.text, sizeof(e.text), "[%02d:%02d:%02d] %s",
+             tm_now.tm_hour, tm_now.tm_min, tm_now.tm_sec, msg);
+
+    {
+        std::lock_guard<std::mutex> lk(g_log_mu);
+        if (g_logs.size() >= 60)
+            g_logs.erase(g_logs.begin());
+        g_logs.push_back(e);
+    }
+
+    if (g_auto_file_log.load(std::memory_order_relaxed) || level >= 2) {
+        append_file_line(e.text);
+    }
+}
+
+static inline std::vector<LogEntry> snapshot_logs() {
+    std::lock_guard<std::mutex> lk(g_log_mu);
+    return g_logs;
+}
+
+static inline void clear_logs() {
+    std::lock_guard<std::mutex> lk(g_log_mu);
+    g_logs.clear();
+}
+} // namespace GhopDebug
 
 namespace TlgLogger {
 static JavaVM *g_vm = nullptr;
@@ -214,8 +355,10 @@ static inline bool ban_event(const std::string &s) {
 static inline void ban_catch(const char *origin, const std::string &line) {
     if (!ban_event(line))
         return;
+    GhopDebug::g_ban_catch_cnt.fetch_add(1, std::memory_order_relaxed);
     std::string msg = std::string("[BAN-CATCH ") + origin + "] " + line.substr(0, 600);
     __android_log_print(ANDROID_LOG_WARN, "GhopGhop", "%s", msg.c_str());
+    GhopDebug::log(2, "%s", msg.c_str());
     TlgLogger::push(msg);
 }
 
@@ -223,6 +366,7 @@ static inline void ban_catch(const char *origin, const std::string &line) {
 static std::mutex g_fire_mu;
 static std::unordered_map<std::string, std::time_t> g_fire_last;
 static inline void ban_fire(const char *origin, const char *reason) {
+    GhopDebug::g_ban_fire_cnt.fetch_add(1, std::memory_order_relaxed);
     std::time_t now = std::time(nullptr);
     {
         std::lock_guard<std::mutex> lk(g_fire_mu);
@@ -233,6 +377,7 @@ static inline void ban_fire(const char *origin, const char *reason) {
     }
     std::string msg = std::string("[BAN-FIRE ") + origin + "] " + reason;
     __android_log_print(ANDROID_LOG_WARN, "GhopGhop", "%s", msg.c_str());
+    GhopDebug::log(2, "%s", msg.c_str());
     TlgLogger::push(msg);
 }
 
@@ -257,11 +402,15 @@ static inline bool bad_cfg(const char *a2) {
 // ===================== HOOK IMPLEMENTATIONS =====================
 
 // 30-MIN FIX (libUE4.so+0x7E67494): call original for valid side-effects, return sentinel 999
-__int64 (*osub_7E67494)(__int64 a1, __int64 a2, __int64 *a3, __int64 a4);
-__int64 hsub_7E67494(__int64 a1, __int64 a2, __int64 *a3, __int64 a4) {
-    if (osub_7E67494)
-        osub_7E67494(a1, a2, a3, a4);
-    ban_fire("libUE4.so+0x7E67494", "sentinel 999 returned");
+// Fix #28: DO NOT call original 0x7E67494 (indirect timeout/termination handler);
+// preserve only required side-effects (counter + virtual call + *a3) and return 999 sentinel.
+__int64 hsub_7E67494(__int64 a1, __int64 a2, __int64 *a3) {
+    __int64 v3 = *(_QWORD *)(a2 + 99);
+    if (v3) ++v3;
+    *(_QWORD *)(a2 + 99) = v3;
+    __int64 result = (*(__int64 (__fastcall **)(__int64))(*(_QWORD *)a1 + 66LL))(a1);
+    if (a3) *a3 = result;
+    ban_fire("libUE4.so+0x7E67494", "sentinel 999 (original SKIPPED)");
     return 999LL;
 }
 
@@ -422,7 +571,7 @@ static void apply_ue4_fix() {
     // Removed 0xBE01680: returning 0 caused SIGSEGV at libUE4.so+0xBE01F44 (fault addr 0x28)
     // Do NOT patch 0x613896C / 0x70152CC / 0x6343C48 / 0x769CA24 / 0x7C62300 (mid-function / 22x tbz fail-path)
 
-    HOOK_LIB("libUE4.so", "0x7E67494", hsub_7E67494, osub_7E67494);
+    HOOK_LIB_NO_ORIG("libUE4.so", "0x7E67494", hsub_7E67494);
 }
 
 static void apply_anogs_fix() {
@@ -639,6 +788,19 @@ static void handler(int sig, siginfo_t *info, void *uctx) {
         __android_log_print(ANDROID_LOG_ERROR, "GhopGhopCrash",
             "CRASH PC=%s | LR=%s", pc_s, lr_s);
 
+        // Async-signal-safe persistent write to GhopDebug.log
+        int cfd = -1;
+        if (GhopDebug::g_log_path[0] != '\0') {
+            cfd = open(GhopDebug::g_log_path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+            if (cfd >= 0) {
+                char cbuf[512];
+                int n = snprintf(cbuf, sizeof(cbuf),
+                                 "[CRASH] sig=%d code=%d tid=%ld fault=%s\n[CRASH] PC=%s | LR=%s\n",
+                                 sig, info ? info->si_code : 0, (long)syscall(SYS_gettid), fa_s, pc_s, lr_s);
+                if (n > 0) write(cfd, cbuf, (size_t)n);
+            }
+        }
+
         // Safe frame-pointer backtrace within current thread stack window
         uintptr_t cur_fp = fp;
         for (int f = 0; f < 12; ++f) {
@@ -649,10 +811,17 @@ static void handler(int sig, siginfo_t *info, void *uctx) {
             char fr_s[200];
             fmt_addr(ret_pc ? (ret_pc - 4) : 0, fr_s, sizeof(fr_s));
             __android_log_print(ANDROID_LOG_ERROR, "GhopGhopCrash", "  #%02d %s", f, fr_s);
+            if (cfd >= 0) {
+                char fbuf[240];
+                int fn = snprintf(fbuf, sizeof(fbuf), "[CRASH]   #%02d %s\n", f, fr_s);
+                if (fn > 0) write(cfd, fbuf, (size_t)fn);
+            }
             if (next_fp <= cur_fp || next_fp > sp + 0x40000)
                 break;
             cur_fp = next_fp;
         }
+        if (cfd >= 0)
+            close(cfd);
     }
 
     struct sigaction *prev = nullptr;
@@ -695,6 +864,7 @@ static stack_t g_alt_stack{};
 static char g_alt_buf[64 * 1024];
 
 static void install() {
+    GhopDebug::init_log_path();
     // Fix #26: SA_ONSTACK requires a real alternate stack; register it once.
     if (!g_alt_stack.ss_sp) {
         memset(&g_alt_stack, 0, sizeof(g_alt_stack));
@@ -707,6 +877,7 @@ static void install() {
     hook_sig(SIGBUS, &g_prev_bus, &g_has_bus);
     hook_sig(SIGABRT, &g_prev_abrt, &g_has_abrt);
     hook_sig(SIGILL, &g_prev_ill, &g_has_ill);
+    GhopDebug::g_crash_armed.store(true, std::memory_order_relaxed);
 }
 } // namespace GhopCrash
 
@@ -717,26 +888,50 @@ static void *banfix_thread(void *) {
     bool hdmpve_done = false;
 
     for (int tries = 0; tries < 300; ++tries) {
-        if (!anogs_done && findLibrary("libanogs.so") != 0) {
-            apply_anogs_fix();
-            anogs_done = true;
-            __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "BanFix: libanogs.so patched+hooked base=0x%lx", (unsigned long)findLibrary("libanogs.so"));
+        if (!anogs_done) {
+            uintptr_t b = findLibrary("libanogs.so");
+            if (b != 0) {
+                apply_anogs_fix();
+                anogs_done = true;
+                GhopDebug::g_anogs_base.store(b, std::memory_order_relaxed);
+                GhopDebug::g_anogs_ok.store(true, std::memory_order_relaxed);
+                __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "BanFix: libanogs.so patched+hooked base=0x%lx", (unsigned long)b);
+                GhopDebug::log(1, "BanFix: libanogs.so armed (0x%lx)", (unsigned long)b);
+            }
         }
-        if (!ue4_done && findLibrary("libUE4.so") != 0) {
-            apply_ue4_fix();
-            ue4_done = true;
-            __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "BanFix: libUE4.so patched+hooked base=0x%lx", (unsigned long)findLibrary("libUE4.so"));
-            GhopCrash::install();
+        if (!ue4_done) {
+            uintptr_t b = findLibrary("libUE4.so");
+            if (b != 0) {
+                apply_ue4_fix();
+                ue4_done = true;
+                GhopDebug::g_ue4_base.store(b, std::memory_order_relaxed);
+                GhopDebug::g_ue4_ok.store(true, std::memory_order_relaxed);
+                __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "BanFix: libUE4.so patched+hooked base=0x%lx", (unsigned long)b);
+                GhopDebug::log(1, "BanFix: libUE4.so armed (0x%lx)", (unsigned long)b);
+                GhopCrash::install();
+            }
         }
-        if (!anort_done && findLibrary("libanort.so") != 0) {
-            apply_anort_fix();
-            anort_done = true;
-            __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "BanFix: libanort.so patched base=0x%lx", (unsigned long)findLibrary("libanort.so"));
+        if (!anort_done) {
+            uintptr_t b = findLibrary("libanort.so");
+            if (b != 0) {
+                apply_anort_fix();
+                anort_done = true;
+                GhopDebug::g_anort_base.store(b, std::memory_order_relaxed);
+                GhopDebug::g_anort_ok.store(true, std::memory_order_relaxed);
+                __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "BanFix: libanort.so patched base=0x%lx", (unsigned long)b);
+                GhopDebug::log(1, "BanFix: libanort.so armed (0x%lx)", (unsigned long)b);
+            }
         }
-        if (!hdmpve_done && findLibrary("libhdmpve.so") != 0) {
-            apply_hdmpve_fix();
-            hdmpve_done = true;
-            __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "BanFix: libhdmpve.so patched base=0x%lx", (unsigned long)findLibrary("libhdmpve.so"));
+        if (!hdmpve_done) {
+            uintptr_t b = findLibrary("libhdmpve.so");
+            if (b != 0) {
+                apply_hdmpve_fix();
+                hdmpve_done = true;
+                GhopDebug::g_hdmpve_base.store(b, std::memory_order_relaxed);
+                GhopDebug::g_hdmpve_ok.store(true, std::memory_order_relaxed);
+                __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "BanFix: libhdmpve.so patched base=0x%lx", (unsigned long)b);
+                GhopDebug::log(1, "BanFix: libhdmpve.so armed (0x%lx)", (unsigned long)b);
+            }
         }
         if (anogs_done && ue4_done && anort_done && hdmpve_done)
             break;
@@ -746,6 +941,7 @@ static void *banfix_thread(void *) {
     sleep(15);
     GhopCrash::install();
     __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "BanFix: GhopCrash re-armed after late init");
+    GhopDebug::log(1, "BanFix: GhopCrash re-armed after late init");
     return nullptr;
 }
 
@@ -757,6 +953,7 @@ static void install_full_fix(JavaVM *vm = nullptr) {
         return;
     }
     s_started = true;
+    GhopDebug::load_tail_from_file();
     GhopCrash::install();
     TlgLogger::start(vm);
     pthread_t t;

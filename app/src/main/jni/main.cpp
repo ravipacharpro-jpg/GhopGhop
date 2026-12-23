@@ -1038,7 +1038,7 @@ if (ImGui::Button(OBFUSCATE("Login"), {206.f, 31.f}))
                                 
                                 // Debug  button
                             ImGui::PushStyleColor(ImGuiCol_Button, tab == 6 ? active : inactive);
-                            if (ImGui::Button(OBFUSCATE(ICON_FA_LOCK " Debug "), ImVec2(128, 35)))
+                            if (ImGui::Button(OBFUSCATE(ICON_FA_BUG " Debug "), ImVec2(128, 35)))
                                 tab = 6;
 
                             ImGui::PopStyleColor(7);
@@ -2407,12 +2407,226 @@ ImGui::EndChild();
                         ImGui::EndChild();
                     }
                     
-                          if (tab == 6)
+                    if (tab == 6)
                     {
-                       ImGui::BeginChild(OBFUSCATE("####Configs"), ImVec2(0, 0), true);
+                        ImGui::BeginChild(OBFUSCATE("###DebugButtons"), ImVec2(0, 47), true);
                         {
-                     ImGui::Text(OBFUSCATE("Soon...")); 
+                            static ImVec4 active = ImVec4(1.0f, 0.0f, 0.0f, 1.0f);
+                            static ImVec4 inactive = ImVec4(0.2f, 0.2f, 0.2f, 1.0f);
+                            ImGui::SetCursorPos({150, 7});
+                            ImGui::PushStyleColor(ImGuiCol_Button, Debugtab == 0 ? active : inactive);
+                            if (ImGui::Button(OBFUSCATE("Status & RAM"), ImVec2(180, 32)))
+                                Debugtab = 0;
+                            ImGui::SameLine();
+                            ImGui::PushStyleColor(ImGuiCol_Button, Debugtab == 1 ? active : inactive);
+                            if (ImGui::Button(OBFUSCATE("Live Logs"), ImVec2(180, 32)))
+                                Debugtab = 1;
+                        }
+                        ImGui::EndChild();
+                        ImGui::PopStyleColor(2);
 
+                        ImGui::SetCursorPos({168, 63});
+
+                        ImGui::BeginChild(OBFUSCATE("####DebugBody"), ImVec2(0, 0), true);
+                        {
+                            static double s_lastSampleMs = -2000.0;
+                            static float s_rssMb = 0.0f, s_vmMb = 0.0f;
+                            static float s_memTotalMb = 0.0f, s_memAvailMb = 0.0f;
+                            static char s_snapshotStatus[128] = {0};
+
+                            double nowSec = ImGui::GetTime();
+                            if (nowSec - s_lastSampleMs >= 1.0)
+                            {
+                                s_lastSampleMs = nowSec;
+                                if (FILE *fs = fopen(OBFUSCATE("/proc/self/status"), "r"))
+                                {
+                                    char line[256];
+                                    while (fgets(line, sizeof(line), fs))
+                                    {
+                                        unsigned long kb = 0;
+                                        if (sscanf(line, "VmRSS: %lu kB", &kb) == 1)
+                                            s_rssMb = (float)kb / 1024.0f;
+                                        else if (sscanf(line, "VmSize: %lu kB", &kb) == 1)
+                                            s_vmMb = (float)kb / 1024.0f;
+                                    }
+                                    fclose(fs);
+                                }
+                                if (FILE *fm = fopen(OBFUSCATE("/proc/meminfo"), "r"))
+                                {
+                                    char line[256];
+                                    while (fgets(line, sizeof(line), fm))
+                                    {
+                                        unsigned long kb = 0;
+                                        if (sscanf(line, "MemTotal: %lu kB", &kb) == 1)
+                                            s_memTotalMb = (float)kb / 1024.0f;
+                                        else if (sscanf(line, "MemAvailable: %lu kB", &kb) == 1)
+                                            s_memAvailMb = (float)kb / 1024.0f;
+                                    }
+                                    fclose(fm);
+                                }
+                            }
+
+                            auto DrawStatusBadge = [](const char *label, bool ok, const char *okTxt, const char *badTxt)
+                            {
+                                ImGui::Text(OBFUSCATE("%s:"), label);
+                                ImGui::SameLine(220.0f);
+                                ImGui::TextColored(ok ? ImVec4(0.25f, 1.0f, 0.25f, 1.0f) : ImVec4(1.0f, 0.75f, 0.2f, 1.0f),
+                                                   "%s", ok ? okTxt : badTxt);
+                            };
+
+                            if (Debugtab == 0)
+                            {
+                                ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), OBFUSCATE("[System & RAM Monitor]"));
+                                ImGui::Separator();
+                                ImGui::Text(OBFUSCATE("App RSS / VM Size: %.1f MB / %.1f MB"), s_rssMb, s_vmMb);
+                                ImGui::Text(OBFUSCATE("Phone Avail / Total RAM: %.0f MB / %.0f MB"), s_memAvailMb, s_memTotalMb);
+                                ImGui::Text(OBFUSCATE("RAM Risk (LMKD):"));
+                                ImGui::SameLine(220.0f);
+                                if (s_memAvailMb <= 0.0f)
+                                    ImGui::TextColored(ImVec4(0.7f, 0.7f, 0.7f, 1.0f), OBFUSCATE("Reading..."));
+                                else if (s_memAvailMb < 350.0f)
+                                    ImGui::TextColored(ImVec4(1.0f, 0.2f, 0.2f, 1.0f), OBFUSCATE("HIGH RISK (<350 MB free)"));
+                                else if (s_memAvailMb < 600.0f)
+                                    ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), OBFUSCATE("MODERATE (<600 MB free)"));
+                                else
+                                    ImGui::TextColored(ImVec4(0.25f, 1.0f, 0.25f, 1.0f), OBFUSCATE("HEALTHY"));
+
+                                ImGui::Text(OBFUSCATE("Render FPS / Resolution: %.1f FPS | %dx%d"), io.Framerate, glWidth, glHeight);
+
+                                ImGui::Spacing();
+                                ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), OBFUSCATE("[BanFix & Native Hooks]"));
+                                ImGui::Separator();
+                                char ue4Buf[64], anogsBuf[64], anortBuf[64], hdmpveBuf[64];
+                                snprintf(ue4Buf, sizeof(ue4Buf), "ARMED (0x%lx)", (unsigned long)(UE4 ? UE4 : GhopDebug::g_ue4_base.load()));
+                                snprintf(anogsBuf, sizeof(anogsBuf), "ARMED (0x%lx)", (unsigned long)GhopDebug::g_anogs_base.load());
+                                snprintf(anortBuf, sizeof(anortBuf), "ARMED (0x%lx)", (unsigned long)GhopDebug::g_anort_base.load());
+                                snprintf(hdmpveBuf, sizeof(hdmpveBuf), "ARMED (0x%lx)", (unsigned long)GhopDebug::g_hdmpve_base.load());
+                                DrawStatusBadge(OBFUSCATE("libUE4.so"), GhopDebug::g_ue4_ok.load() || UE4 != 0, ue4Buf, OBFUSCATE("Waiting..."));
+                                DrawStatusBadge(OBFUSCATE("libanogs.so"), GhopDebug::g_anogs_ok.load(), anogsBuf, OBFUSCATE("Waiting..."));
+                                DrawStatusBadge(OBFUSCATE("libanort.so"), GhopDebug::g_anort_ok.load(), anortBuf, OBFUSCATE("Not loaded"));
+                                DrawStatusBadge(OBFUSCATE("libhdmpve.so"), GhopDebug::g_hdmpve_ok.load(), hdmpveBuf, OBFUSCATE("Not loaded"));
+                                DrawStatusBadge(OBFUSCATE("GhopCrash Handler"), GhopDebug::g_crash_armed.load(), OBFUSCATE("ARMED (SA_ONSTACK)"), OBFUSCATE("DISARMED"));
+                                DrawStatusBadge(OBFUSCATE("Shoot VTable[174]"), GhopDebug::g_shoot_vtable_ok.load(), OBFUSCATE("HOOKED"), OBFUSCATE("Inline / Pending weapon"));
+                                ImGui::Text(OBFUSCATE("Blocked Telemetry: [BAN-FIRE]=%d | [BAN-CATCH]=%d"),
+                                            GhopDebug::g_ban_fire_cnt.load(), GhopDebug::g_ban_catch_cnt.load());
+                                bool tlgOk = (TlgLogger::g_token.find("YOUR_") == std::string::npos &&
+                                              TlgLogger::g_chat.find("YOUR_") == std::string::npos);
+                                DrawStatusBadge(OBFUSCATE("Telegram Logger"), tlgOk, OBFUSCATE("CONFIGURED"), OBFUSCATE("DISABLED (no token)"));
+
+                                ImGui::Spacing();
+                                ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), OBFUSCATE("[Engine & Aim State]"));
+                                ImGui::Separator();
+                                auto *dbgWorld = GetWorld();
+                                DrawStatusBadge(OBFUSCATE("UWorld / GNames / UObj"),
+                                                (!isObjectInvalid(dbgWorld) && SDK::FName::GNames && SDK::UObject::GUObjectArray),
+                                                OBFUSCATE("VALID"), OBFUSCATE("LOBBY / NULL"));
+                                DrawStatusBadge(OBFUSCATE("PlayerCtrl / LocalPawn"),
+                                                (!isObjectInvalid(g_PlayerController) && !isObjectInvalid(g_PlayerCharacter)),
+                                                OBFUSCATE("IN MATCH"), OBFUSCATE("NONE"));
+                                const char *aimModesDbg[] = {"Off", "Silent Aim", "Bullet Tracking", "Silent Aim v3", "Aimbot Camera"};
+                                const char *curModeName = (AimMode >= 0 && AimMode <= 4) ? aimModesDbg[AimMode] : "Unknown";
+                                ImGui::Text(OBFUSCATE("AimBot: %s | Mode: %s | FOV: %.0f | 360: %s | FakeFix: %s"),
+                                            AimEnable ? "ON" : "OFF", curModeName, FOV,
+                                            BypassFovLimit ? "ON" : "OFF", FixFakeDamage ? "ON" : "OFF");
+
+                                ImGui::Spacing();
+                                ImGui::Separator();
+                                bool autoFile = GhopDebug::g_auto_file_log.load();
+                                if (ImGui::Checkbox(OBFUSCATE("Auto-Save All Logs to GhopDebug.log"), &autoFile))
+                                {
+                                    GhopDebug::g_auto_file_log.store(autoFile);
+                                    GhopDebug::log(0, "Debug: auto file log %s", autoFile ? "ENABLED" : "DISABLED");
+                                }
+
+                                if (ImGui::Button(OBFUSCATE("Test GhopLog Ping"), ImVec2(200, 32)))
+                                {
+                                    __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
+                                        "[Debug] Ping RSS=%.1fMB Avail=%.0fMB FPS=%.1f", s_rssMb, s_memAvailMb, io.Framerate);
+                                    GhopDebug::log(1, "[Debug] Ping RSS=%.1fMB Avail=%.0fMB FPS=%.1f",
+                                                   s_rssMb, s_memAvailMb, io.Framerate);
+                                    TlgLogger::push("[Debug] Manual Ping OK");
+                                    snprintf(s_snapshotStatus, sizeof(s_snapshotStatus), "Ping emitted to Logcat & Live Logs");
+                                }
+                                ImGui::SameLine();
+                                if (ImGui::Button(OBFUSCATE("Save Debug Snapshot"), ImVec2(210, 32)))
+                                {
+                                    GhopDebug::init_log_path();
+                                    if (GhopDebug::g_log_path[0] != '\0')
+                                    {
+                                        FILE *out = fopen(GhopDebug::g_log_path, "a");
+                                        if (out)
+                                        {
+                                            fprintf(out, "=== SNAPSHOT RSS=%.1fMB Avail=%.0f/%.0fMB FPS=%.1f UE4=0x%lx ANOGS=0x%lx Fire=%d Catch=%d ===\n",
+                                                    s_rssMb, s_memAvailMb, s_memTotalMb, io.Framerate,
+                                                    (unsigned long)(UE4 ? UE4 : GhopDebug::g_ue4_base.load()),
+                                                    (unsigned long)GhopDebug::g_anogs_base.load(),
+                                                    GhopDebug::g_ban_fire_cnt.load(), GhopDebug::g_ban_catch_cnt.load());
+                                            auto entries = GhopDebug::snapshot_logs();
+                                            for (const auto &e : entries)
+                                                fprintf(out, "%s\n", e.text);
+                                            fclose(out);
+                                            GhopDebug::log(1, "Snapshot saved to GhopDebug.log");
+                                            snprintf(s_snapshotStatus, sizeof(s_snapshotStatus), "Saved: %s", GhopDebug::g_log_path);
+                                        }
+                                        else
+                                        {
+                                            snprintf(s_snapshotStatus, sizeof(s_snapshotStatus), "Failed to open log file");
+                                        }
+                                    }
+                                }
+                                if (s_snapshotStatus[0] != '\0')
+                                {
+                                    ImGui::TextColored(ImVec4(0.3f, 0.9f, 1.0f, 1.0f), "%s", s_snapshotStatus);
+                                }
+                            }
+                            else if (Debugtab == 1)
+                            {
+                                auto entries = GhopDebug::snapshot_logs();
+                                ImGui::Text(OBFUSCATE("Recent Events (%d / 60):"), (int)entries.size());
+                                ImGui::SameLine();
+                                if (ImGui::Button(OBFUSCATE("Clear View"), ImVec2(115, 26)))
+                                {
+                                    GhopDebug::clear_logs();
+                                }
+                                ImGui::SameLine();
+                                if (ImGui::Button(OBFUSCATE("Wipe File"), ImVec2(115, 26)))
+                                {
+                                    GhopDebug::init_log_path();
+                                    if (GhopDebug::g_log_path[0] != '\0')
+                                        unlink(GhopDebug::g_log_path);
+                                    GhopDebug::clear_logs();
+                                }
+                                ImGui::SameLine();
+                                if (ImGui::Button(OBFUSCATE("Reload File"), ImVec2(120, 26)))
+                                {
+                                    GhopDebug::clear_logs();
+                                    GhopDebug::load_tail_from_file();
+                                }
+                                ImGui::Separator();
+
+                                ImGui::BeginChild(OBFUSCATE("###DebugLogScroll"), ImVec2(0, 0), true);
+                                {
+                                    if (entries.empty())
+                                    {
+                                        ImGui::TextDisabled(OBFUSCATE("No events captured yet..."));
+                                    }
+                                    else
+                                    {
+                                        for (int i = (int)entries.size() - 1; i >= 0; --i)
+                                        {
+                                            const auto &e = entries[i];
+                                            ImVec4 col = ImVec4(0.92f, 0.92f, 0.94f, 1.0f);
+                                            if (e.level == 1) col = ImVec4(0.30f, 1.0f, 0.35f, 1.0f);
+                                            else if (e.level == 2) col = ImVec4(1.0f, 0.78f, 0.20f, 1.0f);
+                                            else if (e.level >= 3) col = ImVec4(1.0f, 0.30f, 0.30f, 1.0f);
+                                            ImGui::PushStyleColor(ImGuiCol_Text, col);
+                                            ImGui::TextWrapped("%s", e.text);
+                                            ImGui::PopStyleColor();
+                                        }
+                                    }
+                                }
+                                ImGui::EndChild();
+                            }
                         }
                         ImGui::EndChild();
                     }
@@ -2596,7 +2810,9 @@ void RunMemoryFeatures()
                                 uintptr_t pageStart = slotAddr & ~(pageSize - 1);
                                 mprotect(reinterpret_cast<void *>(pageStart), pageSize, PROT_READ | PROT_WRITE);
                                 VTable[174] = reinterpret_cast<void *>(hShootBulletInner_VTable);
+                                GhopDebug::g_shoot_vtable_ok.store(true, std::memory_order_relaxed);
                                 __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "Armed ShootWeapon VTable[174] hook (orig=0x%lx)", (unsigned long)(entry - UE4));
+                                GhopDebug::log(1, "Armed ShootWeapon VTable[174] (orig=0x%lx)", (unsigned long)(entry - UE4));
                             }
                         }
 
@@ -3451,6 +3667,7 @@ void *main_thread(void *) {
 	Tools::Hook((void *)(UE4 + GetMuzzleTransform_Offset), (void *)GetMuzzleTransform, (void **)&O_GetMuzzleTransform);    
     GhopCrash::install();
     __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "main_thread: hooks + GhopCrash armed (UE4=0x%lx)", (unsigned long)UE4);
+    GhopDebug::log(1, "main_thread: hooks + GhopCrash armed (UE4=0x%lx)", (unsigned long)UE4);
     
     pthread_t GameInfo;
     pthread_t Memory;
