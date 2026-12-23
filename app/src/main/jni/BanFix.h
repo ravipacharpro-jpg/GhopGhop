@@ -246,14 +246,11 @@ static inline bool bad_cfg(const char *a2) {
 
 // ===================== HOOK IMPLEMENTATIONS =====================
 
-// 30-MIN FIX (libUE4.so+0x7E67494): returns 999 + preserves side-effects
-__int64 sub_7E67494(__int64 a1, __int64 a2, __int64 *a3) {
-    __int64 v3 = *(_QWORD *)(a2 + 99);
-    if (v3)
-        ++v3;
-    *(_QWORD *)(a2 + 99) = v3;
-    __int64 result = (*(__int64 (__fastcall **)(__int64))(*(_QWORD *)a1 + 66LL))(a1);
-    *a3 = result;
+// 30-MIN FIX (libUE4.so+0x7E67494): call original for valid side-effects, return sentinel 999
+__int64 (*osub_7E67494)(__int64 a1, __int64 a2, __int64 *a3, __int64 a4);
+__int64 hsub_7E67494(__int64 a1, __int64 a2, __int64 *a3, __int64 a4) {
+    if (osub_7E67494)
+        osub_7E67494(a1, a2, a3, a4);
     ban_fire("libUE4.so+0x7E67494", "sentinel 999 returned");
     return 999LL;
 }
@@ -413,7 +410,7 @@ static void apply_ue4_fix() {
     PATCH_LIB("libUE4.so", "0x916A670", "00 00 80 D2 C0 03 5F D6");
     // Removed 0xBE01680: returning 0 caused SIGSEGV at libUE4.so+0xBE01F44 (fault addr 0x28)
 
-    HOOK_LIB_NO_ORIG("libUE4.so", "0x7E67494", sub_7E67494);
+    HOOK_LIB("libUE4.so", "0x7E67494", hsub_7E67494, osub_7E67494);
 }
 
 static void apply_anogs_fix() {
