@@ -581,8 +581,8 @@ static void apply_anogs_fix() {
     PATCH_LIB("libanogs.so", "0x1D2E20", "C0 03 5F D6");
 // CLIENT-DATA KEEPALIVE restored: PATCH_LIB("libanogs.so", "0x1D9104", "00 00 80 D2 C0 03 5F D6");
 // CLIENT-DATA KEEPALIVE restored: PATCH_LIB("libanogs.so", "0x1DB4B4", "00 00 80 D2 C0 03 5F D6");
-    PATCH_LIB("libanogs.so", "0x1DB520", "00 00 80 D2 C0 03 5F D6");
-    PATCH_LIB("libanogs.so", "0x1DBBAC", "00 00 80 D2 C0 03 5F D6");
+// CLIENT-DATA KEEPALIVE #36 restored: PATCH_LIB("libanogs.so", "0x1DB520", "00 00 80 D2 C0 03 5F D6");
+// CLIENT-DATA KEEPALIVE #36 restored: PATCH_LIB("libanogs.so", "0x1DBBAC", "00 00 80 D2 C0 03 5F D6");
     PATCH_LIB("libanogs.so", "0x21813C", "C0 03 5F D6");
     PATCH_LIB("libanogs.so", "0x22F374", "C0 03 5F D6");
     PATCH_LIB("libanogs.so", "0x270818", "1F 20 03 D5");

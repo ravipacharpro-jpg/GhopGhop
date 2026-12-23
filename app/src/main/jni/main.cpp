@@ -3182,6 +3182,14 @@ void RunMemoryFeatures()
                                       "termination flag SET: force-end/force-leave no-receive-client-data");
                         flags[0] = 0; // bShouldForceEndWhenNoReceiveClientDataForTimes
                         flags[1] = 0; // bShouldForceLeaveWhenNoReceiveClientDataForTimes
+                        // Fix #36: stop the flag at source — disable the force-end timer and
+                        // the BioForceEndWhenNoReceiveClientData delegate (0x0D30, 0x10 bytes).
+                        float *timeout = (float *)((uintptr_t)BioMove + 0x13B8); // ForceEndWhenNoReceiveClientDataTime
+                        if (Tools::IsPtrValid(timeout))
+                            *timeout = 3600.0f;
+                        uint8_t *delegate = (uint8_t *)((uintptr_t)BioMove + 0x0D30);
+                        if (Tools::IsPtrValid(delegate))
+                            memset(delegate, 0, 0x10);
                     }
                 }
             }
@@ -3555,6 +3563,22 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
     const char *EngineHUD = ("Function Engine.HUD.ReceiveDrawHUD");
     if (pFunc)
     {
+        // Fix #35 (Ghidra + SDK verified): neutralize all Helpshift support UFunctions.
+        // Java HSMainActivity.onStart crashes with NPE on background resume
+        // (FragmentActivity.onStart -> MainThread-UE4 FATAL EXCEPTION -> lobby kick).
+        // Blocks: HelpshiftShowFAQs*, HelpshiftShowConversion*, HelpshiftUpload*,
+        // HelpshiftRequestUnreadMessagesCount, IsHelpshiftEnable* (returns false).
+        std::string hsFull = pFunc->GetFullName();
+        if (hsFull.find("Helpshift") != std::string::npos)
+        {
+            if (hsFull.find("IsHelpshiftEnable") != std::string::npos && pArgs)
+                *reinterpret_cast<uint8_t *>(pArgs) = 0;   // bool return = false
+            char hsMsg[220];
+            snprintf(hsMsg, sizeof(hsMsg), "Helpshift UFunction blocked: %s", hsFull.c_str());
+            ban_fire("libUE4.so+ProcessEvent", hsMsg);
+            return nullptr;
+        }
+
         if (pFunc->GetFullName() == EngineHUD)
         {
             AHUD *pHUD = (AHUD *)pObj;
