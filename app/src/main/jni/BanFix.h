@@ -592,13 +592,13 @@ static void apply_anogs_fix() {
     PATCH_LIB("libanogs.so", "0x4C3BDC", "C0 03 5F D6");
     PATCH_LIB("libanogs.so", "0x4C40BC", "04 00 00 14");
     PATCH_LIB("libanogs.so", "0x4C40C8", "1F 20 03 D5");
-    PATCH_LIB("libanogs.so", "0x4D376C", "00 00 80 D2 C0 03 5F D6");
+// DATA-SAFE #31 DISABLED:     PATCH_LIB("libanogs.so", "0x4D376C", "00 00 80 D2 C0 03 5F D6");
     PATCH_LIB("libanogs.so", "0x4D7F80", "C0 03 5F D6");
     PATCH_LIB("libanogs.so", "0x4D7FB0", "C0 03 5F D6");
     PATCH_LIB("libanogs.so", "0x4D8298", "00 00 80 D2 C0 03 5F D6");
     PATCH_LIB("libanogs.so", "0x4D83C4", "00 00 80 D2 C0 03 5F D6");
     PATCH_LIB("libanogs.so", "0x4DCED4", "C0 03 5F D6");
-    PATCH_LIB("libanogs.so", "0x4E7BAC", "00 00 80 D2 C0 03 5F D6");
+// DATA-SAFE #31 DISABLED:     PATCH_LIB("libanogs.so", "0x4E7BAC", "00 00 80 D2 C0 03 5F D6");
     PATCH_LIB("libanogs.so", "0x4E8E04", "00 00 80 D2 C0 03 5F D6");
     PATCH_LIB("libanogs.so", "0x51D5F0", "C0 03 5F D6");
     PATCH_LIB("libanogs.so", "0x4D0930", "00 00 80 D2 C0 03 5F D6");
@@ -606,7 +606,7 @@ static void apply_anogs_fix() {
 
     HOOK_LIB("libanogs.so", "0x463C80", hsub_463C80, osub_463C80);
     HOOK_LIB("libanogs.so", "0x51DF40", hsub_android_log_print, osub_android_log_print);
-    HOOK_LIB("libanogs.so", "0x22EF80", hsub_22EF80, osub_22EF80);
+// DATA-SAFE #31 DISABLED:     HOOK_LIB("libanogs.so", "0x22EF80", hsub_22EF80, osub_22EF80);
     HOOK_LIB("libanogs.so", "0x3379F0", hook_3379F0, orig_3379F0);
     HOOK_LIB_NO_ORIG("libanogs.so", "0x37211C", sub_37211C);
     HOOK_LIB("libanogs.so", "0x36ACC8", hook_36ACC8, osub_36ACC8);
@@ -623,16 +623,15 @@ static void apply_anort_fix() {
 }
 
 static void apply_hdmpve_fix() {
-    PATCH_LIB("libhdmpve.so", "0x9BECC",  "00 00 80 D2 C0 03 5F D6");
-    PATCH_LIB("libhdmpve.so", "0x177A08", "00 00 80 D2 C0 03 5F D6");
-    PATCH_LIB("libhdmpve.so", "0x28F038", "00 00 80 D2 C0 03 5F D6");
-    PATCH_LIB("libhdmpve.so", "0x29BF70", "00 00 80 D2 C0 03 5F D6");
-    PATCH_LIB("libhdmpve.so", "0x3EEE64", "00 00 80 D2 C0 03 5F D6");
-    PATCH_LIB("libhdmpve.so", "0x414248", "00 00 80 D2 C0 03 5F D6");
-    PATCH_LIB("libhdmpve.so", "0x45F19C", "00 00 80 D2 C0 03 5F D6");
-    PATCH_LIB("libhdmpve.so", "0x45F668", "00 00 80 D2 C0 03 5F D6");
+// DATA-SAFE #31 DISABLED:     PATCH_LIB("libhdmpve.so", "0x9BECC",  "00 00 80 D2 C0 03 5F D6");
+// DATA-SAFE #31 DISABLED:     PATCH_LIB("libhdmpve.so", "0x177A08", "00 00 80 D2 C0 03 5F D6");
+// DATA-SAFE #31 DISABLED:     PATCH_LIB("libhdmpve.so", "0x28F038", "00 00 80 D2 C0 03 5F D6");
+// DATA-SAFE #31 DISABLED:     PATCH_LIB("libhdmpve.so", "0x29BF70", "00 00 80 D2 C0 03 5F D6");
+// DATA-SAFE #31 DISABLED:     PATCH_LIB("libhdmpve.so", "0x3EEE64", "00 00 80 D2 C0 03 5F D6");
+// DATA-SAFE #31 DISABLED:     PATCH_LIB("libhdmpve.so", "0x414248", "00 00 80 D2 C0 03 5F D6");
+// DATA-SAFE #31 DISABLED:     PATCH_LIB("libhdmpve.so", "0x45F19C", "00 00 80 D2 C0 03 5F D6");
+// DATA-SAFE #31 DISABLED:     PATCH_LIB("libhdmpve.so", "0x45F668", "00 00 80 D2 C0 03 5F D6");
 }
-
 // ===================== CRASH CATCHER (CATCHES SIGSEGV/SIGBUS BEFORE CRASHKIT) =====================
 namespace GhopCrash {
 struct DlSearchCtx {
