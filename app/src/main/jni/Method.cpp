@@ -58,6 +58,7 @@ bool MethodAimLine = false;
 bool TargetTrainingDummies = true;
 // Aim Value
 int MethodAimPostitionZ = 0.f;
+float CameraAimSmooth = 3.0f;
 // Sgv
 bool AutoSilentGodViewFake;
 bool AutoSilentGodView;

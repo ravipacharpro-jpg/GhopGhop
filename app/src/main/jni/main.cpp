@@ -456,6 +456,64 @@ void hShootBulletInner_Impl(USTExtraShootWeaponComponent *ShootComponent, FVecto
         }
     }
 
+    if (AimEnable && AimMode == 4 && g_PlayerCharacter->bIsWeaponFiring && Tools::IsPtrValid(g_PlayerController->PlayerCameraManager))
+    {
+        auto WeaponMgr = g_PlayerCharacter->WeaponManagerComponent;
+        if (Tools::IsPtrValid(WeaponMgr))
+        {
+            auto slot = WeaponMgr->GetCurrentUsingPropSlot();
+            if ((int)slot.GetValue() >= 1 && (int)slot.GetValue() <= 3)
+            {
+                auto CurrentWeapon = (ASTExtraShootWeapon *)WeaponMgr->CurrentWeaponReplicated;
+                if (!isObjectInvalid(CurrentWeapon))
+                {
+                    ASTExtraPlayerCharacter *Target = GetBestLineTarget();
+                    if (!isObjectInvalid(Target))
+                    {
+                        FVector camLoc = g_PlayerController->PlayerCameraManager->CameraCache.POV.Location;
+                        if (!FixFakeDamage || VisCheck || AutoSilentGodView || g_PlayerController->LineOfSightTo(Target, camLoc, true))
+                        {
+                            float BulletFireSpeed = CurrentWeapon->GetBulletFireSpeedFromEntity();
+                            FVector targetAimPos{};
+                            if (ComputeTargetAimPos(Target, BulletFireSpeed, targetAimPos))
+                            {
+                                FVector dir = targetAimPos - camLoc;
+                                float lenSq = dir.X * dir.X + dir.Y * dir.Y + dir.Z * dir.Z;
+                                if (lenSq > 0.0001f)
+                                {
+                                    FRotator desired = MakeRotFromX(dir);
+                                    FRotator current = g_PlayerController->ControlRotation;
+                                    while (current.Pitch > 180.f) current.Pitch -= 360.f;
+                                    while (current.Pitch < -180.f) current.Pitch += 360.f;
+                                    while (current.Yaw > 180.f) current.Yaw -= 360.f;
+                                    while (current.Yaw < -180.f) current.Yaw += 360.f;
+
+                                    float dPitch = desired.Pitch - current.Pitch;
+                                    float dYaw = desired.Yaw - current.Yaw;
+                                    while (dPitch > 180.f) dPitch -= 360.f;
+                                    while (dPitch < -180.f) dPitch += 360.f;
+                                    while (dYaw > 180.f) dYaw -= 360.f;
+                                    while (dYaw < -180.f) dYaw += 360.f;
+
+                                    float smooth = (CameraAimSmooth < 1.0f) ? 1.0f : CameraAimSmooth;
+                                    FRotator out{};
+                                    out.Pitch = current.Pitch + dPitch / smooth;
+                                    out.Yaw = current.Yaw + dYaw / smooth;
+                                    out.Roll = 0.f;
+                                    if (out.Pitch > 75.f) out.Pitch = 75.f;
+                                    if (out.Pitch < -75.f) out.Pitch = -75.f;
+                                    while (out.Yaw > 180.f) out.Yaw -= 360.f;
+                                    while (out.Yaw < -180.f) out.Yaw += 360.f;
+                                    g_PlayerController->ControlRotation = out;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if ((AimEnable && (AimMode == 1 || AimMode == 2 || AimMode == 3)) || FixFakeDamage)
         {
             ASTExtraPlayerCharacter *Target = GetBestLineTarget();
@@ -1577,8 +1635,12 @@ ImGui::EndChild();
                                 ImGui::Text(OBFUSCATE(" Press Tab on slider for custom value"));
                                 ImGui::Separator();
 
-                                const char *AimModeCombo[] = {oxorany(" Off"), oxorany(" Silent Aim (Rank)"), oxorany(" Bullet Tracking"), oxorany(" Silent Aim v3")};
+                                const char *AimModeCombo[] = {oxorany(" Off"), oxorany(" Silent Aim (Rank)"), oxorany(" Bullet Tracking"), oxorany(" Silent Aim v3"), oxorany(" Aimbot Camera")};
                                 ImGui::Combo(OBFUSCATE(" Aimbot Engine"), &AimMode, AimModeCombo, IM_ARRAYSIZE(AimModeCombo));
+                                if (AimMode == 4)
+                                {
+                                    ImGui::SliderFloat(OBFUSCATE("Camera Smooth"), &CameraAimSmooth, 1.0f, 15.0f, "%.1f");
+                                }
                                 ImGui::Separator();
 
                                 ImGui::TextColored(ImVec4(255, 255, 0, 1.00f), (OBFUSCATE("Z-Position Control")));
@@ -2422,6 +2484,64 @@ void RunMemoryFeatures()
             {
                 for (int j = 0; j < angles.Num() && j < (int)s_origHitAngles.size(); j++)
                     angles[j].Angle = s_origHitAngles[j];
+            }
+        }
+    }
+
+    if (AimEnable && AimMode == 4 && g_PlayerCharacter->bIsWeaponFiring && Tools::IsPtrValid(g_PlayerController->PlayerCameraManager))
+    {
+        auto WeaponMgr = g_PlayerCharacter->WeaponManagerComponent;
+        if (Tools::IsPtrValid(WeaponMgr))
+        {
+            auto slot = WeaponMgr->GetCurrentUsingPropSlot();
+            if ((int)slot.GetValue() >= 1 && (int)slot.GetValue() <= 3)
+            {
+                auto CurrentWeapon = (ASTExtraShootWeapon *)WeaponMgr->CurrentWeaponReplicated;
+                if (!isObjectInvalid(CurrentWeapon))
+                {
+                    ASTExtraPlayerCharacter *Target = GetBestLineTarget();
+                    if (!isObjectInvalid(Target))
+                    {
+                        FVector camLoc = g_PlayerController->PlayerCameraManager->CameraCache.POV.Location;
+                        if (!FixFakeDamage || VisCheck || AutoSilentGodView || g_PlayerController->LineOfSightTo(Target, camLoc, true))
+                        {
+                            float BulletFireSpeed = CurrentWeapon->GetBulletFireSpeedFromEntity();
+                            FVector targetAimPos{};
+                            if (ComputeTargetAimPos(Target, BulletFireSpeed, targetAimPos))
+                            {
+                                FVector dir = targetAimPos - camLoc;
+                                float lenSq = dir.X * dir.X + dir.Y * dir.Y + dir.Z * dir.Z;
+                                if (lenSq > 0.0001f)
+                                {
+                                    FRotator desired = MakeRotFromX(dir);
+                                    FRotator current = g_PlayerController->ControlRotation;
+                                    while (current.Pitch > 180.f) current.Pitch -= 360.f;
+                                    while (current.Pitch < -180.f) current.Pitch += 360.f;
+                                    while (current.Yaw > 180.f) current.Yaw -= 360.f;
+                                    while (current.Yaw < -180.f) current.Yaw += 360.f;
+
+                                    float dPitch = desired.Pitch - current.Pitch;
+                                    float dYaw = desired.Yaw - current.Yaw;
+                                    while (dPitch > 180.f) dPitch -= 360.f;
+                                    while (dPitch < -180.f) dPitch += 360.f;
+                                    while (dYaw > 180.f) dYaw -= 360.f;
+                                    while (dYaw < -180.f) dYaw += 360.f;
+
+                                    float smooth = (CameraAimSmooth < 1.0f) ? 1.0f : CameraAimSmooth;
+                                    FRotator out{};
+                                    out.Pitch = current.Pitch + dPitch / smooth;
+                                    out.Yaw = current.Yaw + dYaw / smooth;
+                                    out.Roll = 0.f;
+                                    if (out.Pitch > 75.f) out.Pitch = 75.f;
+                                    if (out.Pitch < -75.f) out.Pitch = -75.f;
+                                    while (out.Yaw > 180.f) out.Yaw -= 360.f;
+                                    while (out.Yaw < -180.f) out.Yaw += 360.f;
+                                    g_PlayerController->ControlRotation = out;
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

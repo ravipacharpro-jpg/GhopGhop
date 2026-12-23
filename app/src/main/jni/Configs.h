@@ -161,6 +161,7 @@ void SaveConfig()
     ini.SetBoolValue("Aim", "Aim Line", MethodAimLine);
     ini.SetDoubleValue("Aim", "Aim Z Postition", MethodAimPostitionZ);
     ini.SetDoubleValue("Aim", "Aim Mode", AimMode);
+    ini.SetDoubleValue("Aim", "Camera Aim Smooth", CameraAimSmooth);
     ini.SetBoolValue("Memory", "FTF", AutoSilentGodViewFake);
     ini.SetBoolValue("Memory", "Silent God View", AutoSilentGodView);
     ini.SetBoolValue("Memory", "Mod Skins", ModSkin);
@@ -392,6 +393,7 @@ void LoadConfig()
     Settings::ESP::Size::PlayerName = ini.GetDoubleValue("ESP", "Player name size", 14.0f);
     Settings::ESP::Size::BotName = ini.GetDoubleValue("ESP", "Bot name size", 15.0f);
     MethodAimPostitionZ = ini.GetDoubleValue("Aim", "Aim Z Postition", 0.f);
+    CameraAimSmooth = (float)ini.GetDoubleValue("Aim", "Camera Aim Smooth", 3.0f);
     AutoSilentGodViewFake = ini.GetBoolValue("Memory", "FTF", false);
     AutoSilentGodView = ini.GetBoolValue("Memory", "Silent God View", false);
     PlayerGodView = ini.GetBoolValue("Memory", "Player God View", false);
@@ -501,6 +503,7 @@ void UnloadConfig()
     FromCenterAimLine = false;
     CountStyle = 1;
     MethodAimPostitionZ = 0.f;
+    CameraAimSmooth = 3.0f;
     AimMode = 0.f;
     AutoSilentGodViewFake = false;
     AutoSilentGodView = false;
