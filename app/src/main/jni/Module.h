@@ -951,7 +951,8 @@ std::string playerstatus(int GetEnemyState)
     case 263:
         return "RELOADING";
         break;
-    case 65568 || 65544:
+    case 65568:
+    case 65544:
         return "FIGHT MEDICINE";
         break;
     case 4194308:
@@ -1068,8 +1069,10 @@ std::string playerstatus(int GetEnemyState)
     case 4194307:
         return "SWIMMING";
         break;
-        return "";
+    default:
+        break;
     }
+    return "";
 }
 
 std::string GetPackageName()
@@ -1116,13 +1119,20 @@ struct D3DMatrix
 D3DMatrix GetMatrix()
 {
 	static UCanvas *Canvas = nullptr;
+	static UWorld *s_lastWorld = nullptr;
+	UWorld *curWorld = GetWorld();
+	if (curWorld != s_lastWorld)
+	{
+		Canvas = nullptr;
+		s_lastWorld = curWorld;
+	}
 
-	if (Canvas == nullptr)
+	if (Canvas == nullptr || !Tools::IsPtrValid(Canvas))
 	{
 		Canvas = UObject::FindObject<UCanvas>(OBFUSCATE("Canvas Transient.DebugCanvasObject"));
 	}
 
-	if (!Canvas)
+	if (!Canvas || !Tools::IsPtrValid(Canvas))
 	{
 		return D3DMatrix{};
 	}
