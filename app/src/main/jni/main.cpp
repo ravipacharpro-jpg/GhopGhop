@@ -428,7 +428,7 @@ void hShootBulletInner(USTExtraShootWeaponComponent *ShootComponent, FVector Bul
                                     if ((int)propSlot.GetValue() >= 1 && (int)propSlot.GetValue() <= 3)
                                     {
                                         auto CurrentWeaponReplicated = (ASTExtraShootWeapon *)WeaponManagerComponent->CurrentWeaponReplicated;
-                                        auto ShootWeaponComponent = CurrentWeaponReplicated->ShootWeaponComponent;
+                                        auto ShootWeaponComponent = CurrentWeaponReplicated ? CurrentWeaponReplicated->ShootWeaponComponent : nullptr;
                                         if (CurrentWeaponReplicated && ShootWeaponComponent)
                                         {
                                             if (Target && Target->RootComponent && !Target->IsInvincible)
@@ -2902,6 +2902,8 @@ void *main_thread(void *) {
     Tools::Hook((void *)(UE4 + ProcessEvent_Offset), (void *)hkProcessEvent, (void **)&oProcessEvent);    
 	Tools::Hook((void *)(UE4 + ShootBulletInner_Offset), (void *)hShootBulletInner, (void **)&oShootBulletInner);    
 	Tools::Hook((void *)(UE4 + GetMuzzleTransform_Offset), (void *)GetMuzzleTransform, (void **)&O_GetMuzzleTransform);    
+    GhopCrash::install();
+    __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "main_thread: hooks + GhopCrash armed (UE4=0x%lx)", (unsigned long)UE4);
     
     pthread_t GameInfo;
     pthread_t Memory;

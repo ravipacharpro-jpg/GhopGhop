@@ -18,6 +18,12 @@
 #include <vector>
 #include <mutex>
 #include <unordered_map>
+#include <android/log.h>
+#include <signal.h>
+#include <ucontext.h>
+#include <link.h>
+#include <fcntl.h>
+#include <sys/syscall.h>
 
 #ifndef XLOX_GOAT
 #define XLOX_GOAT(RET, NAME, ARGS) RET NAME ARGS
@@ -208,7 +214,9 @@ static inline bool ban_event(const std::string &s) {
 static inline void ban_catch(const char *origin, const std::string &line) {
     if (!ban_event(line))
         return;
-    TlgLogger::push(std::string("[BAN-CATCH ") + origin + "] " + line.substr(0, 600));
+    std::string msg = std::string("[BAN-CATCH ") + origin + "] " + line.substr(0, 600);
+    __android_log_print(ANDROID_LOG_WARN, "GhopGhop", "%s", msg.c_str());
+    TlgLogger::push(msg);
 }
 
 // ===== REAL OFFSET-FIRE TELEMETRY (throttled: max 1 msg / origin / 20s) =====
@@ -223,7 +231,9 @@ static inline void ban_fire(const char *origin, const char *reason) {
             return;
         last = now;
     }
-    TlgLogger::push(std::string("[BAN-FIRE ") + origin + "] " + reason);
+    std::string msg = std::string("[BAN-FIRE ") + origin + "] " + reason;
+    __android_log_print(ANDROID_LOG_WARN, "GhopGhop", "%s", msg.c_str());
+    TlgLogger::push(msg);
 }
 
 static const char *bad_keys[] = {
@@ -474,6 +484,219 @@ static void apply_hdmpve_fix() {
     PATCH_LIB("libhdmpve.so", "0x45F668", "00 00 80 D2 C0 03 5F D6");
 }
 
+// ===================== CRASH CATCHER (CATCHES SIGSEGV/SIGBUS BEFORE CRASHKIT) =====================
+namespace GhopCrash {
+struct DlSearchCtx {
+    uintptr_t addr;
+    uintptr_t base;
+    char name[128];
+    bool found;
+};
+
+static int dl_cb(struct dl_phdr_info *info, size_t, void *data) {
+    auto *ctx = (DlSearchCtx *)data;
+    if (!info || !info->dlpi_phdr)
+        return 0;
+    for (int i = 0; i < info->dlpi_phnum; ++i) {
+        if (info->dlpi_phdr[i].p_type != PT_LOAD)
+            continue;
+        uintptr_t start = (uintptr_t)info->dlpi_addr + info->dlpi_phdr[i].p_vaddr;
+        uintptr_t end = start + info->dlpi_phdr[i].p_memsz;
+        if (ctx->addr >= start && ctx->addr < end) {
+            ctx->base = (uintptr_t)info->dlpi_addr;
+            const char *n = (info->dlpi_name && info->dlpi_name[0]) ? info->dlpi_name : "<main>";
+            const char *sl = strrchr(n, '/');
+            n = sl ? (sl + 1) : n;
+            snprintf(ctx->name, sizeof(ctx->name), "%s", n);
+            ctx->found = true;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static uintptr_t parse_hex_u(const char *s, const char **endp) {
+    uintptr_t v = 0;
+    while (*s) {
+        char c = *s;
+        uintptr_t d = 16;
+        if (c >= '0' && c <= '9') d = (uintptr_t)(c - '0');
+        else if (c >= 'a' && c <= 'f') d = (uintptr_t)(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') d = (uintptr_t)(c - 'A' + 10);
+        else break;
+        v = (v << 4) | d;
+        ++s;
+    }
+    if (endp) *endp = s;
+    return v;
+}
+
+static bool lookup_maps(uintptr_t addr, char *out, size_t out_sz) {
+    int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    char buf[4096];
+    char line[512];
+    size_t lpos = 0;
+    uintptr_t mod_base = 0;
+    char mod_name[128] = {0};
+    bool matched = false;
+    ssize_t n;
+    while (!matched && (n = read(fd, buf, sizeof(buf))) > 0) {
+        for (ssize_t i = 0; i < n; ++i) {
+            char ch = buf[i];
+            if (ch == '\n' || lpos >= sizeof(line) - 1) {
+                line[lpos] = '\0';
+                lpos = 0;
+                const char *p = line;
+                uintptr_t s = parse_hex_u(p, &p);
+                if (*p == '-') {
+                    ++p;
+                    uintptr_t e = parse_hex_u(p, &p);
+                    while (*p == ' ') ++p;
+                    const char *perms = p;
+                    while (*p && *p != ' ') ++p;
+                    while (*p == ' ') ++p;
+                    uintptr_t off = parse_hex_u(p, &p);
+                    // Skip dev & inode
+                    while (*p == ' ') ++p;
+                    while (*p && *p != ' ') ++p;
+                    while (*p == ' ') ++p;
+                    while (*p && *p != ' ') ++p;
+                    while (*p == ' ') ++p;
+                    const char *path = (*p) ? p : "<anon>";
+                    const char *sl = strrchr(path, '/');
+                    const char *base_name = sl ? (sl + 1) : path;
+                    if (off == 0 || strcmp(base_name, mod_name) != 0) {
+                        mod_base = s - off;
+                        snprintf(mod_name, sizeof(mod_name), "%s", base_name);
+                    }
+                    if (addr >= s && addr < e) {
+                        snprintf(out, out_sz, "%s+0x%lx", base_name, (unsigned long)(addr - mod_base));
+                        matched = true;
+                        break;
+                    }
+                }
+            } else {
+                line[lpos++] = ch;
+            }
+        }
+    }
+    close(fd);
+    return matched;
+}
+
+static void fmt_addr(uintptr_t addr, char *out, size_t out_sz) {
+    if (!addr) {
+        snprintf(out, out_sz, "0x0");
+        return;
+    }
+    DlSearchCtx ctx{};
+    ctx.addr = addr;
+    dl_iterate_phdr(dl_cb, &ctx);
+    if (ctx.found) {
+        snprintf(out, out_sz, "%s+0x%lx (0x%lx)", ctx.name, (unsigned long)(addr - ctx.base), (unsigned long)addr);
+        return;
+    }
+    char m[160];
+    if (lookup_maps(addr, m, sizeof(m))) {
+        snprintf(out, out_sz, "%s (0x%lx)", m, (unsigned long)addr);
+        return;
+    }
+    snprintf(out, out_sz, "0x%lx", (unsigned long)addr);
+}
+
+static struct sigaction g_prev_segv{};
+static struct sigaction g_prev_bus{};
+static struct sigaction g_prev_abrt{};
+static struct sigaction g_prev_ill{};
+static bool g_has_segv = false, g_has_bus = false, g_has_abrt = false, g_has_ill = false;
+static volatile sig_atomic_t g_in_crash = 0;
+
+static void handler(int sig, siginfo_t *info, void *uctx) {
+    if (!g_in_crash) {
+        g_in_crash = 1;
+        uintptr_t pc = 0, lr = 0, sp = 0, fp = 0, fault = 0;
+        if (info) fault = (uintptr_t)info->si_addr;
+#if defined(__aarch64__)
+        if (uctx) {
+            ucontext_t *uc = (ucontext_t *)uctx;
+            pc = (uintptr_t)uc->uc_mcontext.pc;
+            lr = (uintptr_t)uc->uc_mcontext.regs[30];
+            fp = (uintptr_t)uc->uc_mcontext.regs[29];
+            sp = (uintptr_t)uc->uc_mcontext.sp;
+        }
+#endif
+        char pc_s[200], lr_s[200], fa_s[200];
+        fmt_addr(pc, pc_s, sizeof(pc_s));
+        fmt_addr(lr, lr_s, sizeof(lr_s));
+        fmt_addr(fault, fa_s, sizeof(fa_s));
+
+        __android_log_print(ANDROID_LOG_ERROR, "GhopGhopCrash",
+            "CRASH sig=%d code=%d errno=%d tid=%ld fault=%s",
+            sig, info ? info->si_code : 0, info ? info->si_errno : 0, (long)syscall(SYS_gettid), fa_s);
+        __android_log_print(ANDROID_LOG_ERROR, "GhopGhopCrash",
+            "CRASH PC=%s | LR=%s", pc_s, lr_s);
+
+        // Safe frame-pointer backtrace within current thread stack window
+        uintptr_t cur_fp = fp;
+        for (int f = 0; f < 12; ++f) {
+            if (!cur_fp || (cur_fp & 0xF) != 0 || cur_fp < sp || cur_fp > sp + 0x40000)
+                break;
+            uintptr_t next_fp = *(uintptr_t *)cur_fp;
+            uintptr_t ret_pc = *(uintptr_t *)(cur_fp + sizeof(uintptr_t));
+            char fr_s[200];
+            fmt_addr(ret_pc ? (ret_pc - 4) : 0, fr_s, sizeof(fr_s));
+            __android_log_print(ANDROID_LOG_ERROR, "GhopGhopCrash", "  #%02d %s", f, fr_s);
+            if (next_fp <= cur_fp || next_fp > sp + 0x40000)
+                break;
+            cur_fp = next_fp;
+        }
+    }
+
+    struct sigaction *prev = nullptr;
+    if (sig == SIGSEGV && g_has_segv) prev = &g_prev_segv;
+    else if (sig == SIGBUS && g_has_bus) prev = &g_prev_bus;
+    else if (sig == SIGABRT && g_has_abrt) prev = &g_prev_abrt;
+    else if (sig == SIGILL && g_has_ill) prev = &g_prev_ill;
+
+    if (prev && (prev->sa_flags & SA_SIGINFO) && prev->sa_sigaction && prev->sa_sigaction != handler) {
+        prev->sa_sigaction(sig, info, uctx);
+        return;
+    }
+    if (prev && !(prev->sa_flags & SA_SIGINFO) && prev->sa_handler &&
+        prev->sa_handler != SIG_DFL && prev->sa_handler != SIG_IGN) {
+        prev->sa_handler(sig);
+        return;
+    }
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static void hook_sig(int sig, struct sigaction *prev_slot, bool *has_prev) {
+    struct sigaction cur{};
+    if (sigaction(sig, nullptr, &cur) == 0) {
+        if ((cur.sa_flags & SA_SIGINFO) && cur.sa_sigaction == handler)
+            return;
+    }
+    struct sigaction sa{};
+    sigemptyset(&sa.sa_mask);
+    sa.sa_sigaction = handler;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    struct sigaction old_sa{};
+    if (sigaction(sig, &sa, &old_sa) == 0 && old_sa.sa_sigaction != handler) {
+        *prev_slot = old_sa;
+        *has_prev = true;
+    }
+}
+
+static void install() {
+    hook_sig(SIGSEGV, &g_prev_segv, &g_has_segv);
+    hook_sig(SIGBUS, &g_prev_bus, &g_has_bus);
+    hook_sig(SIGABRT, &g_prev_abrt, &g_has_abrt);
+    hook_sig(SIGILL, &g_prev_ill, &g_has_ill);
+}
+} // namespace GhopCrash
+
 static void *banfix_thread(void *) {
     bool anogs_done = false;
     bool ue4_done = false;
@@ -484,23 +707,32 @@ static void *banfix_thread(void *) {
         if (!anogs_done && findLibrary("libanogs.so") != 0) {
             apply_anogs_fix();
             anogs_done = true;
+            __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "BanFix: libanogs.so patched+hooked base=0x%lx", (unsigned long)findLibrary("libanogs.so"));
         }
         if (!ue4_done && findLibrary("libUE4.so") != 0) {
             apply_ue4_fix();
             ue4_done = true;
+            __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "BanFix: libUE4.so patched+hooked base=0x%lx", (unsigned long)findLibrary("libUE4.so"));
+            GhopCrash::install();
         }
         if (!anort_done && findLibrary("libanort.so") != 0) {
             apply_anort_fix();
             anort_done = true;
+            __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "BanFix: libanort.so patched base=0x%lx", (unsigned long)findLibrary("libanort.so"));
         }
         if (!hdmpve_done && findLibrary("libhdmpve.so") != 0) {
             apply_hdmpve_fix();
             hdmpve_done = true;
+            __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "BanFix: libhdmpve.so patched base=0x%lx", (unsigned long)findLibrary("libhdmpve.so"));
         }
         if (anogs_done && ue4_done && anort_done && hdmpve_done)
             break;
         usleep(100000);
     }
+    GhopCrash::install();
+    sleep(15);
+    GhopCrash::install();
+    __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "BanFix: GhopCrash re-armed after late init");
     return nullptr;
 }
 
@@ -508,9 +740,11 @@ static void install_full_fix(JavaVM *vm = nullptr) {
     static bool s_started = false;
     if (s_started) {
         TlgLogger::setVM(vm);
+        GhopCrash::install();
         return;
     }
     s_started = true;
+    GhopCrash::install();
     TlgLogger::start(vm);
     pthread_t t;
     pthread_create(&t, nullptr, banfix_thread, nullptr);
