@@ -22,7 +22,7 @@ blinkState = !blinkState;
 		if (ImGui::Begin(OBFUSCATE("###Gameinformation"), 0, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize))
 		{
 			auto GWorld = GetWorld();
-	        UNetDriver *NetDriver = GWorld->NetDriver;
+	        UNetDriver *NetDriver = GWorld ? GWorld->NetDriver : nullptr;
 
 			ImGui::Text(OBFUSCATE("Game Information"));
 			ImGui::Separator();
@@ -172,6 +172,8 @@ if (CheckAccess && CheckAccess2 == 1)
 
 			if (localPlayer)
 			{
+				g_PlayerController = localController;
+				g_PlayerCharacter = localPlayer;
 			
 			if (BypassFovLimit)	
            	 {
@@ -224,6 +226,8 @@ if (CheckAccess && CheckAccess2 == 1)
 				        auto Player = (ASTExtraPlayerCharacter *)Actor;		
 
                         long PlayerBoxClrCf;
+                        if (!localController->PlayerCameraManager)
+                            continue;
 
                          FVector screenPos1 = localController->PlayerCameraManager->GetCameraLocation();
                          screenPos1.Z += 320.0f;
@@ -306,19 +310,19 @@ if (CheckAccess && CheckAccess2 == 1)
 
 					    						
                          bool HAXBEYAlert360 = false;
-                        FVector MyPosition, EntityPosition;
+                        FVector MyPosition{0, 0, 0}, EntityPosition{0, 0, 0};
                         ASTExtraVehicleBase* CurrentVehicle = Player->CurrentVehicle;
-                        if (CurrentVehicle) {
+                        if (CurrentVehicle && CurrentVehicle->RootComponent) {
                             MyPosition = CurrentVehicle->RootComponent->RelativeLocation;
-                        } else {
+                        } else if (Player->RootComponent) {
                             MyPosition = Player->RootComponent->RelativeLocation;
-                        }                                         
+                        }
                         ASTExtraVehicleBase* CurrentVehicleAI = localPlayer->CurrentVehicle;
-                        if (CurrentVehicleAI) {
-                        EntityPosition = CurrentVehicleAI->RootComponent->RelativeLocation;
-                        } else {
-                        EntityPosition = localPlayer->RootComponent->RelativeLocation;
-                        }                                            
+                        if (CurrentVehicleAI && CurrentVehicleAI->RootComponent) {
+                            EntityPosition = CurrentVehicleAI->RootComponent->RelativeLocation;
+                        } else if (localPlayer->RootComponent) {
+                            EntityPosition = localPlayer->RootComponent->RelativeLocation;
+                        }
                         FVector EntityPos = WorldToRadar(localController->PlayerCameraManager->CameraCache.POV.Rotation.Yaw, MyPosition, EntityPosition, NULL, NULL, Vector3(glWidth, glHeight, 0), HAXBEYAlert360);
                         FVector angle = FVector();
                         Vector3 toEntity = Vector3((float)(glWidth / 2) - EntityPos.X, (float)(glHeight / 2) - EntityPos.Y, 0.0f);
@@ -1232,27 +1236,32 @@ DrawBorderString(
 
 
 
+	    	static bool s_spinWasOn = false;
+	    	USceneComponent *SpinMeshContainer = localPlayer ? localPlayer->MeshContainer : nullptr;
 	    	if (SpinPlayer)
 				{
-					if (g_PlayerCharacter->bIsGunADS)
+					s_spinWasOn = true;
+					if (SpinMeshContainer)
 					{
-						USceneComponent *MeshContainer = g_PlayerCharacter->MeshContainer;
-						g_PlayerCharacter->MeshContainer->RelativeRotation = {0, 360, 0};
-					}
-					else
-					{
-						USceneComponent *MeshContainer = g_PlayerCharacter->MeshContainer;
-						MeshContainer->RelativeRotation = {0, DanceValue, 0};
-						DanceValue += DancerValue;
-						if (DanceValue >= 360.0f)
-							DanceValue = 0.0f;
-						DanceValue += SpinPlayerValue;
+						if (localPlayer->bIsGunADS)
+						{
+							SpinMeshContainer->RelativeRotation = {0, 360, 0};
+						}
+						else
+						{
+							SpinMeshContainer->RelativeRotation = {0, DanceValue, 0};
+							DanceValue += DancerValue;
+							if (DanceValue >= 360.0f)
+								DanceValue = 0.0f;
+							DanceValue += SpinPlayerValue;
+						}
 					}
 				}
-				else
+				else if (s_spinWasOn)
 				{
-					USceneComponent *MeshContainer = g_PlayerCharacter->MeshContainer;
-					g_PlayerCharacter->MeshContainer->RelativeRotation = {0, 360, 0};
+					s_spinWasOn = false;
+					if (SpinMeshContainer)
+						SpinMeshContainer->RelativeRotation = {0, 360, 0};
 				}
 				
 
@@ -1407,9 +1416,17 @@ DrawBorderString(
 				}
 				}
 		     	} // localPlayer Finish
+		     	else
+		     	{
+		     		g_PlayerController = localController;
+		     		g_PlayerCharacter = nullptr;
+		     	}
 	          } // end of player esp
 			}
-			g_PlayerController = localController;
-			g_PlayerCharacter = localPlayer;
+			else
+			{
+				g_PlayerController = nullptr;
+				g_PlayerCharacter = nullptr;
+			}
 		}
   }

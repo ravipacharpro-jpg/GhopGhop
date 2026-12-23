@@ -333,11 +333,14 @@ void hShootBulletInner(USTExtraShootWeaponComponent *ShootComponent, FVector Bul
 
                 UShootWeaponEntity *ShootWeaponEntityComponent = ShootComponent->ShootWeaponEntityComponent;
 
-                if (ShootWeaponEntityComponent)
+                if (ShootWeaponEntityComponent && g_PlayerCharacter && g_PlayerCharacter->WeaponManagerComponent && g_PlayerController)
                 {
                     auto CurrentWeaponReplicated = (ASTExtraShootWeapon *)g_PlayerCharacter->WeaponManagerComponent->CurrentWeaponReplicated;
+                    if (!CurrentWeaponReplicated)
+                        return oShootBulletInner(ShootComponent, BulletStart, BulletRotations, Weapons, Unknown);
                     ASTExtraVehicleBase *CurrentVehicle = Target->CurrentVehicle;
                     float BulletFireSpeed = CurrentWeaponReplicated->GetBulletFireSpeedFromEntity();
+                    if (BulletFireSpeed <= 0.f) BulletFireSpeed = 1.f;
 
                     FVector CurrentPlayerVelocity = CurrentVehicle ? CurrentVehicle->ReplicatedMovement.LinearVelocity : Target->GetVelocity();
 
@@ -2167,6 +2170,7 @@ void *FeatureThread(void *)
                 if (AimMode == 2 || AimMode == 3)
                 {
                     auto WeaponManagerComponent = g_PlayerCharacter->WeaponManagerComponent;
+                    if (WeaponManagerComponent)
                     if (auto CurrentWeaponReplicated = static_cast<ASTExtraShootWeapon *>(WeaponManagerComponent->CurrentWeaponReplicated))
                     {
                         auto WeaponSlot = CurrentWeaponReplicated->GetWeaponSlot();
@@ -2241,19 +2245,19 @@ void *FeatureThread(void *)
                                 {
                                 
 
-                                    if (FixFakeDamage)
+                                    if (FixFakeDamage && ShootWeaponEntityComp)
                                     {
                                         ShootWeaponEntityComp->BulletTrackDistanceFix = 1000.f;
                                     }
 
-                                    if (WeaponSize)
+                                    if (WeaponSize && CurrentWeaponReplicated->RootComponent)
                                     {
 
                                         CurrentWeaponReplicated->RootComponent->RelativeScale3D.Y = WeaponSizeValue;
                                         CurrentWeaponReplicated->RootComponent->RelativeScale3D.Z = WeaponSizeValue;
                                         CurrentWeaponReplicated->RootComponent->RelativeScale3D.X = WeaponSizeValue;
                                     }
-                                    else
+                                    else if (CurrentWeaponReplicated->RootComponent)
                                     {
                                         CurrentWeaponReplicated->RootComponent->RelativeScale3D.Y = 1.f;
                                         CurrentWeaponReplicated->RootComponent->RelativeScale3D.Z = 1.f;
@@ -2466,19 +2470,22 @@ void *FeatureThread(void *)
                 }
                 
                 
+                static bool s_godWasOn = false;
                 if (PlayerGodView)
                 {
+                    s_godWasOn = true;
                     USceneComponent *MeshContainer = g_PlayerCharacter->MeshContainer;
                     UCustomSpringArmComponent *SpringArmComp = g_PlayerCharacter->SpringArmComp;
-                    MeshContainer->RelativeLocation.X = 113.f;
-                    SpringArmComp->RelativeLocation.X = 113.f;
+                    if (MeshContainer) MeshContainer->RelativeLocation.X = 113.f;
+                    if (SpringArmComp) SpringArmComp->RelativeLocation.X = 113.f;
                  }
-                 else
+                 else if (s_godWasOn)
                  {
+                    s_godWasOn = false;
                     USceneComponent *MeshContainer = g_PlayerCharacter->MeshContainer;
                     UCustomSpringArmComponent *SpringArmComp = g_PlayerCharacter->SpringArmComp;
-                    MeshContainer->RelativeLocation.X = 0;
-                    SpringArmComp->RelativeLocation.X = 0;
+                    if (MeshContainer) MeshContainer->RelativeLocation.X = 0;
+                    if (SpringArmComp) SpringArmComp->RelativeLocation.X = 0;
                 }          
 
 
@@ -2620,6 +2627,8 @@ void *FeatureThread(void *)
                 {
                     USceneComponent *MeshContainer = g_PlayerCharacter->MeshContainer;
                     UCustomSpringArmComponent *SpringArmComp = g_PlayerCharacter->SpringArmComp;
+                    if (MeshContainer && SpringArmComp)
+                    {
                         if (g_PlayerCharacter->IsClientPeeking)
                         {
                             if (!g_PlayerCharacter->IsPeekLeft)
@@ -2638,6 +2647,7 @@ void *FeatureThread(void *)
                             MeshContainer->RelativeLocation.Y = 0.f;
                             SpringArmComp->RelativeLocation.Y = 0.f;
                         }
+                    }
               }
 
 
@@ -2824,20 +2834,25 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
                 FVector TargetAimPosition = Target->GetBonePos("Head", {});
                 TargetAimPosition.Z -= -MethodAimPostitionZ;
 
-                auto CurrentWeaponReplicated = (ASTExtraShootWeapon *)g_PlayerCharacter->WeaponManagerComponent->CurrentWeaponReplicated;
-                ASTExtraVehicleBase *CurrentVehicle = Target->CurrentVehicle;
-                CurrentWeaponReplicated->ShootMode = EShootWeaponShootMode::SWST_TraceTarget;
-                float BulletFireSpeed = CurrentWeaponReplicated->GetBulletFireSpeedFromEntity();
+                auto WeaponMgr = g_PlayerCharacter->WeaponManagerComponent;
+                auto CurrentWeaponReplicated = WeaponMgr ? (ASTExtraShootWeapon *)WeaponMgr->CurrentWeaponReplicated : nullptr;
+                if (CurrentWeaponReplicated && g_PlayerController->PlayerCameraManager)
+                {
+                    ASTExtraVehicleBase *CurrentVehicle = Target->CurrentVehicle;
+                    CurrentWeaponReplicated->ShootMode = EShootWeaponShootMode::SWST_TraceTarget;
+                    float BulletFireSpeed = CurrentWeaponReplicated->GetBulletFireSpeedFromEntity();
+                    if (BulletFireSpeed <= 0.f) BulletFireSpeed = 1.f;
 
-                FVector CurrentPlayerVelocity = CurrentVehicle ? CurrentVehicle->ReplicatedMovement.LinearVelocity : Target->GetVelocity();
+                    FVector CurrentPlayerVelocity = CurrentVehicle ? CurrentVehicle->ReplicatedMovement.LinearVelocity : Target->GetVelocity();
 
-                float Distance = g_PlayerCharacter->GetDistanceTo(Target);
-                auto TimeToTravel = Distance / BulletFireSpeed;
+                    float Distance = g_PlayerCharacter->GetDistanceTo(Target);
+                    auto TimeToTravel = Distance / BulletFireSpeed;
 
-                TargetAimPosition = AddVectors(TargetAimPosition, MultiplyVectorFloat(CurrentPlayerVelocity, TimeToTravel));
+                    TargetAimPosition = AddVectors(TargetAimPosition, MultiplyVectorFloat(CurrentPlayerVelocity, TimeToTravel));
 
-                FVector fDir = SubtractVectors(g_PlayerController->PlayerCameraManager->CameraCache.POV.Location, TargetAimPosition);
-                params->BulletRot = VectorToRotator(fDir);
+                    FVector fDir = SubtractVectors(g_PlayerController->PlayerCameraManager->CameraCache.POV.Location, TargetAimPosition);
+                    params->BulletRot = VectorToRotator(fDir);
+                }
             }
         }
     }
