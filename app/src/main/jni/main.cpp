@@ -1,0 +1,2918 @@
+#include <stdio.h>
+#include <string.h>
+#include <cmath> 
+#include <cstdlib>
+#include <ctime>
+#include <cstdio>
+#include <random>
+#include "VOIDAdmin/Vector3.hpp"
+#include "VOIDAdmin/Vector2.hpp"
+#include "VOIDAdmin/Includes.h"
+#include "VOIDAdmin/Tools.h"
+#include "VOIDAdmin/fake_dlfcn.h"
+#include "ImGui/imgui_internal.h"
+#include "ImGui/imgui_impl_android.h"
+#include "ImGui/imgui_impl_opengl3.h"
+#include "VOIDAdmin/plthook.h"
+#include "VOIDAdmin/obfuscate.h"
+#include "VOIDAdmin/json.hpp"
+#include "VOIDAdmin/fontAwesome.hpp"
+#include "VOIDAdmin/font_awesome.h"
+#include "VOIDAdmin/Font.h"
+#include "VOIDAdmin/CustomFont.h"
+#include "VOIDAdmin/font_awesome_5.h"
+#include "SDK.hpp"
+#include "base64/base64.h"
+#include "VOIDAdmin/Utils.h"
+#include "VOIDAdmin/KittyMemory/MemoryPatch.h"
+#include "VOIDAdmin/Macros.h"
+#include "VOIDAdmin/voidfont.h"
+#include "VOIDAdmin/oxorany.h"
+#include "VOIDAdmin/oxorany.cpp"
+#include "VOIDAdmin/SimpleIni.h"
+#include "Method.cpp"
+#include "Module.h"
+#include "VOIDAdmin/imgui_notify.h"
+#include "curl/curl-android-arm64-v8a/include/curl/curl.h"
+
+#include "Auth.h"
+#include "Configs.h"
+#include "BanFix.h"
+
+#define GNames_Offset 0x8D84FE8
+#define GEngine_Offset 0xF382E70 // UEngine (ULocal: 0xF35CE70)
+#define GUObject_Offset 0xF0C0A70
+#define GetActorArray_Offset 0xAB4DA68
+#define Canvas_Map_Offset 0xF35CE70
+#define ProcessEvent_Offset 0xA689C00 // Main (Child: 0x8FFAC40)
+#define GNativeAndroidApp_Offset 0xEDDBCA8
+#define KillMessage_Offset 0x659E148
+#define LaunchBP_Offsets 0x77BCF5C // LaunchBP
+#define UpdateVolley 0x70FE548 // UpdateVolley
+#define ShootBulletInner_Offset 0x70A5F50
+#define PostRender_Offset 0xAA54650
+#define MessageBoxExt 0x8BAECB8
+#define FakeDamage_Fix_Offset 0x82E0530
+#define No_Grass_Tree_Offset 0x8CA3E2C
+#define Unlock_120_Fps_Offset 0x6B88E00
+#define Fix_Stuck_Offset 0xA82E5D8
+#define Ping_Fix_Offset 0xCB8D1A0
+#define Termination_Fix_Offset 0x613896C
+#define Termination_Fix_Offset2 0x70152CC
+#define Actors_Offset 0xA0
+#define GetMuzzleTransform_Offset 0x70C09D4
+
+ASTExtraPlayerCharacter *g_PlayerCharacter = 0;
+ASTExtraPlayerController *g_PlayerController = 0;
+
+SDK::UWorld *GetWorld() {
+static SDK::UBackendHUD *Instance = nullptr;
+if (!Instance)
+Instance = SDK::UGameBackendHUD::GetInstance();
+if (Instance && Instance->Engine && Instance->Engine->GameViewport)
+return Instance->Engine->GameViewport->World;
+return nullptr;
+}
+
+std::vector<SDK::AActor*> GetActors() {
+std::vector<SDK::AActor*> Actors;
+if (auto World = GetWorld()) {
+if (!World->PersistentLevel) return Actors;
+auto ActorArray = *(SDK::TArray<SDK::AActor*> *)((uintptr_t)World->PersistentLevel + Actors_Offset);
+for (int i = 0; i < ActorArray.Num(); i++) {
+if (auto Actor = ActorArray[i]) {
+Actors.push_back(Actor);
+}}}
+return Actors;
+}
+
+SDK::TNameEntryArray * GetGNames() {
+return ((SDK::TNameEntryArray * ( *)())(UE4 + GNames_Offset))();
+}
+
+SDK::FUObjectArray* GetGUObjectArray() {
+return (SDK::FUObjectArray*)(UE4 + GUObject_Offset);
+}
+
+struct sRegion
+{
+    uintptr_t start, end;
+};
+
+std::vector<sRegion> trapRegions;
+
+bool isObjectInvalid(UObject *obj)
+{
+    if (!Tools::IsPtrValid(obj))
+    {
+        return true;
+    }
+
+    if (!Tools::IsPtrValid(obj->ClassPrivate))
+    {
+        return true;
+    }
+
+    if (obj->InternalIndex <= 0)
+    {
+        return true;
+    }
+
+    if (obj->NamePrivate.ComparisonIndex <= 0)
+    {
+        return true;
+    }
+
+    if ((uintptr_t)(obj) % sizeof(uintptr_t) != 0x0 && (uintptr_t)(obj) % sizeof(uintptr_t) != 0x4)
+    {
+        return true;
+    }
+
+    if (std::any_of(trapRegions.begin(), trapRegions.end(), [obj](sRegion region)
+                    { return ((uintptr_t)obj) >= region.start && ((uintptr_t)obj) <= region.end; }) ||
+        std::any_of(trapRegions.begin(), trapRegions.end(), [obj](sRegion region)
+                    { return ((uintptr_t)obj->ClassPrivate) >= region.start && ((uintptr_t)obj->ClassPrivate) <= region.end; }))
+    {
+        return true;
+    }
+
+    return false;
+}
+
+std::string getObjectPath(UObject *Object)
+{
+    std::string s;
+    for (auto super = Object->ClassPrivate; super; super = (UClass *)super->SuperStruct)
+    {
+        if (!s.empty())
+            s += ".";
+        s += super->NamePrivate.GetName();
+    }
+    return s;
+}
+
+template <class T>
+void GetAllActors(std::vector<T *> &Actors)
+{
+    UGameplayStatics *gGameplayStatics = (UGameplayStatics *)gGameplayStatics->StaticClass();
+    auto GWorld = GetWorld();
+    if (GWorld)
+    {
+        TArray<AActor *> Actors2;
+        gGameplayStatics->GetAllActorsOfClass((UObject *)GWorld, T::StaticClass(), &Actors2);
+        for (int i = 0; i < Actors2.Num(); i++)
+        {
+            Actors.push_back((T *)Actors2[i]);
+        }
+    }
+}
+
+class FPSCounter
+{
+protected:
+    unsigned int m_fps;
+    unsigned int m_fpscount;
+    long m_fpsinterval;
+
+public:
+    FPSCounter() : m_fps(0), m_fpscount(0), m_fpsinterval(0)
+    {
+    }
+    void update()
+    {
+        m_fpscount++;
+        if (m_fpsinterval < time(0))
+        {
+            m_fps = m_fpscount;
+            m_fpscount = 0;
+            m_fpsinterval = time(0) + 1;
+        }
+    }
+    unsigned int get() const
+    {
+        return m_fps;
+    }
+};
+FPSCounter fps;
+
+ASTExtraPlayerCharacter *GetBestLineTarget()
+{
+    ASTExtraPlayerCharacter *Target = 0;
+    float maxDistance = std::numeric_limits<float>::infinity();
+    auto Actors = GetActors();
+
+    auto localPlayer = g_PlayerCharacter;
+    auto localController = g_PlayerController;
+
+    if (localPlayer && localPlayer->RootComponent)
+    {
+        for (auto Actor : Actors)
+        {
+            if (isObjectInvalid(Actor) || !Actor->IsA(ASTExtraPlayerCharacter::StaticClass()))
+                continue;
+
+            auto m_Player = static_cast<ASTExtraPlayerCharacter *>(Actor);
+            std::string SkipModel = m_Player->PlayerName.ToString();
+
+            if (m_Player->TeamID == localPlayer->TeamID || !m_Player->RootComponent || m_Player->bDead || SkipModel == "ModelTarget")
+                continue;
+
+            if (IgnoreBot && m_Player->bEnsure)
+                continue;
+
+            if (IgnoreKnocked && m_Player->Health == 0.00f)
+                continue;
+
+            if (VisCheck)
+            {
+                auto CurrentWeaponReplicated = (ASTExtraShootWeapon *)localPlayer->WeaponManagerComponent->CurrentWeaponReplicated;
+                FVector originalMuzzlePosition;
+                if (CurrentWeaponReplicated)
+                {
+                    FVector weaponLocation = CurrentWeaponReplicated->K2_GetActorLocation();
+                    FRotator weaponRotation = CurrentWeaponReplicated->K2_GetActorRotation();
+                    float weaponBodyLength = CurrentWeaponReplicated->GetWeaponBodyLength();
+                    originalMuzzlePosition = CalculateWeaponMuzzlePosition(weaponLocation, weaponRotation, weaponBodyLength / 1.5);
+                }
+
+                FVector muzzlePosition = originalMuzzlePosition;
+                bool isVisible = false;
+
+                std::vector<FVector> offsets;
+
+                if (localController->LineOfSightTo(m_Player, muzzlePosition, true)) // Default position
+                {
+                    isVisible = true;
+                    IsSilentVisibleValueX = 0;
+                    IsSilentVisibleValueY = 0;
+                    IsSilentVisibleValueZ = 0;
+                }
+                else if (AutoSilentGodView)
+                {
+                    if (AutoSilentGodViewFake)
+                    {
+                        offsets = {
+                            {0, 0, 50}, 
+                            {0, 0, 100}, 
+                            {0, 0, 120}, // Z offsets
+                            {50, 0, 0},
+                            {-50, 0, 0},
+                            {100, 0, 0},
+                            {-100, 0, 0}, // X offsets
+                            {0, 50, 0},
+                            {0, -50, 0},
+                            {0, 100, 0},
+                            {0, -100, 0} // Y offsets
+                        };
+                    }
+                    else
+                    {
+                        offsets = {
+                            {0, 0, 120}, // Z +120
+                            {0, 100, 0},
+                            {0, -100, 0}, // Y offsets
+                            {100, 0, 0},
+                            {-100, 0, 0} // X offsets
+                        };
+                    }
+
+                    for (const auto &offset : offsets)
+                    {
+                        if (localController->LineOfSightTo(m_Player, muzzlePosition + offset, true))
+                        {
+                            isVisible = true;
+                            IsSilentVisibleValueX = offset.X;
+                            IsSilentVisibleValueY = offset.Y;
+                            IsSilentVisibleValueZ = offset.Z;
+
+                            break;
+                        }
+                    }
+                }
+
+                if (isVisible)
+                {
+                    float distance = localPlayer->GetDistanceTo(m_Player);
+                    if (distance < maxDistance)
+                    {
+                        maxDistance = distance;
+                        Target = m_Player;
+                    }
+                }
+            }
+
+            else
+            {
+                float distance = localPlayer->GetDistanceTo(m_Player);
+
+                if (distance < maxDistance)
+                {
+                    maxDistance = distance;
+                    Target = m_Player;
+                }
+            }
+        }
+    }
+
+    return Target;
+}
+
+
+void (*oShootBulletInner)(USTExtraShootWeaponComponent *ShootComponent, FVector BulletStart, FRotator BulletRotations, ASTExtraShootWeapon *Weapons, int Unknown);
+void hShootBulletInner(USTExtraShootWeaponComponent *ShootComponent, FVector BulletStart, FRotator BulletRotations, ASTExtraShootWeapon *Weapons, int Unknown)
+{
+    if (g_PlayerController && g_PlayerCharacter)
+    {
+        if (AimEnable && AimMode == 2 || AimEnable && AimMode == 3)
+        {
+            ASTExtraPlayerCharacter *Target = GetBestLineTarget();
+            if (Target)
+            {
+                FVector TargetAimPosition = Target->GetBonePos("Head", {});
+                TargetAimPosition.Z -= -MethodAimPostitionZ;
+
+                UShootWeaponEntity *ShootWeaponEntityComponent = ShootComponent->ShootWeaponEntityComponent;
+
+                if (ShootWeaponEntityComponent)
+                {
+                    auto CurrentWeaponReplicated = (ASTExtraShootWeapon *)g_PlayerCharacter->WeaponManagerComponent->CurrentWeaponReplicated;
+                    ASTExtraVehicleBase *CurrentVehicle = Target->CurrentVehicle;
+                    float BulletFireSpeed = CurrentWeaponReplicated->GetBulletFireSpeedFromEntity();
+
+                    FVector CurrentPlayerVelocity = CurrentVehicle ? CurrentVehicle->ReplicatedMovement.LinearVelocity : Target->GetVelocity();
+
+                    float Distance = g_PlayerCharacter->GetDistanceTo(Target);
+                    auto TimeToTravel = Distance / BulletFireSpeed;
+                    TargetAimPosition = AddVectors(TargetAimPosition, MultiplyVectorFloat(CurrentPlayerVelocity, TimeToTravel));
+
+                    FVector PlayerDirection = SubtractVectors(BulletStart, TargetAimPosition);
+                    FRotator NewAimPos = VectorToRotator(PlayerDirection);
+
+                    FVector ShootDirection = TargetAimPosition - BulletStart;
+                    FRotator RotDirection = MakeRotFromX(ShootDirection);
+                    BulletRotations = RotDirection;
+                    BulletStart = TargetAimPosition;
+
+                    if (AimMode == 3)
+                    {
+                        auto PlayerCameraManage = g_PlayerController->PlayerCameraManager;
+                        if (PlayerCameraManage)
+                        {
+                            FVector currViewAngle = PlayerCameraManage->CameraCache.POV.Location;
+                            FRotator aimRotation = ToRotator1(currViewAngle, TargetAimPosition);
+
+                            g_PlayerController->PlayerCameraManager->CameraCache.POV.Rotation = aimRotation;
+                            g_PlayerController->PlayerCameraManager->CameraCache.POV.Location = TargetAimPosition;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return oShootBulletInner(ShootComponent, BulletStart, BulletRotations, Weapons, Unknown);
+}
+
+
+    void ProcessEventModule(AHUD *HUD, int ScreenWidth, int ScreenHeight)
+{
+    UGameplayStatics *gGameplayStatics = (UGameplayStatics *)UGameplayStatics::StaticClass();
+    auto GWorld = GetWorld();
+    if (GWorld)
+    {
+        UNetDriver *NetDriver = GWorld->NetDriver;
+        if (NetDriver)
+        {
+            UNetConnection *ServerConnection = NetDriver->ServerConnection;
+            if (ServerConnection)
+            {
+                g_PlayerController = (ASTExtraPlayerController *)ServerConnection->PlayerController;
+            }
+        }
+
+        if (g_PlayerController)
+        {
+            std::vector<ASTExtraPlayerCharacter *> PlayerCharacter;
+            GetAllActors(PlayerCharacter);
+            for (auto actor = PlayerCharacter.begin();
+                 actor != PlayerCharacter.end(); actor++)
+            {
+                auto Actor = *actor;
+
+                if (Actor->PlayerKey ==
+                    ((ASTExtraPlayerController *)g_PlayerController)->PlayerKey)
+                {
+                    g_PlayerCharacter = Actor;
+                    break;
+                }
+            }
+
+                if (g_PlayerCharacter)
+                {
+
+                    if (g_PlayerController)
+                    {
+                        auto infinity = std::numeric_limits<float>::infinity();
+                        auto WeaponManagerComponent = g_PlayerCharacter->WeaponManagerComponent;
+
+                        if (AutoFire && VisCheck)
+                        {
+                            if ((g_PlayerCharacter && g_PlayerCharacter->RootComponent) && g_PlayerController)
+                            {
+                                ASTExtraPlayerCharacter *Target;
+                                Target = GetBestLineTarget();
+
+                                auto WeaponManagerComponent = g_PlayerCharacter->WeaponManagerComponent;
+                                if (WeaponManagerComponent)
+                                {
+                                    auto propSlot = WeaponManagerComponent->GetCurrentUsingPropSlot();
+                                    if ((int)propSlot.GetValue() >= 1 && (int)propSlot.GetValue() <= 3)
+                                    {
+                                        auto CurrentWeaponReplicated = (ASTExtraShootWeapon *)WeaponManagerComponent->CurrentWeaponReplicated;
+                                        auto ShootWeaponComponent = CurrentWeaponReplicated->ShootWeaponComponent;
+                                        if (CurrentWeaponReplicated && ShootWeaponComponent)
+                                        {
+                                            if (Target && Target->RootComponent && !Target->IsInvincible)
+                                            {
+                                                g_PlayerController->bIsPressingFireBtn = true;
+                                                g_PlayerController->OnPressFire();
+                                                AutoFireModules = false;
+                                            }
+                                            else if (!AutoFireModules)
+                                         {
+                                          g_PlayerController->bIsPressingFireBtn = false;
+                                          g_PlayerController->OnReleaseFire();
+                                          AutoFireModules = true;
+                                          }
+                                       }
+                                   }
+                               }
+                        }
+                    }
+                 }
+            }
+        }
+    }
+}
+
+
+#include "DrawESP.hpp"
+
+
+EGLBoolean (*orig_eglSwapBuffers)(EGLDisplay dpy, EGLSurface surface);
+EGLBoolean _eglSwapBuffers(EGLDisplay dpy, EGLSurface surface)
+{
+    eglQuerySurface(dpy, surface, EGL_WIDTH, &glWidth);
+    eglQuerySurface(dpy, surface, EGL_HEIGHT, &glHeight);
+    if (glWidth <= 0 || glHeight <= 0)
+        return eglSwapBuffers(dpy, surface);
+
+    if (!g_App)
+        return eglSwapBuffers(dpy, surface);
+
+    screenWidth = ANativeWindow_getWidth(g_App->window);
+    screenHeight = ANativeWindow_getHeight(g_App->window);
+    density = AConfiguration_getDensity(g_App->config);
+    if (!initImGui)
+    {
+
+        ImGui::CreateContext();
+        ImGuiStyle &style = ImGui::GetStyle();
+
+        style.ScrollbarSize = 10;
+        style.ScrollbarRounding = 0.0f;
+        style.ScaleAllSizes(1.0f);
+        style.WindowPadding = ImVec2(8, 8);
+        style.WindowRounding = 3.5f;
+        style.FramePadding = ImVec2(3, 2);
+        style.DisplayWindowPadding = ImVec2(22, 22);
+        style.DisplaySafeAreaPadding = ImVec2(4, 4);
+        style.AntiAliasedLines = true;
+        style.WindowTitleAlign = ImVec2(0.5, 0.5);
+        style.ButtonTextAlign = ImVec2(0.5, 0.5);
+        style.ChildBorderSize = 0.600f;
+        style.ChildRounding = 5.0f;
+        style.FrameRounding = 5.0f;
+
+        style.Colors[ImGuiCol_WindowBg] = ImVec4(0.2f, 0.2f, 0.2f, 0.85f); // menü arka plan color
+        style.Colors[ImGuiCol_ChildBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.70f);  // child icindeki alan color
+
+        style.Colors[ImGuiCol_TitleBg] = ImVec4(0.15f, 0.15f, 0.17f, 1.00f); // menu üst no actif color
+        style.Colors[ImGuiCol_TitleBgActive] = ImVec4(0.15f, 0.15f, 0.17f, 1.00f);
+        // menü üst kisim color
+
+        style.Colors[ImGuiCol_Text] = ImVec4(0.92f, 0.92f, 0.94f, 1.00f);
+        style.Colors[ImGuiCol_TextDisabled] = ImVec4(0.50f, 0.50f, 0.52f, 1.00f);
+
+        style.Colors[ImGuiCol_CheckMark] = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
+        style.Colors[ImGuiCol_SliderGrab] = ImVec4(1.00f, 1.00f, 1.00f, 0.50f);
+        style.Colors[ImGuiCol_SliderGrabActive] = ImVec4(1.00f, 1.00f, 1.00f, 0.50f);
+
+        style.Colors[ImGuiCol_Button] = ImVec4(0.15f, 0.15f, 0.17f, 1.00f);
+        style.Colors[ImGuiCol_ButtonHovered] = ImVec4(1.00f, 0.00f, 0.00f, 1.00f);
+        style.Colors[ImGuiCol_ButtonActive] = ImVec4(1.00f, 0.00f, 0.00f, 1.00f);
+
+        style.Colors[ImGuiCol_Header] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+        style.Colors[ImGuiCol_HeaderHovered] = ImVec4(0.15f, 0.15f, 0.18f, 0.70f);
+        style.Colors[ImGuiCol_HeaderActive] = ImVec4(0.10f, 0.10f, 0.10f, 0.70f);
+
+        style.Colors[ImGuiCol_FrameBg] = ImVec4(0.15f, 0.15f, 0.17f, 1.00f);
+        style.Colors[ImGuiCol_FrameBgHovered] = ImVec4(0.36f, 0.36f, 0.36f, 1.00f);
+        style.Colors[ImGuiCol_FrameBgActive] = ImVec4(0.30f, 0.30f, 0.34f, 1.00f);
+
+        style.Colors[ImGuiCol_Tab] = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
+        style.Colors[ImGuiCol_TabHovered] = ImVec4(0.80f, 0.00f, 0.00f, 1.00f);
+        style.Colors[ImGuiCol_TabActive] = ImVec4(1.00f, 0.00f, 0.00f, 1.00f);
+        style.Colors[ImGuiCol_TabUnfocused] = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
+        style.Colors[ImGuiCol_TabUnfocusedActive] = ImVec4(1.00f, 0.00f, 0.00f, 1.00f);
+
+        ImGui_ImplAndroid_Init();
+        ImGuiIO &io = ImGui::GetIO();
+
+        ImGui_ImplOpenGL3_Init(OBFUSCATE("#version 300 es"));
+        static const ImWchar icons_ranges[] = {ICON_MIN_FA, ICON_MAX_FA, 0};
+
+        ImFontConfig font_cfg;
+        ImFontConfig icons_config;
+        icons_config.MergeMode = true;
+        icons_config.PixelSnapH = true;
+        icons_config.OversampleH = 2.5;
+        icons_config.OversampleV = 2.5;
+
+        io.Fonts->AddFontFromMemoryTTF((void *)Custom_data, Custom_size, 20.0f, NULL, io.Fonts->GetGlyphRangesDefault());
+        io.Fonts->AddFontFromMemoryTTF((void *)fontAwesome, sizeof(fontAwesome), 18.0f, &icons_config, icons_ranges);
+
+        font2 = io.Fonts->AddFontFromMemoryTTF((void *)voidespfont, sizeof(voidespfont), 10.0f, &font_cfg);
+
+        ImFontConfig cfg;
+        cfg.SizePixels = ((float)density / 20.0f);
+        io.Fonts->AddFontDefault(&cfg);
+        initImGui = true;
+    }
+
+    ImGuiIO &io = ImGui::GetIO();
+
+    ImGui_ImplOpenGL3_NewFrame();
+    ImGui_ImplAndroid_NewFrame(glWidth, glHeight);
+    ImGui::NewFrame();
+   
+    DrawESP(ImGui::GetBackgroundDrawList(), glWidth, glHeight);
+
+    ImGuiIO &Io = ImGui::GetIO();
+  
+    if (DrawMenu)
+{
+    if (!gayonan)
+    {
+        static char s[64];
+        std::string Status;
+        bool accesss = false;
+    
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 1.0f)); // Koyu gri, %50 opak                                                      // FramePadding'i değiştirme
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(5, 5));
+        static auto activekey = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_AlwaysAutoResize;
+        ImGui::SetNextWindowPos(ImVec2(Io.DisplaySize.x * 0.5f, Io.DisplaySize.y * 0.5f), ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
+
+        if (ImGui::Begin(OBFUSCATE("Active hack"), &gayonan, activekey))
+        {        
+            ImGui::Spacing();
+            ImGui::Text(OBFUSCATE("Key:")); 
+            ImGui::SameLine();
+            HelpMarkerMultiply("Enter your VIP key here");
+            ImGui::SameLine();
+             
+            ImGui::PushItemWidth(322);
+            if (HideKey)
+                ImGui::InputText(OBFUSCATE("##KeyLogin"), s, sizeof s);
+            else
+                ImGui::InputTextWithHint(OBFUSCATE("##HideKeyLogin"), (OBFUSCATE("Enter your key...")), s, IM_ARRAYSIZE(s), ImGuiInputTextFlags_Password);
+
+            ImGui::SameLine();
+            if (ImGui::Button(OBFUSCATE(ICON_FA_EYE), ImVec2(30, 29)))
+                HideKey = !HideKey;
+
+            ImGui::Spacing();
+            ImGui::Spacing();
+
+          if (ImGui::Button(OBFUSCATE("Paste"), {206.f, 31.f}))
+{
+    auto key = getClipboardText();
+    strncpy(s, key.c_str(), sizeof s);
+}
+
+ImGui::SameLine();
+if (ImGui::Button(OBFUSCATE("Login"), {206.f, 31.f}))
+{               
+    std::string Access = s;
+    std::string lisans = AddEmulatorID(Access.c_str(), Access.c_str());
+
+    CheckAccess = Auth::check(Access.c_str(), lisans.c_str());
+    CheckAccess2 = Auth::license(Access.c_str());
+
+    if (!Auth::ServerConnection())
+    {
+        if (CheckAccess && CheckAccess2 == 1)
+        {
+            gayonan = 1;
+        }
+        else
+        {
+            gayonan = 0;
+            accesss = true;
+        }
+    }
+    else
+    {
+        CustomMessageBox(8, oxorany("Warning"), oxorany("Server connection error. \nPlease restart Game"));
+        DrawMenu = false;
+        gayonan = 0;
+        accesss = true;
+    }
+}
+            ImGui::Spacing();
+            if (ImGui::Button(OBFUSCATE("Get Key"), {419, 31.f}))
+            {
+                OpenURL(OBFUSCATE("https://t.me/ByHAXBEY"));
+            }
+             ImGui::Spacing();
+            ImGui::PopItemWidth();
+            ImGui::End();
+        }
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar();
+    }
+    else
+    {    
+
+        if (!opened)
+        {
+            opened = true;
+            ShowMenu = false;
+        }
+
+        // FramePadding'i değiştirme
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(5, 5));
+        static auto Flags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar;
+
+        ImGuiStyle &style = ImGui::GetStyle();
+        style.WindowRounding = 5.0f;
+        ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f);
+        ImGui::SetNextWindowSize({169, 50});
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 1.0f));
+
+        if (ImGui::Begin(OBFUSCATE("##OpenButton"), 0, Flags | ImGuiWindowFlags_NoTitleBar))
+        {
+
+            ImGui::SetCursorPos(ImVec2(8, 8));
+            static ImVec4 active = to_vec4(0, 0, 0, 180);
+            static ImVec4 inactive = to_vec4(0, 0, 0, 180);
+
+            ImGui::PushStyleColor(ImGuiCol_Button, ShowMenu ? active : inactive);
+            if (ImGui::Button(OBFUSCATE(ICON_FA_PLAY), ImVec2(37, 33)))
+
+                ShowMenu = !ShowMenu;
+
+            ImGui::SameLine();
+            ImGui::Text(OBFUSCATE(" Ghop"));
+            ImGui::SameLine(0.0f, 0.0f);
+            ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), (OBFUSCATE("Ghop")));
+            ImGui::PopStyleColor();
+        }
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar();
+
+        if (ShowMenu)
+        {
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(3, 2));
+
+            static auto Flags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoTitleBar;
+
+            ImGuiStyle &style = ImGui::GetStyle();
+
+            style.WindowRounding = 5.0f;
+
+            static ImVec4 active = to_vec4(255, 0, 0, 255);
+            static ImVec4 inactive = to_vec4(0, 0, 0, 0);
+
+            ImGui::SetNextWindowSize({855, 640});
+            ImGui::SetNextWindowPos(ImVec2(glWidth / 2 * 0.5, glHeight / 2 * 0.5 - 150), ImGuiCond_Once);
+
+            if (ImGui::Begin(OBFUSCATE("#####GhopGhopBegin"), &opened, Flags), (io.Framerate), ImGui::GetFrameCount())
+            {
+
+                if (CheckAccess && CheckAccess2 == 1)
+                {
+
+                    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+                    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.0f);
+                    ImGui::BeginChild(OBFUSCATE("###AllLeft"), ImVec2(170, 0), true);
+                    {
+
+                        // Title section - solid black
+                        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.70f));
+                        ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.5f);
+                        ImGui::BeginChild(OBFUSCATE("###Title"), ImVec2(150, 47), true);
+                        {
+                            ImGui::Spacing();
+                            ImGui::Text(OBFUSCATE("   Ghop"));
+                            ImGui::SameLine(0.0f, 0.0f);
+                            ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), (OBFUSCATE("Ghop")));
+                        }
+                        ImGui::EndChild();
+
+                        ImGui::Spacing();
+
+                        ImGui::BeginChild(OBFUSCATE("###Buttons"), ImVec2(150, 445), true);
+                        {
+                          ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f)); // Sola dayalı, dikeyde ortalanmış
+                            // Main button
+                            ImGui::PushStyleColor(ImGuiCol_Button, tab == 0 ? active : inactive);
+                            if (ImGui::Button(OBFUSCATE(ICON_FA_NEWSPAPER " Main "), ImVec2(128, 35)))
+                                tab = 0;
+
+                            // Player button
+                            ImGui::PushStyleColor(ImGuiCol_Button, tab == 1 ? active : inactive);
+                            if (ImGui::Button(OBFUSCATE(ICON_FA_EYE " Visuals "), ImVec2(128, 35)))
+                                tab = 1;
+
+                            // Aimbot button
+                            ImGui::PushStyleColor(ImGuiCol_Button, tab == 2 ? active : inactive);
+                            if (ImGui::Button(OBFUSCATE(ICON_FA_CROSSHAIRS " Aimbot "), ImVec2(128, 35)))
+                                tab = 2;
+
+                            // Memory button
+                            ImGui::PushStyleColor(ImGuiCol_Button, tab == 3 ? active : inactive);
+                            if (ImGui::Button(OBFUSCATE(ICON_FA_SKULL " Memory "), ImVec2(128, 35)))
+                                tab = 3;
+
+                            // Settings button
+                            ImGui::PushStyleColor(ImGuiCol_Button, tab == 4 ? active : inactive);
+                            if (ImGui::Button(OBFUSCATE(ICON_FA_COG " Settings "), ImVec2(128, 35)))
+                                tab = 4;
+
+                            // Configs  button
+                            ImGui::PushStyleColor(ImGuiCol_Button, tab == 5 ? active : inactive);
+                            if (ImGui::Button(OBFUSCATE(ICON_FA_FILE_CODE " Configs "), ImVec2(128, 35)))
+                                tab = 5;
+                                
+                                // Debug  button
+                            ImGui::PushStyleColor(ImGuiCol_Button, tab == 6 ? active : inactive);
+                            if (ImGui::Button(OBFUSCATE(ICON_FA_LOCK " Debug "), ImVec2(128, 35)))
+                                tab = 6;
+
+                            ImGui::PopStyleColor(7);
+                            ImGui::PopStyleVar();
+
+                        }
+
+                        ImGui::EndChild();
+
+                        ImGui::BeginChild(OBFUSCATE("###KeyInfo"), ImVec2(150, 119), true);
+                        {
+                            static ImVec4 active = ImVec4(1.0f, 0.0f, 0.0f, 1.0f);
+                            static ImVec4 inactive = ImVec4(0.1f, 0.1f, 0.1f, 1.0f);
+
+                            ImGui::Text(OBFUSCATE("Key: Level 4 | F"));
+                            ImGui::Text(OBFUSCATE("Expires In:"));
+                            ImGui::Text(OBFUSCATE("0 D 0 H 0 M")); // Updated to match image
+
+                            // Telegram button
+                            ImGui::PushStyleColor(ImGuiCol_Button, ColorActive ? active : inactive);
+                            if (ImGui::Button(OBFUSCATE("Telegram"), ImVec2(70, 30)) && ColorActive)
+                            {
+                                // Action when active
+                                OpenURL((OBFUSCATE("https://t.me/VoidCommunty")));
+                            }
+                            ImGui::SameLine();
+                            // Admin button
+                            ImGui::PushStyleColor(ImGuiCol_Button, ColorActive ? active : inactive);
+                            if (ImGui::Button(OBFUSCATE("Admin"), ImVec2(55, 30)) && ColorActive)
+                            {
+                                // Action when active
+                                OpenURL((OBFUSCATE("https://t.me/ByHAXBEY")));
+                            }
+                            ImGui::PopStyleColor(2);
+                        }
+                        ImGui::EndChild();
+
+                        ImGui::PopStyleColor();
+                        ImGui::PopStyleVar();
+                    }
+                    ImGui::EndChild();
+                    ImGui::PopStyleColor();
+                    ImGui::PopStyleVar();
+
+                    // ImGui::SameLine();
+
+                    ImGui::SetCursorPos({168, 8});
+
+                    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.70f));
+                    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.5f);
+
+                    if (tab == 0)
+                    {
+
+                        ImGui::BeginChild(OBFUSCATE("###MainButtons"), ImVec2(0, 47), true);
+                        {
+                            static ImVec4 active = ImVec4(1.0f, 0.0f, 0.0f, 1.0f);
+                            static ImVec4 inactive = ImVec4(0.2f, 0.2f, 0.2f, 1.0f);
+                            ImGui::SetCursorPos({150, 7});
+                            ImGui::PushStyleColor(ImGuiCol_Button, Maintab == 0 ? active : inactive);
+                            if (ImGui::Button(OBFUSCATE("News"), ImVec2(180, 32)))
+                                Maintab = 0;
+                            ImGui::SameLine();
+                            ImGui::PushStyleColor(ImGuiCol_Button, Maintab == 1 ? active : inactive);
+                            if (ImGui::Button(OBFUSCATE("About"), ImVec2(180, 32)))
+                                Maintab = 1;
+                        }
+                        ImGui::EndChild();
+                        ImGui::PopStyleColor(2);
+
+                        ImGui::SetCursorPos({168, 63});
+
+                        ImGui::BeginChild(OBFUSCATE("###Main"), ImVec2(0, 0), true);
+                        {
+                            if (Maintab == 0)
+                            {
+                                ImGui::TextColored(ImVec4(255, 255, 0, 1.00f), (OBFUSCATE("Change Logs")));
+                                ImGui::TextColored(ImVec4(255, 255, 255, 1.00f), (OBFUSCATE("  -  Support BGMI 4.7.0 (64-bit)")));
+                                ImGui::TextColored(ImVec4(255, 255, 255, 1.00f), (OBFUSCATE("  -  Added PC Support")));
+                                ImGui::TextColored(ImVec4(255, 255, 255, 1.00f), (OBFUSCATE("  -  Update Bypass")));
+                                ImGui::TextColored(ImVec4(255, 255, 255, 1.00f), (OBFUSCATE("  -  Update Memory functions")));
+                                ImGui::TextColored(ImVec4(255, 255, 255, 1.00f), (OBFUSCATE("  -  Update Menu UI")));
+                                ImGui::TextColored(ImVec4(255, 255, 255, 1.00f), (OBFUSCATE("  -  Fixed All Bugs")));
+                                ImGui::Spacing();
+                                ImGui::Spacing();
+                                ImGui::Spacing();
+                                ImGui::Separator();
+                                ImGui::TextColored(ImVec4(255, 255, 0, 1.00f), (OBFUSCATE("note: If you experience any crashes or freezes, \n contact the admin.")));
+                            }
+
+                            if (Maintab == 1)
+                            {
+                                ImGui::Text(OBFUSCATE("- Game Version"));
+                                ImGui::SameLine();
+                                ImGui::Text(OBFUSCATE(" BGMI v4.7.0"));
+
+                                ImGui::Text(OBFUSCATE("- Emulator"));
+                                ImGui::SameLine();
+                                ImGui::Text(OBFUSCATE("         Gameloop"));
+
+                                ImGui::Text(OBFUSCATE("- Hack Version"));
+                                ImGui::SameLine();
+                                ImGui::Text(OBFUSCATE("   v1.0.0"));
+                            }
+
+                            ImGui::EndChild();
+                        }
+                    }
+
+if (tab == 1)
+{
+    ImGui::BeginChild(OBFUSCATE("###EspButtons"), ImVec2(0, 47), true);
+    {
+        static ImVec4 active = ImVec4(1.0f, 0.0f, 0.0f, 1.0f);
+        static ImVec4 inactive = ImVec4(0.2f, 0.2f, 0.2f, 1.0f);
+        ImGui::SetCursorPos({64, 7});
+        ImGui::PushStyleColor(ImGuiCol_Button, ESPtab == 0 ? active : inactive);
+        if (ImGui::Button(OBFUSCATE("ESP"), ImVec2(180, 32)))
+            ESPtab = 0;
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Button, ESPtab == 1 ? active : inactive);
+        if (ImGui::Button(OBFUSCATE("Items"), ImVec2(180, 32)))
+            ESPtab = 1;
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Button, ESPtab == 2 ? active : inactive);
+        if (ImGui::Button(OBFUSCATE("Vehicles"), ImVec2(180, 32)))
+            ESPtab = 2;
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleColor(3);
+
+    ImGui::SetCursorPos({168, 63});
+
+    ImGui::BeginChild(OBFUSCATE("###AllEsp"), ImVec2(679, 568), true);
+    {
+        if (ESPtab == 0)
+        {
+            ImGui::BeginChild(OBFUSCATE("###Esp"), ImVec2(200, 551), true);
+            {
+                ImGui::Checkbox(OBFUSCATE("Draw enemy line"), &PlayerLine);
+                ImGui::Checkbox(OBFUSCATE("Show enemy name"), &PlayerName);
+                ImGui::Checkbox(OBFUSCATE("Show enemy skeleton"), &PlayerSkeleton);
+                ImGui::Checkbox(OBFUSCATE("Show enemy health"), &PlayerHealth);
+                ImGui::Checkbox(OBFUSCATE("Show enemy distance"), &PlayerDistance);
+                ImGui::Checkbox(OBFUSCATE("Show enemy weapon"), &EnemyWeapon);
+                ImGui::Checkbox(OBFUSCATE("Show enemy team"), &PlayerTeamID); 
+                ImGui::Checkbox(OBFUSCATE("Show enemy id"), &PlayerID); 
+                ImGui::Checkbox(OBFUSCATE("Draw enemy box"), &PlayerBox);
+                ImGui::Checkbox(OBFUSCATE("Show enemy aiming"), &EnemyAiming);
+                ImGui::Checkbox(OBFUSCATE("Draw enemy warning"), &EnemyisAimingAtYou);
+                ImGui::Checkbox(OBFUSCATE("Draw enemy alert"), &Alert360);
+                ImGui::Checkbox(OBFUSCATE("Show bullet position"), &BulletPosition);
+                ImGui::Checkbox(OBFUSCATE("Show items"), &ItemsESP);
+                ImGui::Checkbox(OBFUSCATE("Show deadbox"), &CrateBoxESP);
+                ImGui::Checkbox(OBFUSCATE("Show vehicle"), &VehicleESP);
+                ImGui::Checkbox(OBFUSCATE("Show redzone location"), &RedzoneESP);
+                ImGui::Checkbox(OBFUSCATE("Show safeone location"), &SafezoneESP);
+                ImGui::Checkbox(OBFUSCATE("Show enemy count"), &TotalEnemy);
+            }
+            ImGui::EndChild();
+
+            ImGui::SameLine();
+            
+           ImGui::BeginChild(OBFUSCATE("###Espsettings"), ImVec2(454, 551), true);
+{
+    if (ImGui::BeginTabBar(OBFUSCATE("###ESP_Tabs")))
+    {
+        // Player Tab - Main tab
+        if (ImGui::BeginTabItem(OBFUSCATE("Player")))
+        {
+            // Player sub-tabs
+            if (ImGui::BeginTabBar(OBFUSCATE("###Player_Tabs")))
+            {
+            
+                  // Player Tab - Main tab
+        if (ImGui::BeginTabItem(OBFUSCATE("Show")))
+        {
+                    // Player sub-tabs
+            if (ImGui::BeginTabBar(OBFUSCATE("###ShowTabs")))
+            {
+
+
+                // Name Settings
+                if (PlayerName && ImGui::BeginTabItem(OBFUSCATE("Name")))
+                {
+                    ImGui::Text(OBFUSCATE("Player name color "));
+                    ImGui::SameLine();
+                    ImGui::ColorEdit4(OBFUSCATE("Player color"), (float*)&Settings::ESP::Color::PlayerName, ImGuiColorEditFlags_NoLabel);
+
+                    ImGui::Text(OBFUSCATE("Player name size "));
+                    ImGui::SameLine();
+                    ImGui::SliderFloat(OBFUSCATE("###playernamesize"), &Settings::ESP::Size::PlayerName, 10, 20);
+
+                    ImGui::Text(OBFUSCATE("Bot name color "));
+                    ImGui::SameLine();
+                    ImGui::ColorEdit4(OBFUSCATE("Bot color"), (float*)&Settings::ESP::Color::BotName, ImGuiColorEditFlags_NoLabel);
+
+                    ImGui::Text(OBFUSCATE("Bot name size "));
+                    ImGui::SameLine();
+                    ImGui::SliderFloat(OBFUSCATE("###botnamesize"), &Settings::ESP::Size::BotName, 10, 20);
+
+                    ImGui::EndTabItem();
+                }
+
+                // Skeleton Settings
+                if (PlayerSkeleton && ImGui::BeginTabItem(OBFUSCATE("Skeleton")))
+                {
+           //         ImGui::Checkbox(OBFUSCATE("Show Chicken Skeleyon"), &ChickenSkeleton); 
+
+                    ImGui::Text(OBFUSCATE("Skeleton size "));
+                    ImGui::SameLine();
+                    ImGui::SliderFloat(OBFUSCATE("###Bonesize"), &Settings::ESP::Size::Skeleton, 0.100f, 4.00f);
+                    ImGui::EndTabItem();
+                }
+
+                // Distance Settings
+                if (PlayerDistance && ImGui::BeginTabItem(OBFUSCATE("Distance")))
+                {
+                    ImGui::Text(OBFUSCATE("Distance color "));
+                    ImGui::SameLine();
+                    ImGui::ColorEdit4(OBFUSCATE("###Playersjsjdjj color"), (float*)&Settings::ESP::Color::Distance, ImGuiColorEditFlags_NoLabel);
+                    ImGui::Text(OBFUSCATE("Distance size "));
+                    ImGui::SameLine();
+                    ImGui::SliderFloat(OBFUSCATE("###playerdisancwsize"), &Settings::ESP::Size::Distance, 10, 20);
+
+                    ImGui::EndTabItem();
+                }
+                
+                            if (PlayerHealth && ImGui::BeginTabItem(OBFUSCATE("Health")))
+                {
+                ImGui::Text(OBFUSCATE("Health style "));
+                    ImGui::SameLine();
+                const char *healthstyle[] = {oxorany("Left Bar"),  oxorany("Head Bar"), oxorany("Text")};
+                ImGui::Combo(OBFUSCATE("###HealthStylw"), &HealthStyle, healthstyle, IM_ARRAYSIZE(healthstyle));
+                            
+                if (HealthStyle == 2)
+                {
+                    ImGui::Text(OBFUSCATE("Health color "));
+                    ImGui::SameLine();
+                    ImGui::ColorEdit4(OBFUSCATE("###Playersjsjdjjsjjscolor"), (float*)&Settings::ESP::Color::TextHealth, ImGuiColorEditFlags_NoLabel);
+                    ImGui::Text(OBFUSCATE("Health size "));
+                    ImGui::SameLine();
+                    ImGui::SliderFloat(OBFUSCATE("###playerhpsize"), &Settings::ESP::Size::TextHealth, 10, 20);
+                    }
+                  
+
+                    ImGui::EndTabItem();
+                }
+
+                // Weapon Settings
+                if (EnemyWeapon && ImGui::BeginTabItem(OBFUSCATE("Weapon")))
+                {
+                    ImGui::Text(OBFUSCATE("Weapon color "));
+                    ImGui::SameLine();
+                    ImGui::ColorEdit4(OBFUSCATE("##ahbsndndnnd"), (float*)&Settings::ESP::Color::EnemyWeapon, ImGuiColorEditFlags_NoLabel);
+
+                    ImGui::Text(OBFUSCATE("Weapon size "));
+                    ImGui::SameLine();
+                    ImGui::SliderFloat(OBFUSCATE("###Weapon size"), &Settings::ESP::Size::EnemyWeapon, 10, 20);
+
+                    ImGui::EndTabItem();
+                }
+                
+                
+                  if (PlayerTeamID && ImGui::BeginTabItem(OBFUSCATE("Team")))
+                {
+                    ImGui::Text(OBFUSCATE("Team ID color "));
+                    ImGui::SameLine();
+                    ImGui::ColorEdit4(OBFUSCATE("##TeamIDColor"), (float*)&Settings::ESP::Color::TeamID, ImGuiColorEditFlags_NoLabel);
+
+                    ImGui::Text(OBFUSCATE("Team ID size "));
+                    ImGui::SameLine();
+                    ImGui::SliderFloat(OBFUSCATE("###TeamID size"), &Settings::ESP::Size::TeamID, 10, 20);
+
+                    ImGui::EndTabItem();
+                }
+                
+                
+                    if (PlayerID && ImGui::BeginTabItem(OBFUSCATE("ID")))
+                {
+                    ImGui::Text(OBFUSCATE("Player ID color "));
+                    ImGui::SameLine();
+                    ImGui::ColorEdit4(OBFUSCATE("##PlayerIDColor"), (float*)&Settings::ESP::Color::PlayerID, ImGuiColorEditFlags_NoLabel);
+
+                    ImGui::Text(OBFUSCATE("Player ID size "));
+                    ImGui::SameLine();
+                    ImGui::SliderFloat(OBFUSCATE("###PlayerID size"), &Settings::ESP::Size::PlayerID, 10, 20);
+
+                    ImGui::EndTabItem();
+                }
+
+                // Aiming Settings
+                if (EnemyAiming && ImGui::BeginTabItem(OBFUSCATE("Aiming")))
+                {
+                    ImGui::Text(OBFUSCATE("Aiming color "));
+                    ImGui::SameLine();
+                    ImGui::ColorEdit4(OBFUSCATE("##ahbsnndndjdnd€nnd"), (float*)&Settings::ESP::Color::Aiming, ImGuiColorEditFlags_NoLabel);
+
+                    ImGui::Text(OBFUSCATE("Aiming size "));
+                    ImGui::SameLine();
+                    ImGui::SliderFloat(OBFUSCATE("###Aiming size"), &Settings::ESP::Size::Aiming, 10, 20);
+
+                    ImGui::EndTabItem();
+                }
+
+                ImGui::EndTabBar(); // End of Player_Tabs
+            }
+            ImGui::EndTabItem(); // End of Player tab
+        }
+        
+                // Player Tab - Main tab
+        if (ImGui::BeginTabItem(OBFUSCATE("Draw")))
+        {        
+                    // Player sub-tabs
+            if (ImGui::BeginTabBar(OBFUSCATE("###Show_Tabs")))
+            {
+                        // Line Settings
+                if (PlayerLine && ImGui::BeginTabItem(OBFUSCATE("Line")))
+                {
+                    ImGui::Text(OBFUSCATE("Line size "));
+                    ImGui::SameLine();
+                    ImGui::SliderFloat(OBFUSCATE("###Linesize"), &Settings::ESP::Size::Line, 0.100f, 4.00f);
+                    ImGui::EndTabItem();
+                }
+                
+                                // Box Settings
+                if (PlayerBox && ImGui::BeginTabItem(OBFUSCATE("Box")))
+                {
+                    ImGui::Checkbox(OBFUSCATE("Box Visibilty"), &BoxVisibilty);
+                    if (!BoxVisibilty)
+                    {
+                        ImGui::Text(OBFUSCATE("Player box color "));
+                        ImGui::SameLine();
+                        ImGui::ColorEdit4(OBFUSCATE("###Player box color"), (float*)&Settings::ESP::Color::NoVisBox, ImGuiColorEditFlags_NoLabel);
+                    }
+                    ImGui::Text(OBFUSCATE("Box size "));
+                    ImGui::SameLine();
+                    ImGui::SliderFloat(OBFUSCATE("###boxdize"), &Settings::ESP::Size::Box, 0.100f, 4.00f);
+                    ImGui::EndTabItem();
+                }
+
+
+                    ImGui::EndTabBar(); // End of Player_Tabs
+            }
+            ImGui::EndTabItem(); // End of Player tab
+        }
+                    ImGui::EndTabBar(); // End of Player_Tabs
+            }
+            ImGui::EndTabItem(); // End of Player tab
+        }
+
+        // Colors Tab
+        if ((PlayerLine || PlayerBox || PlayerSkeleton) && ImGui::BeginTabItem(OBFUSCATE("Colors")))
+        {
+            if (AutoSilentGodView)
+            {
+                ImGui::Text(OBFUSCATE("Silent color "));
+                ImGui::SameLine();
+                ImGui::ColorEdit4(OBFUSCATE(" ##color1xjfgsxs"), (float*)&Settings::ESP::Color::SilentView, ImGuiColorEditFlags_NoLabel);
+            }
+
+            ImGui::Text(OBFUSCATE("Visible color "));
+            ImGui::SameLine();
+            ImGui::ColorEdit4(OBFUSCATE(" ##color1xjfgkkrjjsxs"), (float*)&Settings::ESP::Color::NoVisible, ImGuiColorEditFlags_NoLabel);
+
+            ImGui::Text(OBFUSCATE("No vis color "));
+            ImGui::SameLine();
+            ImGui::ColorEdit4(OBFUSCATE(" ##color1xjfgjdjsxs"), (float*)&Settings::ESP::Color::Visible, ImGuiColorEditFlags_NoLabel);
+
+            ImGui::Text(OBFUSCATE("Invincible color "));
+            ImGui::SameLine();
+            ImGui::ColorEdit4(OBFUSCATE(" ##color1xjfgjdjhjjgsxs"), (float*)&Settings::ESP::Color::Invincible, ImGuiColorEditFlags_NoLabel);
+
+            ImGui::Text(OBFUSCATE("Visible bot color "));
+            ImGui::SameLine();
+            ImGui::ColorEdit4(OBFUSCATE(" ##colojxkdxnr1xjfgjdjsxs"), (float*)&Settings::ESP::Color::VisibleBot, ImGuiColorEditFlags_NoLabel);
+
+            ImGui::Text(OBFUSCATE("No vis bot color "));
+            ImGui::SameLine();
+            ImGui::ColorEdit4(OBFUSCATE(" ##color1xjfgjsksdnjdjhjjgsxs"), (float*)&Settings::ESP::Color::Bot, ImGuiColorEditFlags_NoLabel);
+            ImGui::EndTabItem();
+        }
+
+        // Count Tab
+        if (TotalEnemy && ImGui::BeginTabItem(OBFUSCATE("Count")))
+        {
+            ImGui::Text(OBFUSCATE("Count style"));
+            ImGui::SameLine();
+            const char* CountType[] = { oxorany("Off"), oxorany("Total enemy around you"), oxorany("BOTS PLAYER"), oxorany(" Players Bots") };
+            ImGui::Combo(OBFUSCATE("##aamx5sbdnd5150"), &CountStyle, CountType, IM_ARRAYSIZE(CountType));
+            ImGui::EndTabItem();
+        }
+
+        ImGui::EndTabBar(); // End of ESP_Tabs
+    }
+ }
+ImGui::EndChild();
+}
+
+                            if (ESPtab == 1)
+                            {
+                           
+                                        if (ImGui::BeginTabBar(OBFUSCATE("###ghopghop")))
+                                        {
+                                            if (ImGui::BeginTabItem(OBFUSCATE("Weapon")))
+                                            {
+                                                    AddItem(OBFUSCATE("M416"), &Settings::ESP::Item::M416, &Settings::ESP::ItemSize::M416, (float *)&Settings::ESP::ItemColor::M416);
+                                                    AddItem(OBFUSCATE("AKM"), &Settings::ESP::Item::AKM, &Settings::ESP::ItemSize::AKM, (float *)&Settings::ESP::ItemColor::AKM);
+                                                    AddItem(OBFUSCATE("SCAR-L"), &Settings::ESP::Item::Scarl, &Settings::ESP::ItemSize::Scarl, (float *)&Settings::ESP::ItemColor::Scarl);
+                                                    AddItem(OBFUSCATE("M16A4"), &Settings::ESP::Item::M16A4, &Settings::ESP::ItemSize::M16A4, (float *)&Settings::ESP::ItemColor::M16A4);
+                                                    AddItem(OBFUSCATE("M762"), &Settings::ESP::Item::M762, &Settings::ESP::ItemSize::M762, (float *)&Settings::ESP::ItemColor::M762);
+                                                    AddItem(OBFUSCATE("DP28"), &Settings::ESP::Item::DP28, &Settings::ESP::ItemSize::DP28, (float *)&Settings::ESP::ItemColor::DP28);
+                                                    AddItem(OBFUSCATE("AWM"), &Settings::ESP::Item::AWM, &Settings::ESP::ItemSize::AWM, (float *)&Settings::ESP::ItemColor::AWM);
+                                                    AddItem(OBFUSCATE("M24"), &Settings::ESP::Item::M24, &Settings::ESP::ItemSize::M24, (float *)&Settings::ESP::ItemColor::M24);
+                                                    AddItem(OBFUSCATE("Kar98k"), &Settings::ESP::Item::Kar98k, &Settings::ESP::ItemSize::Kar98k, (float *)&Settings::ESP::ItemColor::Kar98k);
+                                                    AddItem(OBFUSCATE("Flare Gun"), &Settings::ESP::Item::FlareGun, &Settings::ESP::ItemSize::FlareGun, (float *)&Settings::ESP::ItemColor::FlareGun);
+                                                    AddItem(OBFUSCATE("G36C"), &Settings::ESP::Item::G36C, &Settings::ESP::ItemSize::G36C, (float *)&Settings::ESP::ItemColor::G36C);
+                                                    AddItem(OBFUSCATE("QBZ"), &Settings::ESP::Item::QBZ, &Settings::ESP::ItemSize::QBZ, (float *)&Settings::ESP::ItemColor::QBZ);
+                                                    AddItem(OBFUSCATE("QBU"), &Settings::ESP::Item::QBU, &Settings::ESP::ItemSize::QBU, (float *)&Settings::ESP::ItemColor::QBU);
+                                                    AddItem(OBFUSCATE("SLR"), &Settings::ESP::Item::SLR, &Settings::ESP::ItemSize::SLR, (float *)&Settings::ESP::ItemColor::SLR);
+                                                    AddItem(OBFUSCATE("SKS"), &Settings::ESP::Item::SKS, &Settings::ESP::ItemSize::SKS, (float *)&Settings::ESP::ItemColor::SKS);
+                                                    AddItem(OBFUSCATE("Mini14"), &Settings::ESP::Item::Mini14, &Settings::ESP::ItemSize::Mini14, (float *)&Settings::ESP::ItemColor::Mini14);
+                                                    AddItem(OBFUSCATE("PP19"), &Settings::ESP::Item::PP19Bizon, &Settings::ESP::ItemSize::PP19Bizon, (float *)&Settings::ESP::ItemColor::PP19Bizon);
+                                                    AddItem(OBFUSCATE("Tommy Gun"), &Settings::ESP::Item::ThompsonSMG, &Settings::ESP::ItemSize::ThompsonSMG, (float *)&Settings::ESP::ItemColor::ThompsonSMG);
+                                                    AddItem(OBFUSCATE("MP5K"), &Settings::ESP::Item::MP5K, &Settings::ESP::ItemSize::MP5K, (float *)&Settings::ESP::ItemColor::MP5K);
+                                                    AddItem(OBFUSCATE("UMP45"), &Settings::ESP::Item::UMP45, &Settings::ESP::ItemSize::UMP45, (float *)&Settings::ESP::ItemColor::UMP45);
+                                                    AddItem(OBFUSCATE("Uzi"), &Settings::ESP::Item::Uzi, &Settings::ESP::ItemSize::Uzi, (float *)&Settings::ESP::ItemColor::Uzi);
+                                                    AddItem(OBFUSCATE("Mutant"), &Settings::ESP::Item::Mk47Mutant, &Settings::ESP::ItemSize::Mk47Mutant, (float *)&Settings::ESP::ItemColor::Mk47Mutant);
+                                                ImGui::EndTabItem();
+                                            }
+                                            if (ImGui::BeginTabItem(OBFUSCATE("Grenade")))
+                                            {
+
+                                                AddItem(OBFUSCATE("Frag"), &Settings::ESP::Item::Grenade, &Settings::ESP::ItemSize::Grenade, (float *)&Settings::ESP::ItemColor::Grenade);
+                                                AddItem(OBFUSCATE("Smoke"), &Settings::ESP::Item::Smoke, &Settings::ESP::ItemSize::Smoke, (float *)&Settings::ESP::ItemColor::Smoke);
+                                                AddItem(OBFUSCATE("Molotov"), &Settings::ESP::Item::Molotov, &Settings::ESP::ItemSize::Molotov, (float *)&Settings::ESP::ItemColor::Molotov);
+
+                                                ImGui::EndTabItem();
+                                            }
+                                            if (ImGui::BeginTabItem(OBFUSCATE("Health")))
+                                            {
+                                                AddItem(OBFUSCATE("Med Kit"), &Settings::ESP::Item::Medkit, &Settings::ESP::ItemSize::Medkit, (float *)&Settings::ESP::ItemColor::Medkit);
+                                                AddItem(OBFUSCATE("First Aid Kit"), &Settings::ESP::Item::FirstAidKid, &Settings::ESP::ItemSize::FirstAidKid, (float *)&Settings::ESP::ItemColor::FirstAidKid);
+                                                AddItem(OBFUSCATE("Painkiller"), &Settings::ESP::Item::PainKiller, &Settings::ESP::ItemSize::PainKiller, (float *)&Settings::ESP::ItemColor::PainKiller);
+                                                AddItem(OBFUSCATE("Energy Drink"), &Settings::ESP::Item::EnergyDrink, &Settings::ESP::ItemSize::EnergyDrink, (float *)&Settings::ESP::ItemColor::EnergyDrink);
+                                                AddItem(OBFUSCATE("Adrenaline Syringe"), &Settings::ESP::Item::Adrenaline, &Settings::ESP::ItemSize::Adrenaline, (float *)&Settings::ESP::ItemColor::Adrenaline);
+
+                                                ImGui::EndTabItem();
+                                            }
+                                            if (ImGui::BeginTabItem(OBFUSCATE("Bagpack")))
+                                            {
+
+                                                AddItem(OBFUSCATE("Bagback lv.1"), &Settings::ESP::Item::BackPack1, &Settings::ESP::ItemSize::BackPack1, (float *)&Settings::ESP::ItemColor::BackPack1);
+                                                AddItem(OBFUSCATE("Bagback lv.2"), &Settings::ESP::Item::BackPack2, &Settings::ESP::ItemSize::BackPack2, (float *)&Settings::ESP::ItemColor::BackPack2);
+                                                AddItem(OBFUSCATE("Bagback lv.3"), &Settings::ESP::Item::BackPack3, &Settings::ESP::ItemSize::BackPack3, (float *)&Settings::ESP::ItemColor::BackPack3);
+
+                                                ImGui::EndTabItem();
+                                            }
+                                            if (ImGui::BeginTabItem(OBFUSCATE("Helmet")))
+                                            {
+
+                                                AddItem(OBFUSCATE("Helmet 1"), &Settings::ESP::Item::Helmet1, &Settings::ESP::ItemSize::Helmet1, (float *)&Settings::ESP::ItemColor::Helmet1);
+                                                AddItem(OBFUSCATE("Helmet 2"), &Settings::ESP::Item::Helmet2, &Settings::ESP::ItemSize::Helmet2, (float *)&Settings::ESP::ItemColor::Helmet2);
+                                                AddItem(OBFUSCATE("Helmet 3"), &Settings::ESP::Item::Helmet3, &Settings::ESP::ItemSize::Helmet3, (float *)&Settings::ESP::ItemColor::Helmet3);
+
+                                                ImGui::EndTabItem();
+                                            }
+                                            if (ImGui::BeginTabItem(OBFUSCATE("Armor")))
+                                            {
+
+                                                AddItem(OBFUSCATE("Armor 1"), &Settings::ESP::Item::Armor1, &Settings::ESP::ItemSize::Armor1, (float *)&Settings::ESP::ItemColor::Armor1);
+                                                AddItem(OBFUSCATE("Armor 2"), &Settings::ESP::Item::Armor2, &Settings::ESP::ItemSize::Armor2, (float *)&Settings::ESP::ItemColor::Armor2);
+                                                AddItem(OBFUSCATE("Armor 3"), &Settings::ESP::Item::Armor3, &Settings::ESP::ItemSize::Armor3, (float *)&Settings::ESP::ItemColor::Armor3);
+
+                                                ImGui::EndTabItem();
+                                            }
+                                            if (ImGui::BeginTabItem(OBFUSCATE("Ammo")))
+                                            {
+
+                                                AddItem(OBFUSCATE("7.62mm"), &Settings::ESP::Item::Ammo772, &Settings::ESP::ItemSize::Ammo772, (float *)&Settings::ESP::ItemColor::Ammo772);
+                                                AddItem(OBFUSCATE("5.56m"), &Settings::ESP::Item::Ammo556, &Settings::ESP::ItemSize::Ammo556, (float *)&Settings::ESP::ItemColor::Ammo556);
+                                                AddItem(OBFUSCATE("9mm"), &Settings::ESP::Item::Ammo9mm, &Settings::ESP::ItemSize::Ammo9mm, (float *)&Settings::ESP::ItemColor::Ammo9mm);
+                                                AddItem(OBFUSCATE("45ACP"), &Settings::ESP::Item::Ammo45acp, &Settings::ESP::ItemSize::Ammo45acp, (float *)&Settings::ESP::ItemColor::Ammo45acp);
+                                                AddItem(OBFUSCATE("AWM Ammo"), &Settings::ESP::Item::AmmoAWM, &Settings::ESP::ItemSize::AmmoAWM, (float *)&Settings::ESP::ItemColor::AmmoAWM);
+
+                                                ImGui::EndTabItem();
+                                            }
+                                            if (ImGui::BeginTabItem(OBFUSCATE("Attachments")))
+                                            {
+
+                                                AddItem(OBFUSCATE("8X"), &Settings::ESP::Item::Scope8x, &Settings::ESP::ItemSize::Scope8x, (float *)&Settings::ESP::ItemColor::Scope8x);
+                                                AddItem(OBFUSCATE("6X"), &Settings::ESP::Item::Scope6x, &Settings::ESP::ItemSize::Scope6x, (float *)&Settings::ESP::ItemColor::Scope6x);
+                                                AddItem(OBFUSCATE("4X"), &Settings::ESP::Item::Scope4x, &Settings::ESP::ItemSize::Scope4x, (float *)&Settings::ESP::ItemColor::Scope4x);
+                                                AddItem(OBFUSCATE("3X"), &Settings::ESP::Item::Scope6x, &Settings::ESP::ItemSize::Scope6x, (float *)&Settings::ESP::ItemColor::Scope6x);
+                                                AddItem(OBFUSCATE("2X"), &Settings::ESP::Item::Scope2x, &Settings::ESP::ItemSize::Scope2x, (float *)&Settings::ESP::ItemColor::Scope2x);
+                                                AddItem(OBFUSCATE("Holo"), &Settings::ESP::Item::Holo, &Settings::ESP::ItemSize::Holo, (float *)&Settings::ESP::ItemColor::Holo);
+                                                AddItem(OBFUSCATE("Red dot"), &Settings::ESP::Item::RedDot, &Settings::ESP::ItemSize::RedDot, (float *)&Settings::ESP::ItemColor::RedDot);
+                                                AddItem(OBFUSCATE("Canted Sight"), &Settings::ESP::Item::CantedSight, &Settings::ESP::ItemSize::CantedSight, (float *)&Settings::ESP::ItemColor::CantedSight);
+                                                AddItem(OBFUSCATE("Compensator (AR)"), &Settings::ESP::Item::CompensatorAR, &Settings::ESP::ItemSize::CompensatorAR, (float *)&Settings::ESP::ItemColor::CompensatorAR);
+                                                AddItem(OBFUSCATE("Suppressor (AR)"), &Settings::ESP::Item::SuppressorAR, &Settings::ESP::ItemSize::SuppressorAR, (float *)&Settings::ESP::ItemColor::SuppressorAR);
+                                                AddItem(OBFUSCATE("Compensator (Sniper)"), &Settings::ESP::Item::CompensatorSnipers, &Settings::ESP::ItemSize::CompensatorSnipers, (float *)&Settings::ESP::ItemColor::CompensatorSnipers);
+                                                AddItem(OBFUSCATE("Flash hider (Snipers)"), &Settings::ESP::Item::FlashHiderSnipers, &Settings::ESP::ItemSize::FlashHiderSnipers, (float *)&Settings::ESP::ItemColor::FlashHiderSnipers);
+                                                AddItem(OBFUSCATE("Suppressor (Snipers)"), &Settings::ESP::Item::SuppressorSnipers, &Settings::ESP::ItemSize::SuppressorSnipers, (float *)&Settings::ESP::ItemColor::SuppressorSnipers);
+                                                AddItem(OBFUSCATE("Vertical foregrip"), &Settings::ESP::Item::VerticalForegrip, &Settings::ESP::ItemSize::VerticalForegrip, (float *)&Settings::ESP::ItemColor::VerticalForegrip);
+                                                AddItem(OBFUSCATE("Light grip"), &Settings::ESP::Item::LightGrip, &Settings::ESP::ItemSize::LightGrip, (float *)&Settings::ESP::ItemColor::LightGrip);
+                                                AddItem(OBFUSCATE("Half grip"), &Settings::ESP::Item::HalfGrip, &Settings::ESP::ItemSize::HalfGrip, (float *)&Settings::ESP::ItemColor::HalfGrip);
+                                                AddItem(OBFUSCATE("Thumb grip"), &Settings::ESP::Item::ThumbGrip, &Settings::ESP::ItemSize::ThumbGrip, (float *)&Settings::ESP::ItemColor::ThumbGrip);
+                                                AddItem(OBFUSCATE("Extended Quickdraw Mag (Snipers)"), &Settings::ESP::Item::ExtendedQuickDrawMagSnipers, &Settings::ESP::ItemSize::ExtendedQuickDrawMagSnipers, (float *)&Settings::ESP::ItemColor::ExtendedQuickDrawMagSnipers);
+                                                AddItem(OBFUSCATE("Tack stock for M416, Vector"), &Settings::ESP::Item::TackStockM416Vector, &Settings::ESP::ItemSize::TackStockM416Vector, (float *)&Settings::ESP::ItemColor::TackStockM416Vector);
+                                                AddItem(OBFUSCATE("Bullet loops (Kar98, Win94)"), &Settings::ESP::Item::BulletLoops, &Settings::ESP::ItemSize::BulletLoops, (float *)&Settings::ESP::ItemColor::BulletLoops);
+                                                AddItem(OBFUSCATE("Cheek pad (Snipers)"), &Settings::ESP::Item::CheekPadSnipers, &Settings::ESP::ItemSize::CheekPadSnipers, (float *)&Settings::ESP::ItemColor::CheekPadSnipers);
+                                                AddItem(OBFUSCATE("Extended Quickdraw Mag (AR)"), &Settings::ESP::Item::ExtendedQuickDrawMagAR, &Settings::ESP::ItemSize::ExtendedQuickDrawMagAR, (float *)&Settings::ESP::ItemColor::ExtendedQuickDrawMagAR);
+                                                AddItem(OBFUSCATE("Extended Quickdraw Mag (SMG, Pistols)"), &Settings::ESP::Item::ExtendedQuickDrawMagSMGPistol, &Settings::ESP::ItemSize::ExtendedQuickDrawMagSMGPistol, (float *)&Settings::ESP::ItemColor::ExtendedQuickDrawMagSMGPistol);
+                                                AddItem(OBFUSCATE("Quickdraw Mag (SMG, Pistols)"), &Settings::ESP::Item::QuickDrawMagSMGPistol, &Settings::ESP::ItemSize::QuickDrawMagSMGPistol, (float *)&Settings::ESP::ItemColor::QuickDrawMagSMGPistol);
+                                                AddItem(OBFUSCATE("Extended Mag (SMG, Pistols)"), &Settings::ESP::Item::ExtendedMagSMGPistol, &Settings::ESP::ItemSize::ExtendedMagSMGPistol, (float *)&Settings::ESP::ItemColor::ExtendedMagSMGPistol);
+                                                AddItem(OBFUSCATE("Suppressor (SMG, Pistols)"), &Settings::ESP::Item::SuppressorSMGPistol, &Settings::ESP::ItemSize::SuppressorSMGPistol, (float *)&Settings::ESP::ItemColor::SuppressorSMGPistol);
+                                                AddItem(OBFUSCATE("Compensator (SMG)"), &Settings::ESP::Item::CompensatorSMG, &Settings::ESP::ItemSize::CompensatorSMG, (float *)&Settings::ESP::ItemColor::CompensatorSMG);
+                                                AddItem(OBFUSCATE("Flash Hider (SMG)"), &Settings::ESP::Item::FlashHiderSMG, &Settings::ESP::ItemSize::FlashHiderSMG, (float *)&Settings::ESP::ItemColor::FlashHiderSMG);
+
+                                                ImGui::EndTabItem();
+                                            }
+
+
+                                            if (ImGui::BeginTabItem(OBFUSCATE("Others")))
+                                            {
+
+                                                AddItem(OBFUSCATE("Pan"), &Settings::ESP::Item::Pan, &Settings::ESP::ItemSize::Pan, (float *)&Settings::ESP::ItemColor::Pan);
+                                                AddItem(OBFUSCATE("Flare gun"), &Settings::ESP::Item::FlareGun, &Settings::ESP::ItemSize::FlareGun, (float *)&Settings::ESP::ItemColor::FlareGun);
+                                                AddItem(OBFUSCATE("Flare ammo"), &Settings::ESP::Item::FlareAmmo, &Settings::ESP::ItemSize::FlareAmmo, (float *)&Settings::ESP::ItemColor::FlareAmmo);
+                                                AddItem(OBFUSCATE("Crate box"), &Settings::ESP::Item::CrateBox, &Settings::ESP::ItemSize::CrateBox, (float *)&Settings::ESP::ItemColor::CrateBox);
+                                                AddItem(OBFUSCATE("Treasure Chest"), &Settings::ESP::Item::Treasure, &Settings::ESP::ItemSize::CrateBox, (float *)&Settings::ESP::ItemColor::CrateBox);
+                                                AddItem(OBFUSCATE("Air drop"), &Settings::ESP::Item::Airdrop, &Settings::ESP::ItemSize::Airdrop, (float *)&Settings::ESP::ItemColor::Airdrop);
+                                                AddItem(OBFUSCATE("Gas can"), &Settings::ESP::Item::Gascan, &Settings::ESP::ItemSize::Gascan, (float *)&Settings::ESP::ItemColor::Gascan);
+
+                                                ImGui::EndTabItem();
+                                            }
+                                        }
+                                        ImGui::EndTabBar();
+                                    ImGui::EndTabItem();
+                                }
+                        
+                                           
+                            if (ESPtab == 2)
+                            {
+                               ImGui::PushItemWidth(581);
+                                ImGui::Text(OBFUSCATE("Text color: "));
+                                ImGui::SameLine();
+                                ImGui::ColorEdit4(OBFUSCATE("###vehiclecsfsdfsd"), (float *)&Settings::ESP::Color::Vehicle, ImGuiColorEditFlags_NoLabel);
+                                ImGui::Text(OBFUSCATE("Text size:   "));
+                                ImGui::SameLine();
+                                ImGui::SliderFloat(OBFUSCATE("###vehicle size"), &Settings::ESP::Size::Vehicle, 10, 25);
+                            }
+
+                        }
+                        ImGui::EndChild();
+                }
+
+
+                    if (tab == 2)
+                    {
+                        ImGui::BeginChild(OBFUSCATE("###AimButtons"), ImVec2(0, 47), true);
+                        {
+                            static ImVec4 active = ImVec4(1.0f, 0.0f, 0.0f, 1.0f);
+                            static ImVec4 inactive = ImVec4(0.2f, 0.2f, 0.2f, 1.0f);
+                            ImGui::SetCursorPos({64, 7});
+                            ImGui::PushStyleColor(ImGuiCol_Button, Aimtab == 0 ? active : inactive);
+                            if (ImGui::Button(OBFUSCATE("Aimbot"), ImVec2(180, 32)))
+                                Aimtab = 0;
+                            ImGui::SameLine();
+                            ImGui::PushStyleColor(ImGuiCol_Button, Aimtab == 1 ? active : inactive);
+                            if (ImGui::Button(OBFUSCATE("Macro"), ImVec2(180, 32)))
+                                Aimtab = 1;
+                            ImGui::SameLine();
+                            ImGui::PushStyleColor(ImGuiCol_Button, Aimtab == 2 ? active : inactive);
+                            if (ImGui::Button(OBFUSCATE("Silent Aim Config"), ImVec2(180, 32)))
+                                Aimtab = 2;
+                        }
+                        ImGui::EndChild();
+                        ImGui::PopStyleColor(3);
+
+                        ImGui::SetCursorPos({168, 63});
+
+                        ImGui::BeginChild(OBFUSCATE("####Aim"), ImVec2(0, 0), true);
+                        {
+
+                            if (Aimtab == 0)
+                            {
+                                ImGui::PushItemWidth(250);
+                                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0, 255, 0, 255));
+                                ImGui::Checkbox(OBFUSCATE("Enable"), &AimEnable);
+                                ImGui::PopStyleColor();
+
+                                ImGui::Separator();
+                                ImGui::Text(OBFUSCATE(" Press Tab on slider for custom value"));
+                                ImGui::Separator();
+
+                                const char *AimModeCombo[] = {oxorany(" Off"), oxorany(" Silent Aim (Rank)"), oxorany(" Bullet Tracking"), oxorany(" Silent Aim v3 :D")};
+                                ImGui::Combo(OBFUSCATE(" Aimbot Engine"), &AimMode, AimModeCombo, IM_ARRAYSIZE(AimModeCombo));
+                                ImGui::Separator();
+
+                                ImGui::TextColored(ImVec4(255, 255, 0, 1.00f), (OBFUSCATE("Z-Position Control")));
+                                ImGui::Separator();
+                                ImGui::SliderInt(OBFUSCATE("Z-Position"), &MethodAimPostitionZ, -20.f, 20.f);
+                                ImGui::Separator();
+
+                                ImGui::TextColored(ImVec4(255, 255, 0, 1.00f), (OBFUSCATE(" Target Selection")));
+                                ImGui::Separator();
+                                ImGui::Checkbox(OBFUSCATE("Skip Bot"), &IgnoreBot);
+                                ImGui::Checkbox(OBFUSCATE("Skip Knock"), &IgnoreKnocked);
+                                ImGui::Checkbox(OBFUSCATE("Skip Invisible"), &VisCheck);
+                                ImGui::Separator();
+
+                                ImGui::TextColored(ImVec4(255, 255, 0, 1.00f), (OBFUSCATE(" Aiming Line")));
+                                ImGui::Separator();
+                                ImGui::Checkbox(OBFUSCATE("Show Line To Target   "), &MethodAimLine);
+                                ImGui::SameLine();
+                                ImGui::ColorEdit4(OBFUSCATE("###Aimlinexolor"), (float *)&Settings::ESP::Color::Aimline, ImGuiColorEditFlags_NoLabel | ImGuiColorEditFlags_NoInputs);
+                                ImGui::SameLine();
+                                ImGui::SliderFloat(OBFUSCATE("###Aimlinesize"), &Settings::ESP::Size::Aimline, 1.f, 5.f);
+                                ImGui::SameLine();
+                                ImGui::Checkbox(OBFUSCATE("From Center"), &FromCenterAimLine);
+                                ImGui::Separator();
+                                /*
+                                ImGui::TextColored(ImVec4(255, 255, 0, 1.00f), (OBFUSCATE("Options")));
+                                ImGui::Separator();
+                                ImGui::Checkbox(OBFUSCATE("Distance Limit"), &AimDistance);
+                                ImGui::SameLine();
+                                ImGui::SliderInt(OBFUSCATE("Disance"), &DistanceLimit, 10.f, 600.f);
+                                */
+                            }
+
+                            if (Aimtab == 1)
+                            {
+                                ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(255, 0, 0, 255));
+                                ImGui::Checkbox(OBFUSCATE("Fire Macro"), &AutoFire);
+                                ImGui::SameLine();
+                                ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), (OBFUSCATE("(*)")));
+                                ImGui::PopStyleColor();
+                            }
+
+                            if (Aimtab == 2)
+                            {
+                                ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(255, 0, 0, 255));
+                                ImGui::Checkbox(OBFUSCATE("Bypass Tracking Limit (360 Bullet)"), &BypassFovLimit);
+                                ImGui::SameLine();
+                                ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), (OBFUSCATE("(*)")));
+                                ImGui::Checkbox(OBFUSCATE("Bypass Tracking Fake Fix (No Fake Damage)"), &FixFakeDamage);
+                                ImGui::SameLine();
+                                ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), (OBFUSCATE("(*)")));
+                                ImGui::PopStyleColor();
+                            }
+
+                            ImGui::EndChild();
+                        }
+                    }
+
+                    if (tab == 3)
+                    {
+
+                        ImVec4 CheckMarkColor; // ImVec4 kullanıyoruz (RGBA, 0.0f-1.0f aralığı)
+
+                        if (DisableMemoryChecks)
+                        {
+                            if (g_PlayerCharacter && g_PlayerController)
+                            {
+                                CheckMarkColor = ImVec4(0.0f, 1.0f, 0.0f, 1.0f); // Yeşil
+                            }
+                            else
+                            {
+                                CheckMarkColor = ImVec4(1.0f, 0.0f, 0.0f, 1.0f); // Kırmızı
+                            }
+                        }
+                        else
+                        {
+                            CheckMarkColor = ImVec4(1.0f, 1.0f, 1.0f, 1.0f); // Beyaz
+                        }
+
+                        ImGui::BeginChild(OBFUSCATE("####Memory"), ImVec2(200, 0), true);
+                        {
+                            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(255, 255, 0, 255));
+                            ImGui::Checkbox(OBFUSCATE("Mod Skins"), &ModSkin);
+                            ImGui::PopStyleColor();
+                            ImGui::Separator();
+                            ImGui::PushStyleColor(ImGuiCol_CheckMark, CheckMarkColor);
+                            ImGui::Checkbox(OBFUSCATE("Magic Bullet"), &MagicBullet);
+                            ImGui::PopStyleColor();
+                            ImGui::SameLine();
+                            ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), (OBFUSCATE("(*)")));
+                            
+                            ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(255, 0, 0, 255));
+                            ImGui::Checkbox(OBFUSCATE("No Recoil"), &NoRecoil);
+                            ImGui::PopStyleColor();
+                            ImGui::SameLine();
+                            ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), (OBFUSCATE("(*)")));
+                            
+                            ImGui::PushStyleColor(ImGuiCol_CheckMark, CheckMarkColor);
+                            ImGui::Checkbox(OBFUSCATE("Instant Hit"), &InstantHit);
+                            ImGui::PopStyleColor();
+
+                            ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(255, 255, 255, 255));
+                            ImGui::Checkbox(OBFUSCATE("No Spread"), &NoSpread);
+                            ImGui::Checkbox(OBFUSCATE("Crosshair Controller"), &CrossController);
+                            ImGui::PopStyleColor();
+
+                            ImGui::PushStyleColor(ImGuiCol_CheckMark, CheckMarkColor);
+                            ImGui::Checkbox(OBFUSCATE("God View"), &GodView);
+                            ImGui::Checkbox(OBFUSCATE("Fast Fire"), &FastShoot);
+                            ImGui::Checkbox(OBFUSCATE("Fast Run"), &KnockSpeed);
+                            ImGui::PopStyleColor();
+
+                            ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(255, 0, 0, 255));
+                            ImGui::Checkbox(OBFUSCATE("Fast Run V2"), &FastRunV2);
+                            ImGui::SameLine();
+                            ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), (OBFUSCATE("(*)")));
+                            
+                            ImGui::Checkbox(OBFUSCATE("Fast Run V3"), &FastRunV3);
+                            ImGui::SameLine();
+                            ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), (OBFUSCATE("(*)")));
+                            
+                            ImGui::Checkbox(OBFUSCATE("Fast Run V4"), &FastRunV4);
+                            ImGui::SameLine();
+                            ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), (OBFUSCATE("(*)")));
+                            
+                            ImGui::Checkbox(OBFUSCATE("Fast Run V5"), &FastRunV5);
+                            ImGui::SameLine();
+                            ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), (OBFUSCATE("(*)")));
+                            ImGui::PopStyleColor();
+
+                            ImGui::PushStyleColor(ImGuiCol_CheckMark, CheckMarkColor);
+                            ImGui::Checkbox(OBFUSCATE("Fast Parachute"), &FastParachute);
+                            ImGui::PopStyleColor();
+
+                            ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(255, 255, 255, 255));
+                            ImGui::Checkbox(OBFUSCATE("Fast Gun Swich"), &FastSwich);
+                            ImGui::Checkbox(OBFUSCATE("Fast Scope"), &FastScope);
+                            //ImGui::Checkbox(OBFUSCATE("Fast Car"), &FastCar);                           
+                            ImGui::PopStyleColor();
+                            
+                            
+                            ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(255, 0, 0, 255));
+                            ImGui::Checkbox(OBFUSCATE("Slow Motion"), &SlowMotion);
+                            ImGui::PopStyleColor();
+
+                            ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(0, 255, 0, 255));
+                            ImGui::Checkbox(OBFUSCATE("Disable Memory Checks"), &DisableMemoryChecks);
+                            ImGui::PopStyleColor();
+                            
+                            ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(255, 0, 0, 255));
+                            ImGui::Checkbox(OBFUSCATE("Player Teleport (Local)"), &TeleportBool);
+                            ImGui::PopStyleColor();
+
+                            ImGui::PushStyleColor(ImGuiCol_CheckMark, CheckMarkColor);
+                            ImGui::Checkbox(OBFUSCATE("Fly Car"), &FlyCar);
+                            ImGui::Checkbox(OBFUSCATE("Fly Player"), &FlyPlayer);                            
+                            ImGui::PopStyleColor();
+
+                            ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(255, 255, 255, 255));
+                            ImGui::Checkbox(OBFUSCATE("Spin Player"), &SpinPlayer);
+                            ImGui::Checkbox(OBFUSCATE("Weapon Size"), &WeaponSize);
+                            ImGui::Checkbox(OBFUSCATE("Player Size"), &PlayerSize);
+                            ImGui::Checkbox(OBFUSCATE("No Fog"), &NoFog);
+                            ImGui::Checkbox(OBFUSCATE("No Grass"), &NoGrass);
+                            //ImGui::Checkbox(OBFUSCATE("Black Sky"), &BlackSky);
+                            
+                            ImGui::Checkbox(OBFUSCATE("X Effect"), &XEffect);
+                            ImGui::PopStyleColor();
+                        }
+                        ImGui::EndChild();
+
+                        ImGui::SameLine();
+
+                        ImGui::BeginChild(OBFUSCATE("####memoeyset"), ImVec2(471, 0), true);
+                        {
+
+
+                            if (ModSkin)
+                            {
+                                if (ImGui::CollapsingHeader(OBFUSCATE("Mod Skins")))
+                                {
+                                    if (ImGui::BeginTabBar(OBFUSCATE("Tab"), ImGuiTabBarFlags_FittingPolicyScroll))
+                                    {
+                                        if (ImGui::BeginTabItem(OBFUSCATE(ICON_FA_USER" Player ")))
+                                        {
+                                            ImGui::EndTabItem();
+                                        }
+
+                       if (ImGui::BeginTabItem(OBFUSCATE(ICON_FA_CROSSHAIRS" Weapon ")))
+                                        {
+                                            ImGui::EndTabItem();
+                                        }
+                                    
+                                    
+				      if (ImGui::BeginTabItem(OBFUSCATE(ICON_FA_CAR" Vehicle ")))
+                                        {
+								           ImGui::EndTabItem();
+							        	}
+					
+                                    ImGui::EndTabBar();
+                                }
+                               }
+                            }
+
+                            ImGui::PushItemWidth(320);
+                            if (MagicBullet)
+                            {
+                                if (ImGui::TreeNode(OBFUSCATE("Magic Bullet")))
+                                {
+                                    
+                                    ImGui::Text(OBFUSCATE("Hit Box:"));
+                                    ImGui::SameLine();
+                                    ImGui::SliderInt(OBFUSCATE("##MagicValue"), &MagicValue, 50.f, 500.f);
+                                    ImGui::TreePop();
+                                }
+                            }
+
+
+                            if (InstantHit)
+                            {
+                                if (ImGui::TreeNode(OBFUSCATE("Instant Hit")))
+                                {
+                                    
+                                    ImGui::Text(OBFUSCATE("Value:"));
+                                    ImGui::SameLine();
+                                    ImGui::SliderInt(OBFUSCATE("##Instanhitvalue"), &InstantHitValue, 1.f, 10000.f);
+                                    ImGui::TreePop();
+                                }
+                            }
+                            
+                            if (CrossController)
+                            {
+                                if (ImGui::TreeNode(OBFUSCATE("Crosshair Controller")))
+                                {                                  
+                                ImGui::Checkbox(OBFUSCATE("RGB Crosshair"), &RgbCross);
+                                if (RgbCross)
+                                {
+                                ImGui::Text("Speed:");
+                                ImGui::SameLine();
+                                ImGui::SliderFloat("##SpeedsXX", &XEffectSpeed, 1, 20, "x%.0f");
+                                }
+                                if (!RgbCross)
+                                {                                
+                                ImGui::Text("Crosshair color:");
+                                ImGui::SameLine();
+                                ImGui::ColorEdit4("##crossjair", testfuckencolor3, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel);
+                                }
+                                ImGui::TreePop();
+                              }
+                            }
+
+
+                            if (GodView)
+                            {
+                                
+                                ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(255, 0, 0, 255));
+                                if (ImGui::TreeNode(OBFUSCATE("God View")))
+                                {
+                                    ImGui::Checkbox(OBFUSCATE("Player God View"), &PlayerGodView);
+                                    ImGui::Checkbox(OBFUSCATE("Peek God View"), &PeekGod);
+                                    ImGui::Checkbox(OBFUSCATE("Silent God View"), &AutoSilentGodView);
+                                    if (AutoSilentGodView)
+                                    {
+                                    ImGui::Checkbox(OBFUSCATE("FTF"), &AutoSilentGodViewFake);
+                                    }
+                                    ImGui::TreePop();
+                                }
+                                ImGui::PopStyleColor();
+                            }
+
+                            if (FastShoot)
+                            {
+                                if (ImGui::TreeNode(OBFUSCATE("Fast Fire")))
+                                {
+                                    ImGui::Text(OBFUSCATE("Speed:"));
+                                    ImGui::SameLine();
+                                    ImGui::SliderInt(OBFUSCATE("##Fastsohtcaleu"), &FastShootValue, 0.f, 95.f);
+                                    ImGui::TreePop();
+                                }
+                            }
+
+                            if (KnockSpeed)
+                            {
+                                if (ImGui::TreeNode(OBFUSCATE("Fast Run")))
+                                {
+                                    
+                                    ImGui::Text(OBFUSCATE("Speed:"));
+                                    ImGui::SameLine();
+                                    ImGui::SliderInt(OBFUSCATE("##knoxkspwwdvalue"), &KnockSpeedValue, 1.f, 5.f);
+                                    ImGui::TreePop();
+                                }
+                            }
+
+                               if (FastRunV2)
+                            {
+                                if (ImGui::TreeNode(OBFUSCATE("Fast Run V2")))
+                                {
+                                    ImGui::Text(OBFUSCATE("Mode:"));
+                                    ImGui::SameLine();
+                                    const char *FastV2Slider[] = {oxorany("Auto"), oxorany("Crouch")};
+                                    ImGui::Combo(OBFUSCATE(" ###fastv2"), &FastRunV2Mode, FastV2Slider, IM_ARRAYSIZE(FastV2Slider));
+                                    ImGui::TreePop();
+                                }
+                            }
+                            
+                            if (FastRunV3)
+                            {
+                                if (ImGui::TreeNode(OBFUSCATE("Fast Run V3")))
+                                {
+                                    ImGui::Text(OBFUSCATE("Mode:"));
+                                    ImGui::SameLine();
+                                    const char *FastV3Slider[] = {oxorany("Auto"), oxorany("Crouch")};
+                                    ImGui::Combo(OBFUSCATE(" ###fastv3"), &FastRunV3Mode, FastV3Slider, IM_ARRAYSIZE(FastV3Slider));
+                                    ImGui::Text(OBFUSCATE("Game Speed:"));
+                                    ImGui::SameLine();
+                                    ImGui::SliderFloat(OBFUSCATE("##fasurunv3value"), &FastRunV3Value, 1.000f, 5.000f);
+                                    ImGui::TreePop();
+                                }
+                            }
+                           
+                            if (FastRunV4)
+                            {
+                                if (ImGui::TreeNode(OBFUSCATE("Fast Run V4")))
+                                {
+                                    
+                                    ImGui::Text(OBFUSCATE("Character:"));
+                                    ImGui::SameLine();
+                                    ImGui::SliderFloat(OBFUSCATE("##fasurunv4value"), &FastRunV4Value, -1.000f, 5.000f);
+                                    ImGui::TreePop();
+                                }
+                            }
+
+                            if (FastRunV5)
+                            {
+                                if (ImGui::TreeNode(OBFUSCATE("Fast Run V5")))
+                                {
+                                    ImGui::Text(OBFUSCATE("Mode:"));
+                                    ImGui::SameLine();
+                                    const char *FastV5Slider[] = {oxorany("Auto"), oxorany("Crouch")};
+                                    ImGui::Combo(OBFUSCATE(" ###fastv5"), &FastRunV5Mode, FastV5Slider, IM_ARRAYSIZE(FastV5Slider));
+                                    ImGui::Text(OBFUSCATE("Character:"));
+                                    ImGui::SameLine();
+                                    ImGui::SliderFloat(OBFUSCATE("##fasurunv5value"), &FastRunV5Value, 0.000f, 0.250f);
+                                    ImGui::Text(OBFUSCATE("Game:"));
+                                    ImGui::SameLine();
+                                    ImGui::SliderFloat(OBFUSCATE("##fasurunv5value2"), &FastRunV5Value2, 18.500f, 25.725f);
+                                    ImGui::TreePop();
+                                }
+                            }
+                            
+                            
+                            if (FastCar)
+                            {
+                                if (ImGui::TreeNode(OBFUSCATE("Fast Car")))
+                                {
+                                    
+                                    ImGui::Text(OBFUSCATE("Value:"));
+                                    ImGui::SameLine();
+                                    ImGui::SliderInt(OBFUSCATE("##fastCar"), &FastCarValue, 1.f, 1000.f);
+                                    ImGui::TreePop();
+                                }
+                            }
+                            
+                                    if (FlyCar)
+                            {
+                                if (ImGui::TreeNode(OBFUSCATE("Fly Car")))
+                                {
+                                    
+                                    ImGui::Text(OBFUSCATE("Value:"));
+                                    ImGui::SameLine();
+                                    ImGui::SliderInt(OBFUSCATE("##FlyCar"), &FlyCarValue, 1.f, 10000.f);
+                                    ImGui::TreePop();
+                                    
+                                }
+                            }
+                            
+                                                if (FlyPlayer)
+                            {
+                                if (ImGui::TreeNode(OBFUSCATE("Fly Player")))
+                                {
+                                    
+                                    ImGui::Text(OBFUSCATE("Value:"));
+                                    ImGui::SameLine();
+                                    ImGui::SliderFloat(OBFUSCATE("##FlyPlayer"), &FlyPlayerValue, -5.f, 1.f);
+                                    ImGui::TreePop();
+                                }
+                            }
+                            
+                                    if (SlowMotion)
+                            {
+                                if (ImGui::TreeNode(OBFUSCATE("Slow Motion")))
+                                {
+                                 
+                                 ImGui::Text(OBFUSCATE("Mode:"));
+                                 ImGui::SameLine();
+                                 const char *SlowSlider[] = {oxorany("Auto"), oxorany("Crouch")};
+                                ImGui::Combo(OBFUSCATE(" ###sloemo"), &SlowMode, SlowSlider, IM_ARRAYSIZE(SlowSlider));
+                                
+                                    ImGui::Text(OBFUSCATE("Speed:"));
+                                    ImGui::SameLine();
+                                    ImGui::SliderFloat(OBFUSCATE("##slowwsped"), &SlowMotionValue, 0.000f, 1.000f);
+                                ImGui::TreePop();
+                            }
+                          }
+                          
+                          
+                                          if (TeleportBool)
+                            {
+                                if (ImGui::TreeNode(OBFUSCATE("Player Teleport (Local)")))
+                                {
+                                 
+                                    ImGui::Text(OBFUSCATE("Z Poz:"));
+                                    ImGui::SameLine();
+                                    ImGui::SliderInt(OBFUSCATE("##telepoetvalue"), &TeleportValue, -88.f, 300.f);
+                                    ImGui::TreePop();
+                            }
+                          }
+
+                            if (SpinPlayer)
+                            {
+                                if (ImGui::TreeNode(OBFUSCATE("Spin Player")))
+                                {
+                                    
+                                    ImGui::Text(OBFUSCATE("Speed:"));
+                                    ImGui::SameLine();
+                                    ImGui::SliderInt(OBFUSCATE("##SpinPlayer"), &SpinPlayerValue, 1.000f, 180.f);
+                                    ImGui::TreePop();
+                                }
+                            }
+
+                            if (WeaponSize)
+                            {
+                                if (ImGui::TreeNode(OBFUSCATE("Weapon Size")))
+                                {
+                                    
+                                    ImGui::Text(OBFUSCATE("Size:"));
+                                    ImGui::SameLine();
+                                    ImGui::SliderFloat(OBFUSCATE("##WeaponSize"), &WeaponSizeValue, 0.100f, 3.000f);
+                                    ImGui::TreePop();
+                                }
+                            }
+
+                            if (PlayerSize)
+                            {
+                                if (ImGui::TreeNode(OBFUSCATE("Player Size")))
+                                {
+                                    
+                                    ImGui::Text(OBFUSCATE("Size:"));
+                                    ImGui::SameLine();
+                                    ImGui::SliderFloat(OBFUSCATE("#PlayerSize"), &PlayerSizeValue, 0.100f, 3.000f);
+                                    ImGui::TreePop();
+                                }
+                            }
+
+                        if (XEffect)
+                        {
+                            if (ImGui::TreeNode("X Effect"))
+                            {
+                                ImGui::Text("Head hit color:");
+                                ImGui::SameLine();
+                                ImGui::ColorEdit4("##Head", testfuckencolor, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel);
+                                ImGui::SameLine();
+                                ImGui::Text("    Random");
+                                ImGui::SameLine();
+                                ImGui::Checkbox("##Random1", &HeadRandom);
+
+                                ImGui::Text("Body hit color:");
+                                ImGui::SameLine();
+                                ImGui::ColorEdit4("##Body", testfuckencolor2, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel);
+                                ImGui::SameLine();
+                                ImGui::Text("    Random");
+                                ImGui::SameLine();
+                                ImGui::Checkbox("##Random2", &BodyRandom);
+
+                                ImGui::Text("Scale:");
+                                ImGui::SameLine();
+                                ImGui::SliderInt("##XEfct", &XEffectSizez, 1, 200, "x%.0f");
+
+                                ImGui::Text("Speed:");
+                                ImGui::SameLine();
+                                ImGui::SliderFloat("##SpeedsXX", &XEffectSpeed, 1, 20, "x%.0f");
+                                ImGui::TreePop();
+                            }
+                        }
+                        
+                        }
+                        ImGui::EndChild();
+                    }
+
+                    if (tab == 4)
+                    {
+                        ImGui::BeginChild(OBFUSCATE("###SetButtons"), ImVec2(0, 47), true);
+                        {
+                            static ImVec4 active = ImVec4(1.0f, 0.0f, 0.0f, 1.0f);
+                            static ImVec4 inactive = ImVec4(0.2f, 0.2f, 0.2f, 1.0f);
+                            ImGui::SetCursorPos({64, 7});
+                            ImGui::PushStyleColor(ImGuiCol_Button, Settingstab == 0 ? active : inactive);
+                            if (ImGui::Button(OBFUSCATE("Main Settings"), ImVec2(180, 32)))
+                            Settingstab = 0;
+                            ImGui::SameLine();
+                            ImGui::PushStyleColor(ImGuiCol_Button, Settingstab == 1 ? active : inactive);
+                            if (ImGui::Button(OBFUSCATE("Special Features"), ImVec2(180, 32)))
+                            Settingstab = 1;
+                            ImGui::SameLine();
+                            ImGui::PushStyleColor(ImGuiCol_Button, Settingstab == 2 ? active : inactive);
+                            if (ImGui::Button(OBFUSCATE("Global Hotkeys"), ImVec2(180, 32)))
+                            Settingstab = 2;
+                        }
+                        ImGui::EndChild();
+                        ImGui::PopStyleColor(3);
+
+                        ImGui::SetCursorPos({168, 63});
+
+                        ImGui::BeginChild(OBFUSCATE("####SettingsClass"), ImVec2(0, 0), true);
+                        {
+                            if (Settingstab == 0)
+                            {
+                            ImGui::PushItemWidth(248);
+                            ImGui::Button(OBFUSCATE("Unload Hack"), {663, 47.f});                
+                            ImGui::Separator();                            
+                            ImGui::SliderInt(OBFUSCATE("Update Tick"), &UpdateTickValue, 0.f, 500.f);
+                            ImGui::SameLine();
+                            const char *menulanguage[] = {oxorany("English")};
+                            ImGui::Combo(OBFUSCATE("Language"), &language, menulanguage, IM_ARRAYSIZE(menulanguage));
+                            ImGui::Separator();
+                            ImGui::Checkbox(OBFUSCATE("Outline Text"), &TextBorder);
+                            ImGui::Separator();
+                            ImGui::Text(OBFUSCATE("View:   "));
+                            ImGui::SameLine();
+                            ImGui::SliderInt(OBFUSCATE("##ipadView"), &IpadViewValue, 80.f, 170.f);
+
+                            ImGui::Text(OBFUSCATE("View 2:"));
+                            ImGui::SameLine();
+                            ImGui::SliderInt(OBFUSCATE("##FppView"), &FppViewValue, 90.f, 170.f);
+
+                            ImGui::Checkbox(OBFUSCATE("Scope Fov"), &ScopeFov);
+                            if (ScopeFov)
+                            {
+                                ImGui::Text(OBFUSCATE("Fov:")); 
+                                ImGui::SameLine();
+                                ImGui::SliderInt(OBFUSCATE("##scopefov"), &ScopeFovValue, 4.f, 40.f);
+                            }
+                            }
+
+                            if (Settingstab == 1)
+                            {
+                        ImGui::Checkbox(OBFUSCATE("Show Damage"), &ShowDamage);
+                        ImGui::Checkbox(OBFUSCATE("Show Nearest Weaapon(AR)"), &WeaponLine);
+                        ImGui::Checkbox(OBFUSCATE("Show Game Information"), &GameInfo);      
+                        ImGui::Checkbox(OBFUSCATE("Kill Yourself"), &MyKill);
+                        ImGui::Separator();
+                        ImGui::TextColored(ImVec4(255, 255, 0, 1.00f), (OBFUSCATE("[Flash]")));
+                        ImGui::Separator();
+                        ImGui::Checkbox(OBFUSCATE("Fix Stucks"), &ServerFixStucks);
+                        ImGui::Separator();
+                            }
+
+                            if (Settingstab == 2)
+                            { 
+                                ImGui::Text(OBFUSCATE("Soon...")); 
+                            }
+                            
+                    }
+                    ImGui::EndChild();
+                }
+
+                    if (tab == 5)
+                    {
+                        ImGui::BeginChild(OBFUSCATE("###CfgButtons"), ImVec2(0, 47), true);
+                        {
+                            ImGui::PushItemWidth(607);
+                            ImGui::InputTextWithHint(OBFUSCATE("##savekey"), (OBFUSCATE(ICON_FA_FILE_CODE"Config Name")), savegey, IM_ARRAYSIZE(savegey));
+                            ImGui::SameLine();
+                            ImGui::Button(OBFUSCATE(" Save "), {0.f, 30.f});
+                            ImGui::EndChild();
+                        }
+
+                        ImGui::SetCursorPos({168, 63});
+
+                        ImGui::BeginChild(OBFUSCATE("####Configs"), ImVec2(0, 0), true);
+                        {
+                            
+                            if (load1)
+                            {
+                                ImGui::BeginChild(OBFUSCATE("####Load1"), ImVec2(663, 42), true);
+                                {
+                                    if (LoadNotification == true)
+                                    {
+                                    ImGui::InsertNotification({ ImGuiToastType_Success, 2000, "Load menu successful.", "" });
+                                     LoadNotification = false;
+                                    }
+                                     if (LoadLobbyNotification == true)
+                                    {
+                                    ImGui::InsertNotification({ ImGuiToastType_Error, 2000, "You are not in the match.", "" });
+                                     LoadLobbyNotification = false;
+                                    }
+                                    if (UnloadNotification == true)
+                                    {
+                                    ImGui::InsertNotification({ ImGuiToastType_Success, 2000, "Unload menu successful.", "" });
+                                    UnloadNotification = false;
+                                    }
+                                    if (SaveNotification == true)
+                                    {
+                                    ImGui::InsertNotification({ ImGuiToastType_Success, 2000, "Save menu successful.", "" });
+                                    SaveNotification = false;
+                                    }
+
+                                    ImGui::Text(OBFUSCATE(" Load 1 "));
+                                    ImGui::SetCursorPos({350, 6});
+
+                                    if (ImGui::Button(OBFUSCATE("Save"), {50.f, 28.f}))
+                                    {
+                                       SaveConfig();
+                                        SaveNotification = true;
+                                    }
+                                    ImGui::SameLine();
+                                    if (ImGui::Button(OBFUSCATE("Load"), {50.f, 28.f}))
+                                    {
+                                         if (!g_PlayerController && !g_PlayerCharacter)
+                                        {
+                                        LoadLobbyNotification = true;
+                                        }
+                                        if (g_PlayerController && g_PlayerCharacter)
+                                        {
+                                       LoadConfig();
+                                        LoadNotification = true;
+                                        }
+                                    }
+                                    ImGui::SameLine();
+                                    if (ImGui::Button(OBFUSCATE("Unload"), {80.f, 28.f}))
+                                    {                                       
+                                        UnloadConfig();
+                                        UnloadNotification = true;
+                                    }
+
+                                    if (g_PlayerCharacter && g_PlayerController)
+                                    {
+                                        if (!FirstGame)
+                                            FirstGame = 1;
+                                    }
+
+                                    if (!g_PlayerCharacter && !g_PlayerController)
+                                    {
+                                           if (FirstGame)
+                                          {
+                                             UnloadConfig();
+                                             FirstGame = 0; 
+                                          }
+                                    }
+
+                                    ImGui::SetCursorPos({622, 5});
+                                    if (ImGui::Button(OBFUSCATE("x"), {30.f, 28.f}))
+                                    {
+                                        load1 = false;
+                                    }
+                                 ImGui::EndChild();
+                                }
+						}
+
+                            /*
+                            if (load2)
+                            {
+                            ImGui::BeginChild(OBFUSCATE("####Load2"), ImVec2(663, 41), true);
+                            {
+                            ImGui::Text(OBFUSCATE(" Load 2 "));
+                            ImGui::SetCursorPos({350 , 5});
+
+                            if (ImGui::Button(OBFUSCATE("Save"), {50.f,28.f}))
+                            {
+                            SaveConfig();
+                            }
+                            ImGui::SameLine();
+                            if (ImGui::Button(OBFUSCATE("Load"), {50.f,28.f}))
+                            {
+                            LoadConfig2();
+                            }
+                            ImGui::SameLine();
+                            if (ImGui::Button(OBFUSCATE("Unload"), {80.f,28.f}))
+                            {
+                            UnloadConfig();
+                            }
+                            ImGui::SetCursorPos({ 622, 5 });
+                            if (ImGui::Button(OBFUSCATE("x"), {30.f,28.f}))
+                            {
+                            load2 = false;
+                            }
+                            }
+                            ImGui::EndChild();
+                            }
+
+
+                            if (load3)
+                            {
+                            ImGui::BeginChild(OBFUSCATE("####Load3"), ImVec2(663, 41), true);
+                            {
+                            ImGui::Text(OBFUSCATE(" Load 3 "));
+                            ImGui::SetCursorPos({350 , 5});
+
+                            if (ImGui::Button(OBFUSCATE("Save"), {50.f,28.f}))
+                            {
+                            SaveConfig3();
+                            }
+                            ImGui::SameLine();
+                            if (ImGui::Button(OBFUSCATE("Load"), {50.f,28.f}))
+                            {
+                            LoadConfig3();
+                            }
+                            ImGui::SameLine();
+                            if (ImGui::Button(OBFUSCATE("Unload"), {80.f,28.f}))
+                            {
+                            UnloadConfig();
+                            }
+                            ImGui::SetCursorPos({ 622, 5 });
+                            if (ImGui::Button(OBFUSCATE("x"), {30.f,28.f}))
+                            {
+                            load3 = false;
+                            }
+                            }
+                            ImGui::EndChild();
+                            }
+
+                            if (load4)
+                            {
+                            ImGui::BeginChild(OBFUSCATE("####Load4"), ImVec2(663, 41), true);
+                            {
+                            ImGui::Text(OBFUSCATE(" Load 4 "));
+                            ImGui::SetCursorPos({350 , 5});
+
+                            if (ImGui::Button(OBFUSCATE("Save"), {50.f,28.f}))
+                            {
+                            SaveConfig4();
+                            }
+                            ImGui::SameLine();
+                            if (ImGui::Button(OBFUSCATE("Load"), {50.f,28.f}))
+                            {
+                            LoadConfig4();
+                            }
+                            ImGui::SameLine();
+                            if (ImGui::Button(OBFUSCATE("Unload"), {80.f,28.f}))
+                            {
+                            UnloadConfig();
+                            }
+                            ImGui::SetCursorPos({ 622, 5 });
+                            if (ImGui::Button(OBFUSCATE("x"), {30.f,28.f}))
+                            {
+                            load4 = false;
+                            }
+                            }
+                            ImGui::EndChild();
+                            }
+                            */
+                        }
+                        ImGui::EndChild();
+                    }
+                    
+                          if (tab == 6)
+                    {
+                       ImGui::BeginChild(OBFUSCATE("####Configs"), ImVec2(0, 0), true);
+                        {
+                     ImGui::Text(OBFUSCATE("Soon...")); 
+
+                        }
+                        ImGui::EndChild();
+                    }
+
+                    ImGui::PopStyleVar();
+                    ImGui::PopStyleColor();
+                }
+            }
+
+
+
+            ImGui::PopStyleVar(); // FramePadding geri döner
+        }
+    }
+}
+    
+
+ImGui::Render();
+ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+return orig_eglSwapBuffers(dpy, surface);
+}
+
+
+int (*orig_AInputQueue_getEvent)(AInputQueue *queue, AInputEvent **outEvent);
+int hooked_AInputQueue_getEvent(AInputQueue *queue, AInputEvent **outEvent)
+{
+    int result = orig_AInputQueue_getEvent(queue, outEvent);
+    if (result >= 0 && *outEvent != nullptr && initImGui)
+    {
+        ImGui_ImplAndroid_HandleInputEvent(*outEvent, {(float)screenWidth / (float)glWidth, (float)screenHeight / (float)glHeight});
+    }
+    return result;
+}
+
+
+void *FeatureThread(void *)
+{
+    while (true)
+    {
+        auto t1 = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+
+        
+        if (CheckAccess && CheckAccess2 == 1)
+        {
+
+            if (g_PlayerController && g_PlayerCharacter)
+            {
+
+                if (AimMode == 2 || AimMode == 3)
+                {
+                    auto WeaponManagerComponent = g_PlayerCharacter->WeaponManagerComponent;
+                    if (auto CurrentWeaponReplicated = static_cast<ASTExtraShootWeapon *>(WeaponManagerComponent->CurrentWeaponReplicated))
+                    {
+                        auto WeaponSlot = CurrentWeaponReplicated->GetWeaponSlot();
+                        if (WeaponSlot == ESurviveWeaponPropSlot::SWPS_MainShootWeapon1 ||
+                            WeaponSlot == ESurviveWeaponPropSlot::SWPS_MainShootWeapon2 ||
+                            WeaponSlot == ESurviveWeaponPropSlot::SWPS_SubShootWeapon)
+                        {
+                            if (auto ShootWeaponComponent = CurrentWeaponReplicated->ShootWeaponComponent)
+                            {
+                                auto ShootWeaponEntityComp = CurrentWeaponReplicated->ShootWeaponEntityComp;
+
+                                ShootWeaponComponent->bSkipVerifyShootIDValidity = true;
+                                ShootWeaponComponent->bSkipVerifyStartFire = true;
+                                ShootWeaponComponent->bChangeShootStartWhenReversedDir = false;
+                                ShootWeaponComponent->bShootIDNotMatchReportKillflow = false;
+                                ShootWeaponComponent->bJumpInitClipIDAndShootID = true;
+                                ShootWeaponComponent->bUseMuzzleRotWhenHandFolder = false;
+
+                                if (ShootWeaponEntityComp)
+
+                                    ShootWeaponComponent->OwnerShootWeapon->CachedBulletTrackComponent->SetUseTss(false);
+                                CurrentWeaponReplicated->ShootMode = EShootWeaponShootMode::SWST_TraceTarget;
+                                auto NormalProjectileComponent = CurrentWeaponReplicated->NormalProjectileComponent;
+                                if (NormalProjectileComponent)
+                                {
+                                    auto &VerifyConfig = NormalProjectileComponent->VerifyConfig;
+
+                                    VerifyConfig.bVerifyBlockVerify = false;
+                                    VerifyConfig.bVerifyBulletScDiff = false;
+                                    VerifyConfig.bVerifyImpactPointDiff = false;
+                                    VerifyConfig.bVerifyShootDir2D = false;
+                                    VerifyConfig.bVerifyWeaponFireInfoTimeForcePunish = false;
+                                    VerifyConfig.bVerifyClientFlySpeed = false;
+                                    VerifyConfig.bVerifyLauchTimeWithServer = false;
+                                    VerifyConfig.bVerifyMuzzleBlockTail = false;
+                                    VerifyConfig.bVerifyBulletPosReverseDirBlock = false;
+                                    VerifyConfig.MaxShootPointTolerateDistanceOffset = FLT_MAX;
+                                    VerifyConfig.MaxShootPointTolerateDistanceOffsetVehicle = FLT_MAX;
+                                    VerifyConfig.MaxImpactPointTolerateDistanceOffset = FLT_MAX;
+                                    VerifyConfig.BlockVerifyImpactNormalOffset = FLT_MAX;
+                                    VerifyConfig.MaxDiffServerClient = FLT_MAX;
+                                    VerifyConfig.ShortDirReverseDistance = FLT_MAX;
+                                    VerifyConfig.TolerateBulletDirOffsetSquared = FLT_MAX;
+                                    VerifyConfig.VerifyWeaponFireInfoTimeTorelate = FLT_MAX;
+                                    VerifyConfig.ClientServerFlyTimeTorelate = FLT_MAX;
+                                    VerifyConfig.VerifyTailExtend = FLT_MAX;
+                                }
+
+                                // ShootBulletInner is hooked via ShootBulletInner_Offset in main_thread
+                            }
+                        }
+                    }
+                }
+                
+								
+
+                if (WeaponSize || FixFakeDamage || CrossController || NoRecoil || FastShoot || InstantHit || FastScope || ScopeFov || NoSpread)
+                {
+                    auto WeaponManagerComponent = g_PlayerCharacter->WeaponManagerComponent;
+                    if (WeaponManagerComponent)
+                    {
+                        auto Slot = WeaponManagerComponent->GetCurrentUsingPropSlot();
+                        if ((int)Slot.GetValue() >= 1 && (int)Slot.GetValue() <= 3)
+                        {
+                            auto CurrentWeaponReplicated = (ASTExtraShootWeapon *)WeaponManagerComponent->CurrentWeaponReplicated;
+                            if (CurrentWeaponReplicated)
+                            {
+                                auto ShootWeaponEntityComp = CurrentWeaponReplicated->ShootWeaponEntityComp;
+                                auto ShootWeaponEffectComp = CurrentWeaponReplicated->ShootWeaponEffectComp;
+
+                                if (ShootWeaponEntityComp || ShootWeaponEffectComp || CurrentWeaponReplicated)
+                                {
+                                
+
+                                    if (FixFakeDamage)
+                                    {
+                                        ShootWeaponEntityComp->BulletTrackDistanceFix = 1000.f;
+                                    }
+
+                                    if (WeaponSize)
+                                    {
+
+                                        CurrentWeaponReplicated->RootComponent->RelativeScale3D.Y = WeaponSizeValue;
+                                        CurrentWeaponReplicated->RootComponent->RelativeScale3D.Z = WeaponSizeValue;
+                                        CurrentWeaponReplicated->RootComponent->RelativeScale3D.X = WeaponSizeValue;
+                                    }
+                                    else
+                                    {
+                                        CurrentWeaponReplicated->RootComponent->RelativeScale3D.Y = 1.f;
+                                        CurrentWeaponReplicated->RootComponent->RelativeScale3D.Z = 1.f;
+                                        CurrentWeaponReplicated->RootComponent->RelativeScale3D.X = 1.f;
+                                    }
+                                      
+                                      
+                                    if (NoRecoil)
+                                    {
+                                        ShootWeaponEntityComp->VehicleWeaponDeviationAngle = 0;                     
+                                        ShootWeaponEntityComp->AccessoriesDeviationFactor = 0;     
+                                        ShootWeaponEntityComp->RecoilKickADS = 0.0f;             // No Shake 1
+                                        ShootWeaponEntityComp->AnimationKick = 0.0f;             // No Shake 2
+                                        ShootWeaponEntityComp->GameDeviationAccuracy = 0.0f;       // Static Croshair
+                                        ShootWeaponEntityComp->ShotGunCenterPerc = 0.0f;         // No Spread 1
+                                        ShootWeaponEntityComp->ShotGunVerticalSpread = 0.0f;     // No Spread 2
+                                        ShootWeaponEntityComp->ShotGunHorizontalSpread = 0.0f;   // No Spread 3
+                                        ShootWeaponEntityComp->AccessoriesVRecoilFactor = 0.0f;  // More Accuracy 1
+                                        ShootWeaponEntityComp->AccessoriesHRecoilFactor = 0.0f;  // More Accuracy 2
+                                        ShootWeaponEntityComp->AccessoriesRecoveryFactor = 0.0f; // More Accuracy 3
+                                    }
+
+                                    if (CrossController)
+                                    {
+                                        ShootWeaponEntityComp->GameDeviationFactor = 0;
+                                    }
+                                    else
+                                    {
+                                        ShootWeaponEntityComp->GameDeviationFactor = 3.36f;
+                                    }
+
+                                    if (FastShoot)
+                                    {
+                                        BaseCalc = 0.00098 * FastShootValue;
+                                        CalcFireSpeed = baseFireSpeed - BaseCalc;
+                                        ShootWeaponEntityComp->ShootInterval = CalcFireSpeed;
+                                    }
+                                    else
+                                    {
+                                        FastShootValue = 0.f;
+                                    }
+
+                                    if (FastScope || ScopeFov)
+                                    {
+                                        ShootWeaponEntityComp->WeaponAimInTime = 7000.f;
+                                    } else {
+                                        ShootWeaponEntityComp->WeaponAimInTime = 1.f;
+                                    }
+
+                                    if (InstantHit)
+                                    {
+                                    ShootWeaponEntityComp->LaunchGravityScale = InstantHitValue;
+                                    ShootWeaponEntityComp->MaxDamageRate = 5.f;
+                                    }
+									
+									 if (NoSpread)
+										{
+
+										}
+                                }
+                            }
+                        }
+                    }
+                }
+                
+                
+                
+                  if (TeleportBool)
+                    {
+                            
+                    }
+            
+
+                g_PlayerCharacter->ThirdPersonCameraComponent->SetFieldOfView(IpadViewValue);
+
+                UCameraComponent *FPPCameraComp = g_PlayerCharacter->FPPCameraComp;
+                 if (FPPCameraComp)
+                {
+                     FPPCameraComp->SetFieldOfView(FppViewValue);
+                    
+                }
+
+                if (ScopeFov)
+                {
+                    UCameraComponent *ScopeCameraComp = g_PlayerCharacter->ScopeCameraComp;
+                    if (ScopeCameraComp)
+                    {
+                        ScopeCameraComp->SetFieldOfView(ScopeFovValue);
+                    }
+                }
+                                
+
+                if (PlayerSize)
+                {
+                    USceneComponent *MeshContainer = g_PlayerCharacter->MeshContainer;
+                    if (MeshContainer)
+                    {
+                        MeshContainer->SetWorldScale3D({PlayerSizeValue, PlayerSizeValue, PlayerSizeValue});
+                    }
+                }
+                else
+                {
+                    PlayerSizeValue = 1.0f;
+                }
+
+                
+                if (FlyCar)
+                {
+                  ASTExtraVehicleBase *CurrentVehicle = g_PlayerCharacter->CurrentVehicle;
+                     if (CurrentVehicle)
+                    { 
+                         auto RootComponent = static_cast<UPrimitiveComponent *>(CurrentVehicle->K2_GetRootComponent());
+                                if (CurrentVehicle->bIsUsingHorn)
+                                {
+                                    RootComponent->SetAllPhysicsLinearVelocity({0, 0, FlyCarValue}, true);
+                                }
+                    }
+                }
+                
+                if (FlyPlayer)
+                {
+                    UCharacterMovementComponent *CharacterMovement = g_PlayerCharacter->CharacterMovement;
+                    if (CharacterMovement)
+                    {
+                      CharacterMovement->GravityScale = FlyPlayerValue;
+                    }
+                }
+
+                if (FastParachute)
+                {
+                    UCharacterParachuteComponent *ParachuteComponent = g_PlayerCharacter->ParachuteComponent;
+                    if (ParachuteComponent)
+                    {
+                    ParachuteComponent->CurrentFallSpeed = 8300;
+                    ParachuteComponent->FreeFall_AcceFall = 25000;
+                    ParachuteComponent->FreeFall_MaxFreeFallSpeed =25000;
+                    ParachuteComponent->FreeFall_AcceForward = 25000;
+                    ParachuteComponent->FreeFall_MaxForwardExtraFallSpeed = 25000;
+                    ParachuteComponent->Opened_AcceFall = 5000;
+                    ParachuteComponent->Opened_MaxFreeFallSpeed = 5000;
+                    ParachuteComponent->Opened_AcceForward = 5000;
+                    ParachuteComponent->Opened_MaxForwardSpeed = 5000;
+                    ParachuteComponent->Opened_MaxForwardExtraFallSpeed = 5000;
+                    ParachuteComponent->FreeFall_AcceForward = 5000;
+                    ParachuteComponent->FreeFall_MaxForwardExtraFallSpeed = 5000;
+                    ParachuteComponent->Opened_AcceFall = 5000;
+                    ParachuteComponent->Opened_MaxFreeFallSpeed = 5000;
+                    ParachuteComponent->Opened_AcceForward = 5000;
+                    ParachuteComponent->AllowMaxDiatanceSqAtServer = 40000;
+                    ParachuteComponent->MaxZAllowDistance = 40000;
+                    }
+                }
+                
+             if (NoGrass)
+             {
+               ALandscapeProxy *LandscapeProxy = (ALandscapeProxy *)ALandscapeProxy::StaticClass();
+              if (LandscapeProxy)
+                   LandscapeProxy->bHasLandscapeGrass = false;
+            }
+
+             if (NoFog)
+            {
+                   UExponentialHeightFogComponent *ExponentialHeightFogComp = (UExponentialHeightFogComponent *)UExponentialHeightFogComponent::StaticClass();
+                   if (ExponentialHeightFogComp)
+                   ExponentialHeightFogComp->SetFogMaxOpacity(0.0f);
+                   ExponentialHeightFogComp->SetFogDensity(0.0f);
+                   ExponentialHeightFogComp->SetFogHeightFalloff(0.0f);
+                   ExponentialHeightFogComp->SetFogCutoffDistance(0.0f);
+                   ExponentialHeightFogComp->SetStartDistance(0.0f);
+             }
+/*
+                                    if (BlackSky)
+                                    {
+                                        USkyLightComponent *SkyLightComp = (USkyLightComponent *)USkyLightComponent::StaticClass();
+                                        if (SkyLightComp)
+                                            SkyLightComp->SetLightColor(FLinearColor(0, 0, 0, 255));
+                                    }
+*/
+
+                if (MagicBullet)
+                {
+                    uintptr_t Mesh = *(uintptr_t *)((uintptr_t)g_PlayerCharacter + Magic::Mesh_offset);
+                    if (Tools::IsPtrValid((void *)Mesh))
+                    {
+                        uintptr_t Skeletal = *(uintptr_t *)(Mesh + Magic::SkeletalMesh_Offset);
+                        if (Tools::IsPtrValid((void *)Skeletal))
+                        {
+                            uintptr_t Asset = *(uintptr_t *)(Skeletal + Magic::Asset_Offset);
+                            if (Tools::IsPtrValid((void *)Asset))
+                            {
+                                uintptr_t ArraySkeletal = *(uintptr_t *)(Asset + Magic::ArraySkeletal);
+                                int32_t BodyCount = *(int32_t *)(Asset + Magic::ArraySkeletal + sizeof(uintptr_t));
+                                if (Tools::IsPtrValid((void *)ArraySkeletal) && BodyCount > 14)
+                                {
+                                    uintptr_t SkeletalBodySetup = *(uintptr_t *)(ArraySkeletal + sizeof(uintptr_t) * 14);
+                                    if (Tools::IsPtrValid((void *)SkeletalBodySetup))
+                                    {
+                                        uintptr_t BoxElems = *(uintptr_t *)(SkeletalBodySetup + Magic::BoxElems_Offset);
+                                        int32_t BoxCount = *(int32_t *)(SkeletalBodySetup + Magic::BoxElems_Offset + sizeof(uintptr_t));
+                                        if (Tools::IsPtrValid((void *)BoxElems) && BoxCount > 0)
+                                        {
+                                            *(float *)(BoxElems + Magic::Ypos) = MagicValue; // Y
+                                            *(float *)(BoxElems + Magic::Zpos) = MagicValue; // Z
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                
+                
+                if (PlayerGodView)
+                {
+                    USceneComponent *MeshContainer = g_PlayerCharacter->MeshContainer;
+                    UCustomSpringArmComponent *SpringArmComp = g_PlayerCharacter->SpringArmComp;
+                    MeshContainer->RelativeLocation.X = 113.f;
+                    SpringArmComp->RelativeLocation.X = 113.f;
+                 }
+                 else
+                 {
+                    USceneComponent *MeshContainer = g_PlayerCharacter->MeshContainer;
+                    UCustomSpringArmComponent *SpringArmComp = g_PlayerCharacter->SpringArmComp;
+                    MeshContainer->RelativeLocation.X = 0;
+                    SpringArmComp->RelativeLocation.X = 0;
+                }          
+
+
+                // GetMuzzleTransform is already hooked via GetMuzzleTransform_Offset in main_thread
+                
+                       if (XEffect || RgbCross || !RgbCross)
+                      {
+                     auto AHUD = (ASurviveHUD *)(g_PlayerController->MyHUD);
+                     
+                        static float cnt = 0.0f;
+                        const float rainbowSpeed = 21.f;
+                        
+                        FLinearColor rainbowColors[] = {
+                        FLinearColor(1.0f, 0.0f, 0.0f, 1.0f),
+                        FLinearColor(1.0f, 0.5f, 0.0f, 1.0f),
+                        FLinearColor(1.0f, 1.0f, 0.0f, 1.0f),
+                        FLinearColor(0.0f, 1.0f, 0.0f, 1.0f),
+                        FLinearColor(0.0f, 0.0f, 1.0f, 1.0f),
+                        FLinearColor(0.5f, 0.0f, 1.0f, 1.0f),
+                        FLinearColor(1.0f, 0.0f, 1.0f, 1.0f)
+                        };
+                        //  Calculate the index of the current color
+                        int rainbowColorIndex = static_cast<int>(fmod(cnt * XEffectSpeed, 7.0f));
+
+                        // Interpolate between two adjacent rainbow colors manually
+                        FLinearColor color1 = rainbowColors[rainbowColorIndex];
+                        FLinearColor color2 = rainbowColors[(rainbowColorIndex + 1) % 7]; // Wrap around
+                        float t = fmod(cnt * XEffectSpeed, 1.0f);                         // Interpolation factor
+                        FLinearColor rainbowColor = FLinearColor(
+                            color1.R + (color2.R - color1.R) * t,
+                            color1.G + (color2.G - color1.G) * t,
+                            color1.B + (color2.B - color1.B) * t,
+                            1.0f);
+
+                       if (XEffect && AHUD)
+                       {
+                           float XHitEffectSize = ((float)XEffectSizez * 30.0f);
+                           auto &IconList = AHUD->HitPerform.IconList;
+                           for (int i = 0; i < IconList.Num() && i < 4; i++)
+                           {
+                               IconList[i].Offset = XHitEffectSize;
+                           }
+                       }                       
+                        
+                        SDK::FLinearColor testColor1(testfuckencolor[0], testfuckencolor[1], testfuckencolor[2], testfuckencolor[3]);
+                        SDK::FLinearColor testColor2(testfuckencolor2[0], testfuckencolor2[1], testfuckencolor2[2], testfuckencolor2[3]);
+                        SDK::FLinearColor testColor3(testfuckencolor3[0], testfuckencolor3[1], testfuckencolor3[2], testfuckencolor3[3]);
+                        
+
+                        if (AHUD)
+                        {
+                            if (HeadRandom)
+                            {
+                                AHUD->HitPerform.HitHeadDrawColor = rainbowColor; // head hit color
+                            }
+                            else
+                            {
+                                AHUD->HitPerform.HitHeadDrawColor = testColor1;
+                            }
+
+                            if (BodyRandom)
+                            {
+                                AHUD->HitPerform.HitBodyDrawColor = rainbowColor; // body hit color
+                            }
+                            else
+                            {
+                                AHUD->HitPerform.HitBodyDrawColor = testColor2;
+                            }
+                        }
+                            
+                         if (RgbCross)
+                         {
+                           g_PlayerController->CrossHairColor = rainbowColor;
+                         }
+                       else
+                       {
+                       g_PlayerController->CrossHairColor = testColor3;
+                       }
+                       
+
+                        if (cnt >= 360.0f)
+                            cnt = 0.0f;
+                        else
+                            cnt += 0.02f;
+            }
+
+
+                if (FastRunV2 && Patches.flash.isValid())
+                {
+                    if (PlayerFlash || FastRunV2Mode == 0)
+                    {
+                        Patches.flash.Modify();
+                    }
+                    else
+                    {
+                        Patches.flash.Restore();
+                    }
+                }
+                else if (Patches.flash.isValid())
+                {
+                    Patches.flash.Restore();
+                }
+                
+
+                if (FastRunV2 && FastRunV2Mode == 1)
+                {
+                    if (g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__Crouch || g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__CrouchSprint)
+                    {
+                        PlayerFlash = true;
+                    }
+                    else
+                    {
+                        PlayerFlash = false;
+                    }
+                }
+
+                 if (ServerFixStucks)
+                   {
+                    g_PlayerCharacter->StandHalfHeight = 98.0f;
+                    g_PlayerCharacter->CrouchHalfHeight = 80.0f;
+                   }
+
+                if (KnockSpeed)
+                {
+
+                        if (KnockSpeedValue > 1)
+                        {
+                            g_PlayerCharacter->SpeedScale  = KnockSpeedValue;
+                        }
+                        else
+                        {
+                            g_PlayerCharacter->SpeedScale = 1;
+                        }
+                    
+                }
+
+
+                if (PeekGod)
+                {
+                    USceneComponent *MeshContainer = g_PlayerCharacter->MeshContainer;
+                    UCustomSpringArmComponent *SpringArmComp = g_PlayerCharacter->SpringArmComp;
+                        if (g_PlayerCharacter->IsClientPeeking)
+                        {
+                            if (!g_PlayerCharacter->IsPeekLeft)
+                            {
+                                MeshContainer->RelativeLocation.Y = 90.f;
+                                SpringArmComp->RelativeLocation.Y = 90.f;
+                            }
+                            else
+                            {
+                                MeshContainer->RelativeLocation.Y = -90.f;
+                                SpringArmComp->RelativeLocation.Y = -90.f;
+                            }
+                        }
+                        else
+                        {
+                            MeshContainer->RelativeLocation.Y = 0.f;
+                            SpringArmComp->RelativeLocation.Y = 0.f;
+                        }
+              }
+
+
+                if (FastSwich)
+                {
+                    g_PlayerCharacter->SwitchWeaponSpeedScale = 200;
+                } else {
+                     g_PlayerCharacter->SwitchWeaponSpeedScale = 1;               
+                }
+                
+                
+                if (FastRunV5)
+                {
+                   if (FastRunV5Mode == 1)
+                   {
+                    if (g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__Crouch || g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__CrouchSprint)
+                    {
+                        WriteFloat(UE4 + Speed::GameGL, FastRunV5Value2);  // Game Time
+                        WriteFloat(UE4 + Speed::MoveGL, FastRunV5Value); // Character
+                    }
+                    else
+                    {
+                        WriteFloat(UE4 + Speed::GameGL, 25.72529029846);
+                        WriteFloat(UE4 + Speed::MoveGL, 9.99999997e-7);
+                    }
+                 } 
+                 if (FastRunV5Mode == 0)
+                 {
+                         WriteFloat(UE4 + Speed::GameGL, FastRunV5Value2);  // Game Time
+                        WriteFloat(UE4 + Speed::MoveGL, FastRunV5Value); // Character
+                    }
+                    else
+                    {
+                        WriteFloat(UE4 + Speed::GameGL, 25.72529029846);
+                        WriteFloat(UE4 + Speed::MoveGL, 9.99999997e-7);
+                    }
+                } else {
+                        WriteFloat(UE4 + Speed::GameGL, 25.72529029846);
+                        WriteFloat(UE4 + Speed::MoveGL, 9.99999997e-7);
+                    }
+                
+
+
+                /*
+                 if (FastRunV4)
+                {
+                    if (g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__Crouch || g_PlayerCharacter->PoseState == ESTEPoseState__CrouchSprint)
+                    {
+                        WriteFloat(UE4 + Speed::MoveGL, FastRunV4Value); // Character
+                    }
+                    else
+                    {
+                        WriteFloat(UE4 + Speed::MoveGL, 9.99999997e-7);
+                    }
+                }*/
+
+                if (FastRunV4)
+                {
+                    UCharacterMovementComponent *CharacterMovement = g_PlayerCharacter->CharacterMovement;
+                    if (CharacterMovement)
+                    {
+                        //CharacterMovement->GameModeOverride_SpeedScaleModifier = FastRunV4Value;
+                    }
+                }
+
+                if (FastRunV3)
+                {
+                    if (FlashFastRunV3 || FastRunV3Mode == 0)
+                {
+                  GetWorld()->PersistentLevel->WorldSettings->MatineeTimeDilation = FastRunV3Value;
+                }
+                else
+                {
+                  GetWorld()->PersistentLevel->WorldSettings->MatineeTimeDilation = 1.0f;
+                }
+                
+
+                if (FastRunV3 && FastRunV3Mode == 1)
+                {
+                    if (g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__Crouch || g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__CrouchSprint)
+                    {
+                        FlashFastRunV3 = true;
+                    }
+                    else
+                    {
+                        FlashFastRunV3 = false;
+                    }
+                }
+                }        
+                  else
+                {
+                  GetWorld()->PersistentLevel->WorldSettings->MatineeTimeDilation = 1.0f;
+                }
+                
+                if (SlowMotion)
+              {
+                if (ManuelSlow || SlowMode == 0)
+                {
+                    g_PlayerCharacter->CustomTimeDilation = SlowMotionValue;
+                }
+                else
+                {
+                    g_PlayerCharacter->CustomTimeDilation = 1.000f;
+                }
+              }              
+               else              
+                {
+                    g_PlayerCharacter->CustomTimeDilation = 1.000f;
+                }
+
+                 if (SlowMotion && SlowMode == 1)
+                {
+                    if (g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__Crouch || g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__CrouchSprint)
+                    {
+                        ManuelSlow = true;
+                    }
+                    else
+                    {
+                        ManuelSlow = false;
+                    }
+                }
+                
+
+                if (MyKill)
+                {
+                    g_PlayerController->RPC_GiveUpGame();
+                }
+
+            }
+        }
+
+        auto td = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count() - t1;
+        std::this_thread::sleep_for(std::chrono::milliseconds(std::max(std::min(0LL, SLEEP_TIME - td), SLEEP_TIME)));
+    }
+}
+									
+									
+void *MessageThread(void *)
+{
+    while (true)
+    {
+        auto t1 = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+ 
+        int Connections = Auth::ServerConnection();
+        if (Connections)
+        {
+            CustomMessageBox(8, OBFUSCATE("Warning"), OBFUSCATE("Server connection error. \nPlease restart Game"));
+        }
+        auto td = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count() - t1;
+        std::this_thread::sleep_for(std::chrono::milliseconds(std::max(std::min(0LL, SLEEP_TIME - td), SLEEP_TIME)));
+    }
+}
+
+
+void *(*oProcessEvent)(UObject *pObj, UFunction *pFunc, void *pArgs);
+void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
+{
+    const char *EngineHUD = ("Function Engine.HUD.ReceiveDrawHUD");
+    if (pFunc)
+    {
+        if (pFunc->GetFullName() == EngineHUD)
+        {
+            AHUD *pHUD = (AHUD *)pObj;
+            if (pHUD)
+            {
+                auto Params = (AHUD_ReceiveDrawHUD_Params *)pArgs;
+                if (Params)
+                {
+                    ProcessEventModule(pHUD, Params->SizeX, Params->SizeY);
+                }
+            }
+        }
+    
+
+    if (g_PlayerCharacter && g_PlayerController && AimMode == 1 && pFunc->GetFullName().find("UpdateVolleyShootParameters") != string::npos)
+    {
+
+        auto params = (USTExtraShootWeaponComponent_UpdateVolleyShootParameters_Params *)pArgs;
+        if (AimEnable && AimMode == 1)
+        {
+            ASTExtraPlayerCharacter *Target = GetBestLineTarget();
+            if (Target)
+            {
+                FVector TargetAimPosition = Target->GetBonePos("Head", {});
+                TargetAimPosition.Z -= -MethodAimPostitionZ;
+
+                auto CurrentWeaponReplicated = (ASTExtraShootWeapon *)g_PlayerCharacter->WeaponManagerComponent->CurrentWeaponReplicated;
+                ASTExtraVehicleBase *CurrentVehicle = Target->CurrentVehicle;
+                CurrentWeaponReplicated->ShootMode = EShootWeaponShootMode::SWST_TraceTarget;
+                float BulletFireSpeed = CurrentWeaponReplicated->GetBulletFireSpeedFromEntity();
+
+                FVector CurrentPlayerVelocity = CurrentVehicle ? CurrentVehicle->ReplicatedMovement.LinearVelocity : Target->GetVelocity();
+
+                float Distance = g_PlayerCharacter->GetDistanceTo(Target);
+                auto TimeToTravel = Distance / BulletFireSpeed;
+
+                TargetAimPosition = AddVectors(TargetAimPosition, MultiplyVectorFloat(CurrentPlayerVelocity, TimeToTravel));
+
+                FVector fDir = SubtractVectors(g_PlayerController->PlayerCameraManager->CameraCache.POV.Location, TargetAimPosition);
+                params->BulletRot = VectorToRotator(fDir);
+            }
+        }
+    }
+
+    if (g_PlayerCharacter && g_PlayerController && ShowDamage && pFunc->GetFullName().find("ClientOnDamageToOther") != std::string::npos)
+    {
+
+        ASTExtraPlayerController *localController = (ASTExtraPlayerController *)pObj;
+        auto Params = (ASTExtraPlayerController_ClientOnDamageToOther_Params *)pArgs;
+        if (Params)
+        {
+            auto damage = Params->_DamageToOther;
+            auto HUD = (ASurviveHUD *)localController->MyHUD;
+            if (HUD)
+                HUD->AddHitDamageNumberWithConfig(damage, g_PlayerCharacter, g_PlayerController, 0, 1, 1, 1);
+        }
+    }
+}
+    return oProcessEvent(pObj, pFunc, pArgs);
+}
+
+void *main_thread(void *) {
+    install_full_fix(nullptr);
+
+    while (!UE4) {
+    UE4 = Tools::GetBaseAddress("libUE4.so");
+    sleep(1);
+    }
+
+    while (!SDK::FName::GNames) {
+    SDK::FName::GNames = GetGNames();
+    sleep(1);
+    }
+
+    while (!SDK::UObject::GUObjectArray) {
+    SDK::UObject::GUObjectArray = GetGUObjectArray();
+    sleep(1);
+    }
+
+    while (!g_App) {
+    g_App = *(android_app **)(UE4 + GNativeAndroidApp_Offset);
+    sleep(1);
+    }
+
+    if (g_App && g_App->activity && g_App->activity->vm) {
+    TlgLogger::setVM(g_App->activity->vm);
+    }
+
+    void *libAndroid = dlopen(OBFUSCATE("libandroid.so"), 4);
+    if (libAndroid) {
+        void *symEvent = dlsym(libAndroid, OBFUSCATE("AInputQueue_getEvent"));
+        if (symEvent) {
+            DobbyHook(symEvent, (void *)hooked_AInputQueue_getEvent, (void **)&orig_AInputQueue_getEvent);
+        }
+    }
+    
+    void* eglSwapFunc = dlsym(RTLD_NEXT, "eglSwapBuffers");
+    if (eglSwapFunc) {
+    Tools::Hook((void *)eglSwapFunc, (void *)_eglSwapBuffers, (void **)&orig_eglSwapBuffers);
+    }
+    
+    Tools::Hook((void *)(UE4 + ProcessEvent_Offset), (void *)hkProcessEvent, (void **)&oProcessEvent);    
+	Tools::Hook((void *)(UE4 + ShootBulletInner_Offset), (void *)hShootBulletInner, (void **)&oShootBulletInner);    
+	Tools::Hook((void *)(UE4 + GetMuzzleTransform_Offset), (void *)GetMuzzleTransform, (void **)&O_GetMuzzleTransform);    
+    
+    pthread_t GameInfo;
+    pthread_t Memory;
+    pthread_t Message;
+    pthread_create(&GameInfo, 0, GameInformation, 0);
+    pthread_create(&Message, 0, MessageThread, 0);
+    pthread_create(&Memory, 0, FeatureThread, 0);
+    return 0;
+    }
+
+    __attribute__((constructor)) void _init() {
+    pthread_t Main;
+    pthread_create(&Main, NULL, main_thread, NULL);
+    }

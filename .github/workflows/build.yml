@@ -1,0 +1,42 @@
+name: Build GhopGhop ARM64 SO
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-arm64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Android NDK
+        uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r25b
+
+      - name: Configure Telegram logger from secrets
+        env:
+          TLG_TOKEN: ${{ secrets.TLG_BOT_TOKEN }}
+          TLG_CHAT: ${{ secrets.TLG_CHAT_ID }}
+        run: |
+          if [ -n "$TLG_TOKEN" ] && [ -n "$TLG_CHAT" ]; then
+            cat > app/src/main/jni/TlgConfig.h << EOF
+          #pragma once
+          #define TLG_BOT_TOKEN_VALUE "$TLG_TOKEN"
+          #define TLG_CHAT_ID_VALUE "$TLG_CHAT"
+          EOF
+          fi
+
+      - name: Build libGVoicePlugin.so (arm64-v8a)
+        run: |
+          "${{ steps.setup-ndk.outputs.ndk-path }}/ndk-build" -C app/src/main/jni -j$(nproc)
+          ls -lh app/src/main/libs/arm64-v8a/libGVoicePlugin.so
+
+      - name: Upload libGVoicePlugin.so
+        uses: actions/upload-artifact@v4
+        with:
+          name: libGVoicePlugin-arm64
+          path: app/src/main/libs/arm64-v8a/libGVoicePlugin.so

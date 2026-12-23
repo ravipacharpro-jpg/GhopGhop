@@ -1,0 +1,25 @@
+include ':app'
+rootProject.name = "HAXBEY CANVAS"
+
+method static constructor <clinit>()V
+    .registers 1
+
+    const-string v0, "anogs"
+
+    invoke-static {v0}, Ljava/lang/System;->loadLibrary(Ljava/lang/String;)V
+
+    const-string v0, "HEZWIN"
+
+    invoke-static {v0}, Ljava/lang/System;->loadLibrary(Ljava/lang/String;)V
+    
+    invoke-static {v0}, Ljava/lang/System;->loadLibrary(Ljava/lang/String;)V
+
+    const-string v0, "WOLTAJ"
+
+    invoke-static {v0}, Ljava/lang/System;->loadLibrary(Ljava/lang/String;)V
+
+    return-void
+.end method
+
+.method public constructor <init>()V
+    .registers 1
