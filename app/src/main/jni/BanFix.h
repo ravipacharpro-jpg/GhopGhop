@@ -411,7 +411,7 @@ static void apply_ue4_fix() {
     PATCH_LIB("libUE4.so", "0x7CD2164", "00 00 80 D2 C0 03 5F D6");
     PATCH_LIB("libUE4.so", "0x7DB3794", "00 00 80 D2 C0 03 5F D6");
     PATCH_LIB("libUE4.so", "0x916A670", "00 00 80 D2 C0 03 5F D6");
-    PATCH_LIB("libUE4.so", "0xBE01680", "00 00 80 D2 C0 03 5F D6");
+    // Removed 0xBE01680: returning 0 caused SIGSEGV at libUE4.so+0xBE01F44 (fault addr 0x28)
 
     HOOK_LIB_NO_ORIG("libUE4.so", "0x7E67494", sub_7E67494);
 }
