@@ -195,121 +195,147 @@ public:
 };
 FPSCounter fps;
 
+// Original shoot hook targets (inline + per-weapon vtable fallback for BGMI 4.7.0)
+void (*oShootBulletInner)(USTExtraShootWeaponComponent *ShootComponent, FVector BulletStart, FRotator BulletRotations, ASTExtraShootWeapon *Weapons, int Unknown) = nullptr;
+void (*oShootBulletInner_VTable)(USTExtraShootWeaponComponent *ShootComponent, FVector BulletStart, FRotator BulletRotations, ASTExtraShootWeapon *Weapons, int Unknown) = nullptr;
+
+// Helper: calculate aim position (head + Z offset + velocity lead) for target
+static bool ComputeTargetAimPos(ASTExtraPlayerCharacter *Target, float BulletFireSpeed, FVector &OutPos)
+{
+    if (isObjectInvalid(Target) || isObjectInvalid(g_PlayerCharacter))
+        return false;
+    OutPos = Target->GetBonePos("Head", {});
+    OutPos.Z += (float)MethodAimPostitionZ;
+    if (BulletFireSpeed <= 0.f)
+        BulletFireSpeed = 1.f;
+
+    ASTExtraVehicleBase *CurrentVehicle = Target->CurrentVehicle;
+    FVector CurrentPlayerVelocity = (!isObjectInvalid(CurrentVehicle))
+        ? CurrentVehicle->ReplicatedMovement.LinearVelocity
+        : Target->GetVelocity();
+
+    float Distance = g_PlayerCharacter->GetDistanceTo(Target);
+    float TimeToTravel = Distance / BulletFireSpeed;
+    OutPos = AddVectors(OutPos, MultiplyVectorFloat(CurrentPlayerVelocity, TimeToTravel));
+    return true;
+}
+
 ASTExtraPlayerCharacter *GetBestLineTarget()
 {
-    ASTExtraPlayerCharacter *Target = 0;
+    ASTExtraPlayerCharacter *Target = nullptr;
     float maxDistance = std::numeric_limits<float>::infinity();
-    auto Actors = GetActors();
 
     auto localPlayer = g_PlayerCharacter;
     auto localController = g_PlayerController;
+    if (isObjectInvalid(localPlayer) || isObjectInvalid(localController) || !Tools::IsPtrValid(localPlayer->RootComponent))
+        return nullptr;
 
-    if (localPlayer && localPlayer->RootComponent)
+    auto Actors = GetActors();
+    for (auto Actor : Actors)
     {
-        for (auto Actor : Actors)
+        if (isObjectInvalid(Actor) || !Actor->IsA(ASTExtraPlayerCharacter::StaticClass()))
+            continue;
+
+        auto m_Player = static_cast<ASTExtraPlayerCharacter *>(Actor);
+        if (m_Player == localPlayer || m_Player->TeamID == localPlayer->TeamID || !Tools::IsPtrValid(m_Player->RootComponent) || m_Player->bDead)
+            continue;
+
+        if (!TargetTrainingDummies)
         {
-            if (isObjectInvalid(Actor) || !Actor->IsA(ASTExtraPlayerCharacter::StaticClass()))
-                continue;
-
-            auto m_Player = static_cast<ASTExtraPlayerCharacter *>(Actor);
             std::string SkipModel = m_Player->PlayerName.ToString();
-
-            if (m_Player->TeamID == localPlayer->TeamID || !m_Player->RootComponent || m_Player->bDead || SkipModel == "ModelTarget")
+            if (SkipModel == "ModelTarget")
                 continue;
+        }
 
-            if (IgnoreBot && m_Player->bEnsure)
-                continue;
+        if (IgnoreBot && m_Player->bEnsure)
+            continue;
 
-            if (IgnoreKnocked && m_Player->Health == 0.00f)
-                continue;
+        if (IgnoreKnocked && m_Player->Health <= 0.00f)
+            continue;
 
-            if (VisCheck)
+        if (VisCheck)
+        {
+            FVector originalMuzzlePosition{};
+            bool hasOrigin = false;
+            auto WeaponMgr = localPlayer->WeaponManagerComponent;
+            if (Tools::IsPtrValid(WeaponMgr))
             {
-                auto CurrentWeaponReplicated = (ASTExtraShootWeapon *)localPlayer->WeaponManagerComponent->CurrentWeaponReplicated;
-                FVector originalMuzzlePosition;
-                if (CurrentWeaponReplicated)
+                auto CurrentWeaponReplicated = (ASTExtraShootWeapon *)WeaponMgr->CurrentWeaponReplicated;
+                if (!isObjectInvalid(CurrentWeaponReplicated) && Tools::IsPtrValid(CurrentWeaponReplicated->RootComponent))
                 {
                     FVector weaponLocation = CurrentWeaponReplicated->K2_GetActorLocation();
                     FRotator weaponRotation = CurrentWeaponReplicated->K2_GetActorRotation();
                     float weaponBodyLength = CurrentWeaponReplicated->GetWeaponBodyLength();
                     originalMuzzlePosition = CalculateWeaponMuzzlePosition(weaponLocation, weaponRotation, weaponBodyLength / 1.5);
+                    hasOrigin = true;
+                }
+            }
+            if (!hasOrigin && Tools::IsPtrValid(localController->PlayerCameraManager))
+            {
+                originalMuzzlePosition = localController->PlayerCameraManager->CameraCache.POV.Location;
+                hasOrigin = true;
+            }
+            if (!hasOrigin)
+                continue;
+
+            FVector muzzlePosition = originalMuzzlePosition;
+            bool isVisible = false;
+            std::vector<FVector> offsets;
+
+            if (localController->LineOfSightTo(m_Player, muzzlePosition, true))
+            {
+                isVisible = true;
+                IsSilentVisibleValueX = 0;
+                IsSilentVisibleValueY = 0;
+                IsSilentVisibleValueZ = 0;
+            }
+            else if (AutoSilentGodView)
+            {
+                if (AutoSilentGodViewFake)
+                {
+                    offsets = {
+                        {0, 0, 50}, {0, 0, 100}, {0, 0, 120},
+                        {50, 0, 0}, {-50, 0, 0}, {100, 0, 0}, {-100, 0, 0},
+                        {0, 50, 0}, {0, -50, 0}, {0, 100, 0}, {0, -100, 0}
+                    };
+                }
+                else
+                {
+                    offsets = {
+                        {0, 0, 120}, {0, 100, 0}, {0, -100, 0}, {100, 0, 0}, {-100, 0, 0}
+                    };
                 }
 
-                FVector muzzlePosition = originalMuzzlePosition;
-                bool isVisible = false;
-
-                std::vector<FVector> offsets;
-
-                if (localController->LineOfSightTo(m_Player, muzzlePosition, true)) // Default position
+                for (const auto &offset : offsets)
                 {
-                    isVisible = true;
-                    IsSilentVisibleValueX = 0;
-                    IsSilentVisibleValueY = 0;
-                    IsSilentVisibleValueZ = 0;
-                }
-                else if (AutoSilentGodView)
-                {
-                    if (AutoSilentGodViewFake)
+                    if (localController->LineOfSightTo(m_Player, muzzlePosition + offset, true))
                     {
-                        offsets = {
-                            {0, 0, 50}, 
-                            {0, 0, 100}, 
-                            {0, 0, 120}, // Z offsets
-                            {50, 0, 0},
-                            {-50, 0, 0},
-                            {100, 0, 0},
-                            {-100, 0, 0}, // X offsets
-                            {0, 50, 0},
-                            {0, -50, 0},
-                            {0, 100, 0},
-                            {0, -100, 0} // Y offsets
-                        };
-                    }
-                    else
-                    {
-                        offsets = {
-                            {0, 0, 120}, // Z +120
-                            {0, 100, 0},
-                            {0, -100, 0}, // Y offsets
-                            {100, 0, 0},
-                            {-100, 0, 0} // X offsets
-                        };
-                    }
-
-                    for (const auto &offset : offsets)
-                    {
-                        if (localController->LineOfSightTo(m_Player, muzzlePosition + offset, true))
-                        {
-                            isVisible = true;
-                            IsSilentVisibleValueX = offset.X;
-                            IsSilentVisibleValueY = offset.Y;
-                            IsSilentVisibleValueZ = offset.Z;
-
-                            break;
-                        }
-                    }
-                }
-
-                if (isVisible)
-                {
-                    float distance = localPlayer->GetDistanceTo(m_Player);
-                    if (distance < maxDistance)
-                    {
-                        maxDistance = distance;
-                        Target = m_Player;
+                        isVisible = true;
+                        IsSilentVisibleValueX = offset.X;
+                        IsSilentVisibleValueY = offset.Y;
+                        IsSilentVisibleValueZ = offset.Z;
+                        break;
                     }
                 }
             }
 
-            else
+            if (isVisible)
             {
                 float distance = localPlayer->GetDistanceTo(m_Player);
-
                 if (distance < maxDistance)
                 {
                     maxDistance = distance;
                     Target = m_Player;
                 }
+            }
+        }
+        else
+        {
+            float distance = localPlayer->GetDistanceTo(m_Player);
+            if (distance < maxDistance)
+            {
+                maxDistance = distance;
+                Target = m_Player;
             }
         }
     }
@@ -318,142 +344,165 @@ ASTExtraPlayerCharacter *GetBestLineTarget()
 }
 
 
-void (*oShootBulletInner)(USTExtraShootWeaponComponent *ShootComponent, FVector BulletStart, FRotator BulletRotations, ASTExtraShootWeapon *Weapons, int Unknown);
-void hShootBulletInner(USTExtraShootWeaponComponent *ShootComponent, FVector BulletStart, FRotator BulletRotations, ASTExtraShootWeapon *Weapons, int Unknown)
+void hShootBulletInner_Impl(USTExtraShootWeaponComponent *ShootComponent, FVector BulletStart, FRotator BulletRotations, ASTExtraShootWeapon *Weapons, int Unknown, decltype(oShootBulletInner) origFn)
 {
-    if (g_PlayerController && g_PlayerCharacter)
+    static thread_local bool s_inShootHook = false;
+    if (s_inShootHook || !origFn)
     {
-        if (AimEnable && AimMode == 2 || AimEnable && AimMode == 3)
+        if (origFn)
+            origFn(ShootComponent, BulletStart, BulletRotations, Weapons, Unknown);
+        return;
+    }
+    s_inShootHook = true;
+
+    if (!isObjectInvalid(g_PlayerController) && !isObjectInvalid(g_PlayerCharacter) && Tools::IsPtrValid(ShootComponent))
+    {
+        if (AimEnable && (AimMode == 2 || AimMode == 3))
         {
             ASTExtraPlayerCharacter *Target = GetBestLineTarget();
-            if (Target)
+            if (!isObjectInvalid(Target))
             {
-                FVector TargetAimPosition = Target->GetBonePos("Head", {});
-                TargetAimPosition.Z -= -MethodAimPostitionZ;
-
-                UShootWeaponEntity *ShootWeaponEntityComponent = ShootComponent->ShootWeaponEntityComponent;
-
-                if (ShootWeaponEntityComponent && g_PlayerCharacter && g_PlayerCharacter->WeaponManagerComponent && g_PlayerController)
+                auto WeaponMgr = g_PlayerCharacter->WeaponManagerComponent;
+                auto CurrentWeaponReplicated = Tools::IsPtrValid(WeaponMgr) ? (ASTExtraShootWeapon *)WeaponMgr->CurrentWeaponReplicated : nullptr;
+                if (!isObjectInvalid(CurrentWeaponReplicated))
                 {
-                    auto CurrentWeaponReplicated = (ASTExtraShootWeapon *)g_PlayerCharacter->WeaponManagerComponent->CurrentWeaponReplicated;
-                    if (!CurrentWeaponReplicated)
-                        return oShootBulletInner(ShootComponent, BulletStart, BulletRotations, Weapons, Unknown);
-                    ASTExtraVehicleBase *CurrentVehicle = Target->CurrentVehicle;
                     float BulletFireSpeed = CurrentWeaponReplicated->GetBulletFireSpeedFromEntity();
-                    if (BulletFireSpeed <= 0.f) BulletFireSpeed = 1.f;
-
-                    FVector CurrentPlayerVelocity = CurrentVehicle ? CurrentVehicle->ReplicatedMovement.LinearVelocity : Target->GetVelocity();
-
-                    float Distance = g_PlayerCharacter->GetDistanceTo(Target);
-                    auto TimeToTravel = Distance / BulletFireSpeed;
-                    TargetAimPosition = AddVectors(TargetAimPosition, MultiplyVectorFloat(CurrentPlayerVelocity, TimeToTravel));
-
-                    FVector PlayerDirection = SubtractVectors(BulletStart, TargetAimPosition);
-                    FRotator NewAimPos = VectorToRotator(PlayerDirection);
-
-                    FVector ShootDirection = TargetAimPosition - BulletStart;
-                    FRotator RotDirection = MakeRotFromX(ShootDirection);
-                    BulletRotations = RotDirection;
-                    BulletStart = TargetAimPosition;
-
-                    if (AimMode == 3)
+                    FVector TargetAimPosition{};
+                    if (ComputeTargetAimPos(Target, BulletFireSpeed, TargetAimPosition))
                     {
-                        auto PlayerCameraManage = g_PlayerController->PlayerCameraManager;
-                        if (PlayerCameraManage)
+                        FVector ShootDirection = TargetAimPosition - BulletStart;
+                        FRotator RotDirection = MakeRotFromX(ShootDirection);
+                        BulletRotations = RotDirection;
+                        if (AimMode == 2)
                         {
-                            FVector currViewAngle = PlayerCameraManage->CameraCache.POV.Location;
-                            FRotator aimRotation = ToRotator1(currViewAngle, TargetAimPosition);
+                            BulletStart = TargetAimPosition;
+                        }
+                        else if (AimMode == 3)
+                        {
+                            BulletStart = TargetAimPosition;
+                            auto PlayerCameraManage = g_PlayerController->PlayerCameraManager;
+                            if (!isObjectInvalid(PlayerCameraManage))
+                            {
+                                FVector currViewAngle = PlayerCameraManage->CameraCache.POV.Location;
+                                FRotator aimRotation = ToRotator1(currViewAngle, TargetAimPosition);
+                                PlayerCameraManage->CameraCache.POV.Rotation = aimRotation;
+                            }
+                        }
 
-                            g_PlayerController->PlayerCameraManager->CameraCache.POV.Rotation = aimRotation;
-                            g_PlayerController->PlayerCameraManager->CameraCache.POV.Location = TargetAimPosition;
+                        static long long s_lastAim23LogMs = 0;
+                        long long nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+                        if (nowMs - s_lastAim23LogMs >= 1000)
+                        {
+                            s_lastAim23LogMs = nowMs;
+                            __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "[Aim%d] ShootBulletInner locked dist=%.1fm", AimMode, g_PlayerCharacter->GetDistanceTo(Target) / 100.f);
                         }
                     }
                 }
             }
         }
     }
-    return oShootBulletInner(ShootComponent, BulletStart, BulletRotations, Weapons, Unknown);
+
+    origFn(ShootComponent, BulletStart, BulletRotations, Weapons, Unknown);
+    s_inShootHook = false;
+}
+
+void hShootBulletInner(USTExtraShootWeaponComponent *ShootComponent, FVector BulletStart, FRotator BulletRotations, ASTExtraShootWeapon *Weapons, int Unknown)
+{
+    hShootBulletInner_Impl(ShootComponent, BulletStart, BulletRotations, Weapons, Unknown, oShootBulletInner);
+}
+
+void hShootBulletInner_VTable(USTExtraShootWeaponComponent *ShootComponent, FVector BulletStart, FRotator BulletRotations, ASTExtraShootWeapon *Weapons, int Unknown)
+{
+    hShootBulletInner_Impl(ShootComponent, BulletStart, BulletRotations, Weapons, Unknown, oShootBulletInner_VTable);
 }
 
 
-    void ProcessEventModule(AHUD *HUD, int ScreenWidth, int ScreenHeight)
+void RunMemoryFeatures();
+
+void ProcessEventModule(AHUD *HUD, int ScreenWidth, int ScreenHeight)
 {
-    UGameplayStatics *gGameplayStatics = (UGameplayStatics *)UGameplayStatics::StaticClass();
     auto GWorld = GetWorld();
-    if (GWorld)
+    if (!isObjectInvalid(GWorld))
     {
+        ASTExtraPlayerController *foundController = nullptr;
         UNetDriver *NetDriver = GWorld->NetDriver;
-        if (NetDriver)
+        if (Tools::IsPtrValid(NetDriver))
         {
             UNetConnection *ServerConnection = NetDriver->ServerConnection;
-            if (ServerConnection)
+            if (Tools::IsPtrValid(ServerConnection))
             {
-                g_PlayerController = (ASTExtraPlayerController *)ServerConnection->PlayerController;
+                auto pc = (ASTExtraPlayerController *)ServerConnection->PlayerController;
+                if (!isObjectInvalid(pc))
+                    foundController = pc;
             }
         }
+        g_PlayerController = foundController;
 
-        if (g_PlayerController)
+        ASTExtraPlayerCharacter *foundCharacter = nullptr;
+        if (!isObjectInvalid(g_PlayerController))
         {
             std::vector<ASTExtraPlayerCharacter *> PlayerCharacter;
             GetAllActors(PlayerCharacter);
-            for (auto actor = PlayerCharacter.begin();
-                 actor != PlayerCharacter.end(); actor++)
+            for (auto Actor : PlayerCharacter)
             {
-                auto Actor = *actor;
-
-                if (Actor->PlayerKey ==
-                    ((ASTExtraPlayerController *)g_PlayerController)->PlayerKey)
+                if (isObjectInvalid(Actor))
+                    continue;
+                if (Actor->PlayerKey == g_PlayerController->PlayerKey)
                 {
-                    g_PlayerCharacter = Actor;
+                    foundCharacter = Actor;
                     break;
                 }
             }
+        }
+        g_PlayerCharacter = foundCharacter;
 
-                if (g_PlayerCharacter)
+        if (!isObjectInvalid(g_PlayerCharacter) && !isObjectInvalid(g_PlayerController))
+        {
+            // Execute all memory/weapon/camera features safely on GameThread (eliminates background pthread UAF)
+            RunMemoryFeatures();
+
+            if (AutoFire && Tools::IsPtrValid(g_PlayerCharacter->RootComponent))
+            {
+                ASTExtraPlayerCharacter *Target = GetBestLineTarget();
+                auto WeaponManagerComponent = g_PlayerCharacter->WeaponManagerComponent;
+                if (Tools::IsPtrValid(WeaponManagerComponent))
                 {
-
-                    if (g_PlayerController)
+                    auto propSlot = WeaponManagerComponent->GetCurrentUsingPropSlot();
+                    if ((int)propSlot.GetValue() >= 1 && (int)propSlot.GetValue() <= 3)
                     {
-                        auto infinity = std::numeric_limits<float>::infinity();
-                        auto WeaponManagerComponent = g_PlayerCharacter->WeaponManagerComponent;
-
-                        if (AutoFire && VisCheck)
+                        auto CurrentWeaponReplicated = (ASTExtraShootWeapon *)WeaponManagerComponent->CurrentWeaponReplicated;
+                        auto ShootWeaponComponent = (!isObjectInvalid(CurrentWeaponReplicated)) ? CurrentWeaponReplicated->ShootWeaponComponent : nullptr;
+                        if (!isObjectInvalid(CurrentWeaponReplicated) && !isObjectInvalid(ShootWeaponComponent))
                         {
-                            if ((g_PlayerCharacter && g_PlayerCharacter->RootComponent) && g_PlayerController)
+                            bool canFire = !isObjectInvalid(Target) && Tools::IsPtrValid(Target->RootComponent) && !Target->IsInvincible;
+                            if (canFire && !VisCheck && Tools::IsPtrValid(g_PlayerController->PlayerCameraManager))
                             {
-                                ASTExtraPlayerCharacter *Target;
-                                Target = GetBestLineTarget();
+                                FVector camLoc = g_PlayerController->PlayerCameraManager->CameraCache.POV.Location;
+                                canFire = g_PlayerController->LineOfSightTo(Target, camLoc, true);
+                            }
 
-                                auto WeaponManagerComponent = g_PlayerCharacter->WeaponManagerComponent;
-                                if (WeaponManagerComponent)
-                                {
-                                    auto propSlot = WeaponManagerComponent->GetCurrentUsingPropSlot();
-                                    if ((int)propSlot.GetValue() >= 1 && (int)propSlot.GetValue() <= 3)
-                                    {
-                                        auto CurrentWeaponReplicated = (ASTExtraShootWeapon *)WeaponManagerComponent->CurrentWeaponReplicated;
-                                        auto ShootWeaponComponent = CurrentWeaponReplicated ? CurrentWeaponReplicated->ShootWeaponComponent : nullptr;
-                                        if (CurrentWeaponReplicated && ShootWeaponComponent)
-                                        {
-                                            if (Target && Target->RootComponent && !Target->IsInvincible)
-                                            {
-                                                g_PlayerController->bIsPressingFireBtn = true;
-                                                g_PlayerController->OnPressFire();
-                                                AutoFireModules = false;
-                                            }
-                                            else if (!AutoFireModules)
-                                         {
-                                          g_PlayerController->bIsPressingFireBtn = false;
-                                          g_PlayerController->OnReleaseFire();
-                                          AutoFireModules = true;
-                                          }
-                                       }
-                                   }
-                               }
+                            if (canFire)
+                            {
+                                g_PlayerController->bIsPressingFireBtn = true;
+                                g_PlayerController->OnPressFire();
+                                AutoFireModules = false;
+                            }
+                            else if (!AutoFireModules)
+                            {
+                                g_PlayerController->bIsPressingFireBtn = false;
+                                g_PlayerController->OnReleaseFire();
+                                AutoFireModules = true;
+                            }
                         }
                     }
-                 }
+                }
             }
         }
+    }
+    else
+    {
+        g_PlayerController = nullptr;
+        g_PlayerCharacter = nullptr;
     }
 }
 
@@ -1370,6 +1419,7 @@ ImGui::EndChild();
                                 ImGui::Checkbox(OBFUSCATE("Skip Bot"), &IgnoreBot);
                                 ImGui::Checkbox(OBFUSCATE("Skip Knock"), &IgnoreKnocked);
                                 ImGui::Checkbox(OBFUSCATE("Skip Invisible"), &VisCheck);
+                                ImGui::Checkbox(OBFUSCATE("Target Training Dummies"), &TargetTrainingDummies);
                                 ImGui::Separator();
 
                                 ImGui::TextColored(ImVec4(255, 255, 0, 1.00f), (OBFUSCATE(" Aiming Line")));
@@ -1539,6 +1589,7 @@ ImGui::EndChild();
                             {
                                 if (ImGui::CollapsingHeader(OBFUSCATE("Mod Skins")))
                                 {
+                                    ImGui::TextDisabled(OBFUSCATE("Skin IDs not bundled in this build"));
                                     if (ImGui::BeginTabBar(OBFUSCATE("Tab"), ImGuiTabBarFlags_FittingPolicyScroll))
                                     {
                                         if (ImGui::BeginTabItem(OBFUSCATE(ICON_FA_USER" Player ")))
@@ -2154,648 +2205,729 @@ int hooked_AInputQueue_getEvent(AInputQueue *queue, AInputEvent **outEvent)
 }
 
 
+// Runs on UE4 GameThread from ProcessEventModule (ReceiveDrawHUD) so UObjects cannot be GC'd mid-tick
+void RunMemoryFeatures()
+{
+    if (!CheckAccess || CheckAccess2 != 1)
+        return;
+
+    if (isObjectInvalid(g_PlayerController) || isObjectInvalid(g_PlayerCharacter))
+        return;
+
+    static long long s_lastSlowScanMs = 0;
+    long long nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+
+    if (AimEnable && (AimMode == 2 || AimMode == 3))
+    {
+        auto WeaponManagerComponent = g_PlayerCharacter->WeaponManagerComponent;
+        if (Tools::IsPtrValid(WeaponManagerComponent))
+        {
+            auto CurrentWeaponReplicated = static_cast<ASTExtraShootWeapon *>(WeaponManagerComponent->CurrentWeaponReplicated);
+            if (!isObjectInvalid(CurrentWeaponReplicated))
+            {
+                auto WeaponSlot = CurrentWeaponReplicated->GetWeaponSlot();
+                if (WeaponSlot == ESurviveWeaponPropSlot::SWPS_MainShootWeapon1 ||
+                    WeaponSlot == ESurviveWeaponPropSlot::SWPS_MainShootWeapon2 ||
+                    WeaponSlot == ESurviveWeaponPropSlot::SWPS_SubShootWeapon)
+                {
+                    auto ShootWeaponComponent = CurrentWeaponReplicated->ShootWeaponComponent;
+                    if (!isObjectInvalid(ShootWeaponComponent))
+                    {
+                        auto ShootWeaponEntityComp = CurrentWeaponReplicated->ShootWeaponEntityComp;
+
+                        ShootWeaponComponent->bSkipVerifyShootIDValidity = true;
+                        ShootWeaponComponent->bSkipVerifyStartFire = true;
+                        ShootWeaponComponent->bChangeShootStartWhenReversedDir = false;
+                        ShootWeaponComponent->bShootIDNotMatchReportKillflow = false;
+                        ShootWeaponComponent->bJumpInitClipIDAndShootID = true;
+                        ShootWeaponComponent->bUseMuzzleRotWhenHandFolder = false;
+
+                        // Ensure shoot hook VTable[174] is also attached on 4.7.0 if distinct from inline ShootBulletInner_Offset
+                        void **VTable = *reinterpret_cast<void ***>(ShootWeaponComponent);
+                        if (Tools::IsPtrValid(VTable) && Tools::IsPtrValid(&VTable[174]))
+                        {
+                            uintptr_t entry = reinterpret_cast<uintptr_t>(VTable[174]);
+                            if (entry != reinterpret_cast<uintptr_t>(hShootBulletInner_VTable) &&
+                                entry != reinterpret_cast<uintptr_t>(hShootBulletInner) &&
+                                entry != (UE4 + ShootBulletInner_Offset) &&
+                                UE4 && entry >= UE4 && entry < (UE4 + 0x20000000UL))
+                            {
+                                oShootBulletInner_VTable = reinterpret_cast<decltype(oShootBulletInner_VTable)>(entry);
+                                size_t pageSize = 4096;
+                                uintptr_t slotAddr = reinterpret_cast<uintptr_t>(&VTable[174]);
+                                uintptr_t pageStart = slotAddr & ~(pageSize - 1);
+                                mprotect(reinterpret_cast<void *>(pageStart), pageSize, PROT_READ | PROT_WRITE);
+                                VTable[174] = reinterpret_cast<void *>(hShootBulletInner_VTable);
+                                __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "Armed ShootWeapon VTable[174] hook (orig=0x%lx)", (unsigned long)(entry - UE4));
+                            }
+                        }
+
+                        if (!isObjectInvalid(ShootWeaponEntityComp))
+                        {
+                            if (!isObjectInvalid(ShootWeaponComponent->OwnerShootWeapon) &&
+                                !isObjectInvalid(ShootWeaponComponent->OwnerShootWeapon->CachedBulletTrackComponent))
+                            {
+                                ShootWeaponComponent->OwnerShootWeapon->CachedBulletTrackComponent->SetUseTss(false);
+                            }
+                        }
+
+                        CurrentWeaponReplicated->ShootMode = EShootWeaponShootMode::SWST_TraceTarget;
+                        auto NormalProjectileComponent = CurrentWeaponReplicated->NormalProjectileComponent;
+                        if (!isObjectInvalid(NormalProjectileComponent))
+                        {
+                            auto &VerifyConfig = NormalProjectileComponent->VerifyConfig;
+                            VerifyConfig.bVerifyBlockVerify = false;
+                            VerifyConfig.bVerifyBulletScDiff = false;
+                            VerifyConfig.bVerifyImpactPointDiff = false;
+                            VerifyConfig.bVerifyShootDir2D = false;
+                            VerifyConfig.bVerifyWeaponFireInfoTimeForcePunish = false;
+                            VerifyConfig.bVerifyClientFlySpeed = false;
+                            VerifyConfig.bVerifyLauchTimeWithServer = false;
+                            VerifyConfig.bVerifyMuzzleBlockTail = false;
+                            VerifyConfig.bVerifyBulletPosReverseDirBlock = false;
+                            VerifyConfig.MaxShootPointTolerateDistanceOffset = FLT_MAX;
+                            VerifyConfig.MaxShootPointTolerateDistanceOffsetVehicle = FLT_MAX;
+                            VerifyConfig.MaxImpactPointTolerateDistanceOffset = FLT_MAX;
+                            VerifyConfig.BlockVerifyImpactNormalOffset = FLT_MAX;
+                            VerifyConfig.MaxDiffServerClient = FLT_MAX;
+                            VerifyConfig.ShortDirReverseDistance = FLT_MAX;
+                            VerifyConfig.TolerateBulletDirOffsetSquared = FLT_MAX;
+                            VerifyConfig.VerifyWeaponFireInfoTimeTorelate = FLT_MAX;
+                            VerifyConfig.ClientServerFlyTimeTorelate = FLT_MAX;
+                            VerifyConfig.VerifyTailExtend = FLT_MAX;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Per-weapon original value cache so switching guns or toggling OFF restores exact stock values
+    static UShootWeaponEntity *s_cachedWeaponEntity = nullptr;
+    static float s_origShootInterval = 0.098f;
+    static float s_origBulletFireSpeed = 88000.f;
+    static float s_origLaunchGravityScale = 1.f;
+    static float s_origMaxDamageRate = 1.f;
+    static float s_origWeaponAimInTime = 1.f;
+    static float s_origGameDevFactor = 3.36f;
+    static float s_origGameDevAccuracy = 0.f;
+    static float s_origAccDevFactor = 1.f;
+    static float s_origVehDevAngle = 0.f;
+    static float s_origCrossInitSize = 0.f;
+    static float s_origCrossBurstSpeed = 0.f;
+    static float s_origCrossBurstIncSpeed = 0.f;
+    static float s_origSgCenterPerc = 0.f;
+    static float s_origSgVertSpread = 0.f;
+    static float s_origSgHorizSpread = 0.f;
+    static float s_origRecoilKick = 0.f;
+    static float s_origRecoilKickADS = 0.f;
+    static float s_origAnimKick = 0.f;
+    static float s_origAccVRecoil = 1.f;
+    static float s_origAccHRecoil = 1.f;
+    static float s_origAccRecovery = 1.f;
+    static bool s_noRecoilWasOn = false;
+    static bool s_noSpreadWasOn = false;
+    static bool s_crossWasOn = false;
+    static bool s_fastShootWasOn = false;
+    static bool s_fastScopeWasOn = false;
+    static bool s_instantHitWasOn = false;
+
+    auto WeaponManagerComponent = g_PlayerCharacter->WeaponManagerComponent;
+    if (Tools::IsPtrValid(WeaponManagerComponent))
+    {
+        auto Slot = WeaponManagerComponent->GetCurrentUsingPropSlot();
+        if ((int)Slot.GetValue() >= 1 && (int)Slot.GetValue() <= 3)
+        {
+            auto CurrentWeaponReplicated = (ASTExtraShootWeapon *)WeaponManagerComponent->CurrentWeaponReplicated;
+            if (!isObjectInvalid(CurrentWeaponReplicated))
+            {
+                auto ShootWeaponEntityComp = CurrentWeaponReplicated->ShootWeaponEntityComp;
+
+                if (Tools::IsPtrValid(CurrentWeaponReplicated->RootComponent))
+                {
+                    if (WeaponSize)
+                        CurrentWeaponReplicated->RootComponent->RelativeScale3D = {WeaponSizeValue, WeaponSizeValue, WeaponSizeValue};
+                    else
+                        CurrentWeaponReplicated->RootComponent->RelativeScale3D = {1.f, 1.f, 1.f};
+                }
+
+                if (!isObjectInvalid(ShootWeaponEntityComp))
+                {
+                    if (s_cachedWeaponEntity != ShootWeaponEntityComp)
+                    {
+                        s_cachedWeaponEntity = ShootWeaponEntityComp;
+                        s_origShootInterval = ShootWeaponEntityComp->ShootInterval;
+                        s_origBulletFireSpeed = ShootWeaponEntityComp->BulletFireSpeed;
+                        s_origLaunchGravityScale = ShootWeaponEntityComp->LaunchGravityScale;
+                        s_origMaxDamageRate = ShootWeaponEntityComp->MaxDamageRate;
+                        s_origWeaponAimInTime = ShootWeaponEntityComp->WeaponAimInTime;
+                        s_origGameDevFactor = ShootWeaponEntityComp->GameDeviationFactor;
+                        s_origGameDevAccuracy = ShootWeaponEntityComp->GameDeviationAccuracy;
+                        s_origAccDevFactor = ShootWeaponEntityComp->AccessoriesDeviationFactor;
+                        s_origVehDevAngle = ShootWeaponEntityComp->VehicleWeaponDeviationAngle;
+                        s_origCrossInitSize = ShootWeaponEntityComp->CrossHairInitialSize;
+                        s_origCrossBurstSpeed = ShootWeaponEntityComp->CrossHairBurstSpeed;
+                        s_origCrossBurstIncSpeed = ShootWeaponEntityComp->CrossHairBurstIncreaseSpeed;
+                        s_origSgCenterPerc = ShootWeaponEntityComp->ShotGunCenterPerc;
+                        s_origSgVertSpread = ShootWeaponEntityComp->ShotGunVerticalSpread;
+                        s_origSgHorizSpread = ShootWeaponEntityComp->ShotGunHorizontalSpread;
+                        s_origRecoilKick = ShootWeaponEntityComp->RecoilKick;
+                        s_origRecoilKickADS = ShootWeaponEntityComp->RecoilKickADS;
+                        s_origAnimKick = ShootWeaponEntityComp->AnimationKick;
+                        s_origAccVRecoil = ShootWeaponEntityComp->AccessoriesVRecoilFactor;
+                        s_origAccHRecoil = ShootWeaponEntityComp->AccessoriesHRecoilFactor;
+                        s_origAccRecovery = ShootWeaponEntityComp->AccessoriesRecoveryFactor;
+                    }
+
+                    if (FixFakeDamage)
+                        ShootWeaponEntityComp->BulletTrackDistanceFix = 1000.f;
+
+                    if (NoRecoil)
+                    {
+                        s_noRecoilWasOn = true;
+                        ShootWeaponEntityComp->VehicleWeaponDeviationAngle = 0.0f;
+                        ShootWeaponEntityComp->AccessoriesDeviationFactor = 0.0f;
+                        ShootWeaponEntityComp->RecoilKick = 0.0f;
+                        ShootWeaponEntityComp->RecoilKickADS = 0.0f;
+                        ShootWeaponEntityComp->AnimationKick = 0.0f;
+                        ShootWeaponEntityComp->GameDeviationAccuracy = 0.0f;
+                        ShootWeaponEntityComp->ShotGunCenterPerc = 0.0f;
+                        ShootWeaponEntityComp->ShotGunVerticalSpread = 0.0f;
+                        ShootWeaponEntityComp->ShotGunHorizontalSpread = 0.0f;
+                        ShootWeaponEntityComp->AccessoriesVRecoilFactor = 0.0f;
+                        ShootWeaponEntityComp->AccessoriesHRecoilFactor = 0.0f;
+                        ShootWeaponEntityComp->AccessoriesRecoveryFactor = 0.0f;
+                    }
+                    else if (s_noRecoilWasOn)
+                    {
+                        s_noRecoilWasOn = false;
+                        ShootWeaponEntityComp->RecoilKick = s_origRecoilKick;
+                        ShootWeaponEntityComp->RecoilKickADS = s_origRecoilKickADS;
+                        ShootWeaponEntityComp->AnimationKick = s_origAnimKick;
+                        ShootWeaponEntityComp->AccessoriesVRecoilFactor = s_origAccVRecoil;
+                        ShootWeaponEntityComp->AccessoriesHRecoilFactor = s_origAccHRecoil;
+                        ShootWeaponEntityComp->AccessoriesRecoveryFactor = s_origAccRecovery;
+                        if (!NoSpread)
+                        {
+                            ShootWeaponEntityComp->VehicleWeaponDeviationAngle = s_origVehDevAngle;
+                            ShootWeaponEntityComp->AccessoriesDeviationFactor = s_origAccDevFactor;
+                            ShootWeaponEntityComp->GameDeviationAccuracy = s_origGameDevAccuracy;
+                            ShootWeaponEntityComp->ShotGunCenterPerc = s_origSgCenterPerc;
+                            ShootWeaponEntityComp->ShotGunVerticalSpread = s_origSgVertSpread;
+                            ShootWeaponEntityComp->ShotGunHorizontalSpread = s_origSgHorizSpread;
+                        }
+                    }
+
+                    if (NoSpread)
+                    {
+                        s_noSpreadWasOn = true;
+                        ShootWeaponEntityComp->GameDeviationFactor = 0.0f;
+                        ShootWeaponEntityComp->GameDeviationAccuracy = 0.0f;
+                        ShootWeaponEntityComp->AccessoriesDeviationFactor = 0.0f;
+                        ShootWeaponEntityComp->VehicleWeaponDeviationAngle = 0.0f;
+                        ShootWeaponEntityComp->CrossHairInitialSize = 0.0f;
+                        ShootWeaponEntityComp->CrossHairBurstSpeed = 0.0f;
+                        ShootWeaponEntityComp->CrossHairBurstIncreaseSpeed = 0.0f;
+                        ShootWeaponEntityComp->ShotGunCenterPerc = 0.0f;
+                        ShootWeaponEntityComp->ShotGunVerticalSpread = 0.0f;
+                        ShootWeaponEntityComp->ShotGunHorizontalSpread = 0.0f;
+                    }
+                    else if (s_noSpreadWasOn)
+                    {
+                        s_noSpreadWasOn = false;
+                        if (!CrossController)
+                            ShootWeaponEntityComp->GameDeviationFactor = s_origGameDevFactor;
+                        ShootWeaponEntityComp->CrossHairInitialSize = s_origCrossInitSize;
+                        ShootWeaponEntityComp->CrossHairBurstSpeed = s_origCrossBurstSpeed;
+                        ShootWeaponEntityComp->CrossHairBurstIncreaseSpeed = s_origCrossBurstIncSpeed;
+                        if (!NoRecoil)
+                        {
+                            ShootWeaponEntityComp->GameDeviationAccuracy = s_origGameDevAccuracy;
+                            ShootWeaponEntityComp->AccessoriesDeviationFactor = s_origAccDevFactor;
+                            ShootWeaponEntityComp->VehicleWeaponDeviationAngle = s_origVehDevAngle;
+                            ShootWeaponEntityComp->ShotGunCenterPerc = s_origSgCenterPerc;
+                            ShootWeaponEntityComp->ShotGunVerticalSpread = s_origSgVertSpread;
+                            ShootWeaponEntityComp->ShotGunHorizontalSpread = s_origSgHorizSpread;
+                        }
+                    }
+
+                    if (CrossController)
+                    {
+                        s_crossWasOn = true;
+                        ShootWeaponEntityComp->GameDeviationFactor = 0.0f;
+                    }
+                    else if (s_crossWasOn)
+                    {
+                        s_crossWasOn = false;
+                        if (!NoSpread)
+                            ShootWeaponEntityComp->GameDeviationFactor = s_origGameDevFactor;
+                    }
+
+                    if (FastShoot)
+                    {
+                        s_fastShootWasOn = true;
+                        float factor = 1.0f - (float)FastShootValue / 105.0f;
+                        if (factor < 0.05f) factor = 0.05f;
+                        float newInterval = s_origShootInterval * factor;
+                        if (newInterval < 0.004f) newInterval = 0.004f;
+                        ShootWeaponEntityComp->ShootInterval = newInterval;
+                    }
+                    else if (s_fastShootWasOn)
+                    {
+                        s_fastShootWasOn = false;
+                        ShootWeaponEntityComp->ShootInterval = s_origShootInterval;
+                    }
+
+                    if (FastScope || ScopeFov)
+                    {
+                        s_fastScopeWasOn = true;
+                        ShootWeaponEntityComp->WeaponAimInTime = 7000.f;
+                    }
+                    else if (s_fastScopeWasOn)
+                    {
+                        s_fastScopeWasOn = false;
+                        ShootWeaponEntityComp->WeaponAimInTime = s_origWeaponAimInTime;
+                    }
+
+                    if (InstantHit)
+                    {
+                        s_instantHitWasOn = true;
+                        ShootWeaponEntityComp->LaunchGravityScale = 0.0f;
+                        float boostedSpeed = std::max(s_origBulletFireSpeed, (float)InstantHitValue * 100.0f);
+                        ShootWeaponEntityComp->BulletFireSpeed = boostedSpeed;
+                        ShootWeaponEntityComp->MaxDamageRate = 5.f;
+                    }
+                    else if (s_instantHitWasOn)
+                    {
+                        s_instantHitWasOn = false;
+                        ShootWeaponEntityComp->LaunchGravityScale = s_origLaunchGravityScale;
+                        ShootWeaponEntityComp->BulletFireSpeed = s_origBulletFireSpeed;
+                        ShootWeaponEntityComp->MaxDamageRate = s_origMaxDamageRate;
+                    }
+                }
+            }
+        }
+    }
+
+    static bool s_teleportWasOn = false;
+    if (TeleportBool)
+    {
+        USceneComponent *MeshContainer = g_PlayerCharacter->MeshContainer;
+        if (Tools::IsPtrValid(MeshContainer))
+        {
+            s_teleportWasOn = true;
+            MeshContainer->RelativeLocation.Z = (float)TeleportValue;
+        }
+    }
+    else if (s_teleportWasOn)
+    {
+        s_teleportWasOn = false;
+        USceneComponent *MeshContainer = g_PlayerCharacter->MeshContainer;
+        if (Tools::IsPtrValid(MeshContainer))
+            MeshContainer->RelativeLocation.Z = 0.f;
+    }
+
+    UCameraComponent *ThirdPersonCam = g_PlayerCharacter->ThirdPersonCameraComponent;
+    if (Tools::IsPtrValid(ThirdPersonCam))
+        ThirdPersonCam->SetFieldOfView(IpadViewValue);
+
+    UCameraComponent *FPPCameraComp = g_PlayerCharacter->FPPCameraComp;
+    if (Tools::IsPtrValid(FPPCameraComp))
+        FPPCameraComp->SetFieldOfView(FppViewValue);
+
+    if (ScopeFov)
+    {
+        UCameraComponent *ScopeCameraComp = g_PlayerCharacter->ScopeCameraComp;
+        if (Tools::IsPtrValid(ScopeCameraComp))
+            ScopeCameraComp->SetFieldOfView(ScopeFovValue);
+    }
+
+    if (PlayerSize)
+    {
+        USceneComponent *MeshContainer = g_PlayerCharacter->MeshContainer;
+        if (Tools::IsPtrValid(MeshContainer))
+            MeshContainer->SetWorldScale3D({PlayerSizeValue, PlayerSizeValue, PlayerSizeValue});
+    }
+    else
+    {
+        USceneComponent *MeshContainer = g_PlayerCharacter->MeshContainer;
+        if (Tools::IsPtrValid(MeshContainer))
+            MeshContainer->SetWorldScale3D({1.0f, 1.0f, 1.0f});
+        PlayerSizeValue = 1.0f;
+    }
+
+    if (FlyCar)
+    {
+        ASTExtraVehicleBase *CurrentVehicle = g_PlayerCharacter->CurrentVehicle;
+        if (!isObjectInvalid(CurrentVehicle))
+        {
+            auto RootComp = static_cast<UPrimitiveComponent *>(CurrentVehicle->K2_GetRootComponent());
+            if (Tools::IsPtrValid(RootComp) && CurrentVehicle->bIsUsingHorn)
+                RootComp->SetAllPhysicsLinearVelocity({0, 0, (float)FlyCarValue}, true);
+        }
+    }
+
+    static bool s_flyPlayerWasOn = false;
+    UCharacterMovementComponent *CharMove = g_PlayerCharacter->CharacterMovement;
+    if (FlyPlayer)
+    {
+        if (Tools::IsPtrValid(CharMove))
+        {
+            s_flyPlayerWasOn = true;
+            CharMove->GravityScale = FlyPlayerValue;
+        }
+    }
+    else if (s_flyPlayerWasOn)
+    {
+        s_flyPlayerWasOn = false;
+        if (Tools::IsPtrValid(CharMove))
+            CharMove->GravityScale = 1.0f;
+    }
+
+    if (FastParachute)
+    {
+        UCharacterParachuteComponent *ParachuteComponent = g_PlayerCharacter->ParachuteComponent;
+        if (Tools::IsPtrValid(ParachuteComponent))
+        {
+            ParachuteComponent->CurrentFallSpeed = 8300;
+            ParachuteComponent->FreeFall_AcceFall = 25000;
+            ParachuteComponent->FreeFall_MaxFreeFallSpeed = 25000;
+            ParachuteComponent->FreeFall_AcceForward = 25000;
+            ParachuteComponent->FreeFall_MaxForwardExtraFallSpeed = 25000;
+            ParachuteComponent->Opened_AcceFall = 5000;
+            ParachuteComponent->Opened_MaxFreeFallSpeed = 5000;
+            ParachuteComponent->Opened_AcceForward = 5000;
+            ParachuteComponent->Opened_MaxForwardSpeed = 5000;
+            ParachuteComponent->Opened_MaxForwardExtraFallSpeed = 5000;
+            ParachuteComponent->AllowMaxDiatanceSqAtServer = 40000;
+            ParachuteComponent->MaxZAllowDistance = 40000;
+        }
+    }
+
+    // Iterate real world actors (throttled every 500ms) instead of casting StaticClass()
+    static bool s_noGrassWasOn = false;
+    static bool s_noFogWasOn = false;
+    if (NoGrass || NoFog || s_noGrassWasOn || s_noFogWasOn)
+    {
+        if (nowMs - s_lastSlowScanMs >= 500)
+        {
+            s_lastSlowScanMs = nowMs;
+            auto Actors = GetActors();
+            UClass *landscapeCls = (NoGrass || s_noGrassWasOn) ? ALandscapeProxy::StaticClass() : nullptr;
+            UClass *fogCls = NoFog ? AExponentialHeightFog::StaticClass() : nullptr;
+            for (auto Actor : Actors)
+            {
+                if (isObjectInvalid(Actor))
+                    continue;
+                if (landscapeCls && Actor->IsA(landscapeCls))
+                {
+                    ((ALandscapeProxy *)Actor)->bHasLandscapeGrass = !NoGrass;
+                }
+                if (fogCls && Actor->IsA(fogCls))
+                {
+                    auto FogActor = (AExponentialHeightFog *)Actor;
+                    if (Tools::IsPtrValid(FogActor->Component) && !isObjectInvalid(FogActor->Component))
+                    {
+                        FogActor->Component->SetFogMaxOpacity(0.0f);
+                        FogActor->Component->SetFogDensity(0.0f);
+                        FogActor->Component->SetFogHeightFalloff(0.0f);
+                        FogActor->Component->SetFogCutoffDistance(0.0f);
+                        FogActor->Component->SetStartDistance(0.0f);
+                    }
+                }
+            }
+            s_noGrassWasOn = NoGrass;
+            s_noFogWasOn = NoFog;
+        }
+    }
+
+    if (MagicBullet)
+    {
+        uintptr_t Mesh = *(uintptr_t *)((uintptr_t)g_PlayerCharacter + Magic::Mesh_offset);
+        if (Tools::IsPtrValid((void *)Mesh))
+        {
+            uintptr_t Skeletal = *(uintptr_t *)(Mesh + Magic::SkeletalMesh_Offset);
+            if (Tools::IsPtrValid((void *)Skeletal))
+            {
+                uintptr_t Asset = *(uintptr_t *)(Skeletal + Magic::Asset_Offset);
+                if (Tools::IsPtrValid((void *)Asset))
+                {
+                    uintptr_t ArraySkeletal = *(uintptr_t *)(Asset + Magic::ArraySkeletal);
+                    int32_t BodyCount = *(int32_t *)(Asset + Magic::ArraySkeletal + sizeof(uintptr_t));
+                    if (Tools::IsPtrValid((void *)ArraySkeletal) && BodyCount > 14)
+                    {
+                        uintptr_t SkeletalBodySetup = *(uintptr_t *)(ArraySkeletal + sizeof(uintptr_t) * 14);
+                        if (Tools::IsPtrValid((void *)SkeletalBodySetup))
+                        {
+                            uintptr_t BoxElems = *(uintptr_t *)(SkeletalBodySetup + Magic::BoxElems_Offset);
+                            int32_t BoxCount = *(int32_t *)(SkeletalBodySetup + Magic::BoxElems_Offset + sizeof(uintptr_t));
+                            if (Tools::IsPtrValid((void *)BoxElems) && BoxCount > 0)
+                            {
+                                *(float *)(BoxElems + Magic::Ypos) = MagicValue;
+                                *(float *)(BoxElems + Magic::Zpos) = MagicValue;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    static bool s_godWasOn = false;
+    if (PlayerGodView)
+    {
+        s_godWasOn = true;
+        USceneComponent *MeshContainer = g_PlayerCharacter->MeshContainer;
+        UCustomSpringArmComponent *SpringArmComp = g_PlayerCharacter->SpringArmComp;
+        if (Tools::IsPtrValid(MeshContainer)) MeshContainer->RelativeLocation.X = 113.f;
+        if (Tools::IsPtrValid(SpringArmComp)) SpringArmComp->RelativeLocation.X = 113.f;
+    }
+    else if (s_godWasOn)
+    {
+        s_godWasOn = false;
+        USceneComponent *MeshContainer = g_PlayerCharacter->MeshContainer;
+        UCustomSpringArmComponent *SpringArmComp = g_PlayerCharacter->SpringArmComp;
+        if (Tools::IsPtrValid(MeshContainer)) MeshContainer->RelativeLocation.X = 0;
+        if (Tools::IsPtrValid(SpringArmComp)) SpringArmComp->RelativeLocation.X = 0;
+    }
+
+    static bool s_crossColorWasOn = false;
+    if (XEffect || CrossController)
+    {
+        auto AHUD = (ASurviveHUD *)(g_PlayerController->MyHUD);
+        static float cnt = 0.0f;
+
+        FLinearColor rainbowColors[] = {
+            FLinearColor(1.0f, 0.0f, 0.0f, 1.0f),
+            FLinearColor(1.0f, 0.5f, 0.0f, 1.0f),
+            FLinearColor(1.0f, 1.0f, 0.0f, 1.0f),
+            FLinearColor(0.0f, 1.0f, 0.0f, 1.0f),
+            FLinearColor(0.0f, 0.0f, 1.0f, 1.0f),
+            FLinearColor(0.5f, 0.0f, 1.0f, 1.0f),
+            FLinearColor(1.0f, 0.0f, 1.0f, 1.0f)
+        };
+        int rainbowColorIndex = static_cast<int>(fmod(cnt * XEffectSpeed, 7.0f));
+        FLinearColor color1 = rainbowColors[rainbowColorIndex];
+        FLinearColor color2 = rainbowColors[(rainbowColorIndex + 1) % 7];
+        float t = fmod(cnt * XEffectSpeed, 1.0f);
+        FLinearColor rainbowColor(
+            color1.R + (color2.R - color1.R) * t,
+            color1.G + (color2.G - color1.G) * t,
+            color1.B + (color2.B - color1.B) * t,
+            1.0f);
+
+        SDK::FLinearColor testColor1(testfuckencolor[0], testfuckencolor[1], testfuckencolor[2], testfuckencolor[3]);
+        SDK::FLinearColor testColor2(testfuckencolor2[0], testfuckencolor2[1], testfuckencolor2[2], testfuckencolor2[3]);
+        SDK::FLinearColor testColor3(testfuckencolor3[0], testfuckencolor3[1], testfuckencolor3[2], testfuckencolor3[3]);
+
+        if (XEffect && !isObjectInvalid(AHUD))
+        {
+            float XHitEffectSize = ((float)XEffectSizez * 30.0f);
+            auto &IconList = AHUD->HitPerform.IconList;
+            if (Tools::IsPtrValid(IconList.Data))
+            {
+                for (int i = 0; i < IconList.Num() && i < 4; i++)
+                    IconList[i].Offset = XHitEffectSize;
+            }
+            AHUD->HitPerform.HitHeadDrawColor = HeadRandom ? rainbowColor : testColor1;
+            AHUD->HitPerform.HitBodyDrawColor = BodyRandom ? rainbowColor : testColor2;
+        }
+
+        if (CrossController)
+        {
+            s_crossColorWasOn = true;
+            g_PlayerController->CrossHairColor = RgbCross ? rainbowColor : testColor3;
+        }
+
+        cnt = (cnt >= 360.0f) ? 0.0f : (cnt + 0.02f);
+    }
+    if (!CrossController && s_crossColorWasOn)
+    {
+        s_crossColorWasOn = false;
+        g_PlayerController->CrossHairColor = FLinearColor(1.f, 1.f, 1.f, 1.f);
+    }
+
+    static bool s_origSpeedCaptured = false;
+    static float s_origGameGL = 0.f;
+    static float s_origMoveGL = 0.f;
+    if (UE4 && !s_origSpeedCaptured && Tools::IsPtrValid((void *)(UE4 + Speed::GameGL)) && Tools::IsPtrValid((void *)(UE4 + Speed::MoveGL)))
+    {
+        memcpy(&s_origGameGL, (const void *)(UE4 + Speed::GameGL), sizeof(float));
+        memcpy(&s_origMoveGL, (const void *)(UE4 + Speed::MoveGL), sizeof(float));
+        s_origSpeedCaptured = true;
+    }
+
+    static bool s_fastRunV2WasOn = false;
+    static bool s_fastRunV5WasOn = false;
+    bool isCrouch = (g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__Crouch ||
+                     g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__CrouchSprint);
+
+    if (FastRunV5 && UE4 && s_origSpeedCaptured)
+    {
+        s_fastRunV5WasOn = true;
+        if (FastRunV5Mode == 0 || (FastRunV5Mode == 1 && isCrouch))
+        {
+            WriteFloat(UE4 + Speed::GameGL, FastRunV5Value2);
+            WriteFloat(UE4 + Speed::MoveGL, FastRunV5Value);
+        }
+        else
+        {
+            WriteFloat(UE4 + Speed::GameGL, s_origGameGL);
+            WriteFloat(UE4 + Speed::MoveGL, s_origMoveGL);
+        }
+    }
+    else if (FastRunV2 && UE4 && s_origSpeedCaptured)
+    {
+        s_fastRunV2WasOn = true;
+        if (FastRunV2Mode == 0 || (FastRunV2Mode == 1 && isCrouch))
+            WriteFloat(UE4 + Speed::MoveGL, 0.15f);
+        else
+            WriteFloat(UE4 + Speed::MoveGL, s_origMoveGL);
+    }
+    else if ((s_fastRunV5WasOn || s_fastRunV2WasOn) && UE4 && s_origSpeedCaptured)
+    {
+        s_fastRunV5WasOn = false;
+        s_fastRunV2WasOn = false;
+        WriteFloat(UE4 + Speed::GameGL, s_origGameGL);
+        WriteFloat(UE4 + Speed::MoveGL, s_origMoveGL);
+    }
+
+    if (ServerFixStucks)
+    {
+        g_PlayerCharacter->StandHalfHeight = 98.0f;
+        g_PlayerCharacter->CrouchHalfHeight = 80.0f;
+    }
+
+    static bool s_knockSpeedWasOn = false;
+    if (KnockSpeed)
+    {
+        s_knockSpeedWasOn = true;
+        g_PlayerCharacter->SpeedScale = (KnockSpeedValue > 1) ? (float)KnockSpeedValue : 1.0f;
+    }
+    else if (s_knockSpeedWasOn)
+    {
+        s_knockSpeedWasOn = false;
+        g_PlayerCharacter->SpeedScale = 1.0f;
+    }
+
+    static bool s_peekGodWasOn = false;
+    if (PeekGod)
+    {
+        USceneComponent *MeshContainer = g_PlayerCharacter->MeshContainer;
+        UCustomSpringArmComponent *SpringArmComp = g_PlayerCharacter->SpringArmComp;
+        if (Tools::IsPtrValid(MeshContainer) && Tools::IsPtrValid(SpringArmComp))
+        {
+            s_peekGodWasOn = true;
+            if (g_PlayerCharacter->IsClientPeeking)
+            {
+                float yOff = g_PlayerCharacter->IsPeekLeft ? -90.f : 90.f;
+                MeshContainer->RelativeLocation.Y = yOff;
+                SpringArmComp->RelativeLocation.Y = yOff;
+            }
+            else
+            {
+                MeshContainer->RelativeLocation.Y = 0.f;
+                SpringArmComp->RelativeLocation.Y = 0.f;
+            }
+        }
+    }
+    else if (s_peekGodWasOn)
+    {
+        s_peekGodWasOn = false;
+        USceneComponent *MeshContainer = g_PlayerCharacter->MeshContainer;
+        UCustomSpringArmComponent *SpringArmComp = g_PlayerCharacter->SpringArmComp;
+        if (Tools::IsPtrValid(MeshContainer)) MeshContainer->RelativeLocation.Y = 0.f;
+        if (Tools::IsPtrValid(SpringArmComp)) SpringArmComp->RelativeLocation.Y = 0.f;
+    }
+
+    static bool s_fastSwitchWasOn = false;
+    if (FastSwich)
+    {
+        s_fastSwitchWasOn = true;
+        g_PlayerCharacter->SwitchWeaponSpeedScale = 200;
+    }
+    else if (s_fastSwitchWasOn)
+    {
+        s_fastSwitchWasOn = false;
+        g_PlayerCharacter->SwitchWeaponSpeedScale = 1;
+    }
+
+    static bool s_fastRunV4WasOn = false;
+    static float s_origWalkCurveScale = 1.0f;
+    static float s_origMaxWalkSpeed = 480.f;
+    static float s_origMaxWalkSpeedCrouched = 300.f;
+    static bool s_walkCaptured = false;
+    USTCharacterMovementComponent *STCharMove = g_PlayerCharacter->STCharacterMovement;
+    if (Tools::IsPtrValid(STCharMove) && !s_walkCaptured)
+    {
+        s_origWalkCurveScale = STCharMove->WalkSpeedCurveScale;
+        s_origMaxWalkSpeed = STCharMove->MaxWalkSpeed;
+        s_origMaxWalkSpeedCrouched = STCharMove->MaxWalkSpeedCrouched;
+        s_walkCaptured = true;
+    }
+    if (FastRunV4 && Tools::IsPtrValid(STCharMove) && s_walkCaptured)
+    {
+        s_fastRunV4WasOn = true;
+        float mult = (FastRunV4Value > 1.0f) ? FastRunV4Value : (1.0f + std::max(0.0f, FastRunV4Value));
+        STCharMove->WalkSpeedCurveScale = s_origWalkCurveScale * mult;
+        STCharMove->MaxWalkSpeed = s_origMaxWalkSpeed * mult;
+        STCharMove->MaxWalkSpeedCrouched = s_origMaxWalkSpeedCrouched * mult;
+    }
+    else if (s_fastRunV4WasOn && Tools::IsPtrValid(STCharMove) && s_walkCaptured)
+    {
+        s_fastRunV4WasOn = false;
+        STCharMove->WalkSpeedCurveScale = s_origWalkCurveScale;
+        STCharMove->MaxWalkSpeed = s_origMaxWalkSpeed;
+        STCharMove->MaxWalkSpeedCrouched = s_origMaxWalkSpeedCrouched;
+    }
+
+    static bool s_fastRunV3WasOn = false;
+    if (FastRunV3)
+    {
+        s_fastRunV3WasOn = true;
+        auto w = GetWorld();
+        if (!isObjectInvalid(w) && Tools::IsPtrValid(w->PersistentLevel) && !isObjectInvalid(w->PersistentLevel->WorldSettings))
+        {
+            FlashFastRunV3 = (FastRunV3Mode == 1) ? isCrouch : true;
+            w->PersistentLevel->WorldSettings->MatineeTimeDilation = FlashFastRunV3 ? FastRunV3Value : 1.0f;
+        }
+    }
+    else if (s_fastRunV3WasOn)
+    {
+        s_fastRunV3WasOn = false;
+        auto w = GetWorld();
+        if (!isObjectInvalid(w) && Tools::IsPtrValid(w->PersistentLevel) && !isObjectInvalid(w->PersistentLevel->WorldSettings))
+            w->PersistentLevel->WorldSettings->MatineeTimeDilation = 1.0f;
+    }
+
+    static bool s_slowWasOn = false;
+    if (SlowMotion)
+    {
+        s_slowWasOn = true;
+        ManuelSlow = (SlowMode == 1) ? isCrouch : true;
+        g_PlayerCharacter->CustomTimeDilation = ManuelSlow ? SlowMotionValue : 1.000f;
+    }
+    else if (s_slowWasOn)
+    {
+        s_slowWasOn = false;
+        g_PlayerCharacter->CustomTimeDilation = 1.000f;
+    }
+
+    if (MyKill)
+    {
+        MyKill = false;
+        g_PlayerController->RPC_GiveUpGame();
+    }
+}
+
 void *FeatureThread(void *)
 {
     while (true)
     {
-        auto t1 = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-
-        
-        if (CheckAccess && CheckAccess2 == 1)
-        {
-
-            if (g_PlayerController && g_PlayerCharacter)
-            {
-
-                if (AimMode == 2 || AimMode == 3)
-                {
-                    auto WeaponManagerComponent = g_PlayerCharacter->WeaponManagerComponent;
-                    if (WeaponManagerComponent)
-                    if (auto CurrentWeaponReplicated = static_cast<ASTExtraShootWeapon *>(WeaponManagerComponent->CurrentWeaponReplicated))
-                    {
-                        auto WeaponSlot = CurrentWeaponReplicated->GetWeaponSlot();
-                        if (WeaponSlot == ESurviveWeaponPropSlot::SWPS_MainShootWeapon1 ||
-                            WeaponSlot == ESurviveWeaponPropSlot::SWPS_MainShootWeapon2 ||
-                            WeaponSlot == ESurviveWeaponPropSlot::SWPS_SubShootWeapon)
-                        {
-                            if (auto ShootWeaponComponent = CurrentWeaponReplicated->ShootWeaponComponent)
-                            {
-                                auto ShootWeaponEntityComp = CurrentWeaponReplicated->ShootWeaponEntityComp;
-
-                                ShootWeaponComponent->bSkipVerifyShootIDValidity = true;
-                                ShootWeaponComponent->bSkipVerifyStartFire = true;
-                                ShootWeaponComponent->bChangeShootStartWhenReversedDir = false;
-                                ShootWeaponComponent->bShootIDNotMatchReportKillflow = false;
-                                ShootWeaponComponent->bJumpInitClipIDAndShootID = true;
-                                ShootWeaponComponent->bUseMuzzleRotWhenHandFolder = false;
-
-                                if (ShootWeaponEntityComp)
-
-                                    ShootWeaponComponent->OwnerShootWeapon->CachedBulletTrackComponent->SetUseTss(false);
-                                CurrentWeaponReplicated->ShootMode = EShootWeaponShootMode::SWST_TraceTarget;
-                                auto NormalProjectileComponent = CurrentWeaponReplicated->NormalProjectileComponent;
-                                if (NormalProjectileComponent)
-                                {
-                                    auto &VerifyConfig = NormalProjectileComponent->VerifyConfig;
-
-                                    VerifyConfig.bVerifyBlockVerify = false;
-                                    VerifyConfig.bVerifyBulletScDiff = false;
-                                    VerifyConfig.bVerifyImpactPointDiff = false;
-                                    VerifyConfig.bVerifyShootDir2D = false;
-                                    VerifyConfig.bVerifyWeaponFireInfoTimeForcePunish = false;
-                                    VerifyConfig.bVerifyClientFlySpeed = false;
-                                    VerifyConfig.bVerifyLauchTimeWithServer = false;
-                                    VerifyConfig.bVerifyMuzzleBlockTail = false;
-                                    VerifyConfig.bVerifyBulletPosReverseDirBlock = false;
-                                    VerifyConfig.MaxShootPointTolerateDistanceOffset = FLT_MAX;
-                                    VerifyConfig.MaxShootPointTolerateDistanceOffsetVehicle = FLT_MAX;
-                                    VerifyConfig.MaxImpactPointTolerateDistanceOffset = FLT_MAX;
-                                    VerifyConfig.BlockVerifyImpactNormalOffset = FLT_MAX;
-                                    VerifyConfig.MaxDiffServerClient = FLT_MAX;
-                                    VerifyConfig.ShortDirReverseDistance = FLT_MAX;
-                                    VerifyConfig.TolerateBulletDirOffsetSquared = FLT_MAX;
-                                    VerifyConfig.VerifyWeaponFireInfoTimeTorelate = FLT_MAX;
-                                    VerifyConfig.ClientServerFlyTimeTorelate = FLT_MAX;
-                                    VerifyConfig.VerifyTailExtend = FLT_MAX;
-                                }
-
-                                // ShootBulletInner is hooked via ShootBulletInner_Offset in main_thread
-                            }
-                        }
-                    }
-                }
-                
-								
-
-                if (WeaponSize || FixFakeDamage || CrossController || NoRecoil || FastShoot || InstantHit || FastScope || ScopeFov || NoSpread)
-                {
-                    auto WeaponManagerComponent = g_PlayerCharacter->WeaponManagerComponent;
-                    if (WeaponManagerComponent)
-                    {
-                        auto Slot = WeaponManagerComponent->GetCurrentUsingPropSlot();
-                        if ((int)Slot.GetValue() >= 1 && (int)Slot.GetValue() <= 3)
-                        {
-                            auto CurrentWeaponReplicated = (ASTExtraShootWeapon *)WeaponManagerComponent->CurrentWeaponReplicated;
-                            if (CurrentWeaponReplicated)
-                            {
-                                auto ShootWeaponEntityComp = CurrentWeaponReplicated->ShootWeaponEntityComp;
-                                auto ShootWeaponEffectComp = CurrentWeaponReplicated->ShootWeaponEffectComp;
-
-                                if (ShootWeaponEntityComp || ShootWeaponEffectComp || CurrentWeaponReplicated)
-                                {
-                                
-
-                                    if (FixFakeDamage && ShootWeaponEntityComp)
-                                    {
-                                        ShootWeaponEntityComp->BulletTrackDistanceFix = 1000.f;
-                                    }
-
-                                    if (WeaponSize && CurrentWeaponReplicated->RootComponent)
-                                    {
-
-                                        CurrentWeaponReplicated->RootComponent->RelativeScale3D.Y = WeaponSizeValue;
-                                        CurrentWeaponReplicated->RootComponent->RelativeScale3D.Z = WeaponSizeValue;
-                                        CurrentWeaponReplicated->RootComponent->RelativeScale3D.X = WeaponSizeValue;
-                                    }
-                                    else if (CurrentWeaponReplicated->RootComponent)
-                                    {
-                                        CurrentWeaponReplicated->RootComponent->RelativeScale3D.Y = 1.f;
-                                        CurrentWeaponReplicated->RootComponent->RelativeScale3D.Z = 1.f;
-                                        CurrentWeaponReplicated->RootComponent->RelativeScale3D.X = 1.f;
-                                    }
-                                      
-                                      
-                                    if (NoRecoil)
-                                    {
-                                        ShootWeaponEntityComp->VehicleWeaponDeviationAngle = 0;                     
-                                        ShootWeaponEntityComp->AccessoriesDeviationFactor = 0;     
-                                        ShootWeaponEntityComp->RecoilKickADS = 0.0f;             // No Shake 1
-                                        ShootWeaponEntityComp->AnimationKick = 0.0f;             // No Shake 2
-                                        ShootWeaponEntityComp->GameDeviationAccuracy = 0.0f;       // Static Croshair
-                                        ShootWeaponEntityComp->ShotGunCenterPerc = 0.0f;         // No Spread 1
-                                        ShootWeaponEntityComp->ShotGunVerticalSpread = 0.0f;     // No Spread 2
-                                        ShootWeaponEntityComp->ShotGunHorizontalSpread = 0.0f;   // No Spread 3
-                                        ShootWeaponEntityComp->AccessoriesVRecoilFactor = 0.0f;  // More Accuracy 1
-                                        ShootWeaponEntityComp->AccessoriesHRecoilFactor = 0.0f;  // More Accuracy 2
-                                        ShootWeaponEntityComp->AccessoriesRecoveryFactor = 0.0f; // More Accuracy 3
-                                    }
-
-                                    if (CrossController)
-                                    {
-                                        ShootWeaponEntityComp->GameDeviationFactor = 0;
-                                    }
-                                    else
-                                    {
-                                        ShootWeaponEntityComp->GameDeviationFactor = 3.36f;
-                                    }
-
-                                    if (FastShoot)
-                                    {
-                                        BaseCalc = 0.00098 * FastShootValue;
-                                        CalcFireSpeed = baseFireSpeed - BaseCalc;
-                                        ShootWeaponEntityComp->ShootInterval = CalcFireSpeed;
-                                    }
-                                    else
-                                    {
-                                        FastShootValue = 0.f;
-                                    }
-
-                                    if (FastScope || ScopeFov)
-                                    {
-                                        ShootWeaponEntityComp->WeaponAimInTime = 7000.f;
-                                    } else {
-                                        ShootWeaponEntityComp->WeaponAimInTime = 1.f;
-                                    }
-
-                                    if (InstantHit)
-                                    {
-                                    ShootWeaponEntityComp->LaunchGravityScale = InstantHitValue;
-                                    ShootWeaponEntityComp->MaxDamageRate = 5.f;
-                                    }
-									
-									 if (NoSpread)
-										{
-
-										}
-                                }
-                            }
-                        }
-                    }
-                }
-                
-                
-                
-                  if (TeleportBool)
-                    {
-                            
-                    }
-            
-
-                g_PlayerCharacter->ThirdPersonCameraComponent->SetFieldOfView(IpadViewValue);
-
-                UCameraComponent *FPPCameraComp = g_PlayerCharacter->FPPCameraComp;
-                 if (FPPCameraComp)
-                {
-                     FPPCameraComp->SetFieldOfView(FppViewValue);
-                    
-                }
-
-                if (ScopeFov)
-                {
-                    UCameraComponent *ScopeCameraComp = g_PlayerCharacter->ScopeCameraComp;
-                    if (ScopeCameraComp)
-                    {
-                        ScopeCameraComp->SetFieldOfView(ScopeFovValue);
-                    }
-                }
-                                
-
-                if (PlayerSize)
-                {
-                    USceneComponent *MeshContainer = g_PlayerCharacter->MeshContainer;
-                    if (MeshContainer)
-                    {
-                        MeshContainer->SetWorldScale3D({PlayerSizeValue, PlayerSizeValue, PlayerSizeValue});
-                    }
-                }
-                else
-                {
-                    PlayerSizeValue = 1.0f;
-                }
-
-                
-                if (FlyCar)
-                {
-                  ASTExtraVehicleBase *CurrentVehicle = g_PlayerCharacter->CurrentVehicle;
-                     if (CurrentVehicle)
-                    { 
-                         auto RootComponent = static_cast<UPrimitiveComponent *>(CurrentVehicle->K2_GetRootComponent());
-                                if (RootComponent && CurrentVehicle->bIsUsingHorn)
-                                {
-                                    RootComponent->SetAllPhysicsLinearVelocity({0, 0, FlyCarValue}, true);
-                                }
-                    }
-                }
-                
-                if (FlyPlayer)
-                {
-                    UCharacterMovementComponent *CharacterMovement = g_PlayerCharacter->CharacterMovement;
-                    if (CharacterMovement)
-                    {
-                      CharacterMovement->GravityScale = FlyPlayerValue;
-                    }
-                }
-
-                if (FastParachute)
-                {
-                    UCharacterParachuteComponent *ParachuteComponent = g_PlayerCharacter->ParachuteComponent;
-                    if (ParachuteComponent)
-                    {
-                    ParachuteComponent->CurrentFallSpeed = 8300;
-                    ParachuteComponent->FreeFall_AcceFall = 25000;
-                    ParachuteComponent->FreeFall_MaxFreeFallSpeed =25000;
-                    ParachuteComponent->FreeFall_AcceForward = 25000;
-                    ParachuteComponent->FreeFall_MaxForwardExtraFallSpeed = 25000;
-                    ParachuteComponent->Opened_AcceFall = 5000;
-                    ParachuteComponent->Opened_MaxFreeFallSpeed = 5000;
-                    ParachuteComponent->Opened_AcceForward = 5000;
-                    ParachuteComponent->Opened_MaxForwardSpeed = 5000;
-                    ParachuteComponent->Opened_MaxForwardExtraFallSpeed = 5000;
-                    ParachuteComponent->FreeFall_AcceForward = 5000;
-                    ParachuteComponent->FreeFall_MaxForwardExtraFallSpeed = 5000;
-                    ParachuteComponent->Opened_AcceFall = 5000;
-                    ParachuteComponent->Opened_MaxFreeFallSpeed = 5000;
-                    ParachuteComponent->Opened_AcceForward = 5000;
-                    ParachuteComponent->AllowMaxDiatanceSqAtServer = 40000;
-                    ParachuteComponent->MaxZAllowDistance = 40000;
-                    }
-                }
-                
-             if (NoGrass)
-             {
-               ALandscapeProxy *LandscapeProxy = (ALandscapeProxy *)ALandscapeProxy::StaticClass();
-              if (LandscapeProxy)
-                   LandscapeProxy->bHasLandscapeGrass = false;
-            }
-
-             if (NoFog)
-            {
-                   UExponentialHeightFogComponent *ExponentialHeightFogComp = (UExponentialHeightFogComponent *)UExponentialHeightFogComponent::StaticClass();
-                   if (ExponentialHeightFogComp)
-                   {
-                       ExponentialHeightFogComp->SetFogMaxOpacity(0.0f);
-                       ExponentialHeightFogComp->SetFogDensity(0.0f);
-                       ExponentialHeightFogComp->SetFogHeightFalloff(0.0f);
-                       ExponentialHeightFogComp->SetFogCutoffDistance(0.0f);
-                       ExponentialHeightFogComp->SetStartDistance(0.0f);
-                   }
-             }
-/*
-                                    if (BlackSky)
-                                    {
-                                        USkyLightComponent *SkyLightComp = (USkyLightComponent *)USkyLightComponent::StaticClass();
-                                        if (SkyLightComp)
-                                            SkyLightComp->SetLightColor(FLinearColor(0, 0, 0, 255));
-                                    }
-*/
-
-                if (MagicBullet)
-                {
-                    uintptr_t Mesh = *(uintptr_t *)((uintptr_t)g_PlayerCharacter + Magic::Mesh_offset);
-                    if (Tools::IsPtrValid((void *)Mesh))
-                    {
-                        uintptr_t Skeletal = *(uintptr_t *)(Mesh + Magic::SkeletalMesh_Offset);
-                        if (Tools::IsPtrValid((void *)Skeletal))
-                        {
-                            uintptr_t Asset = *(uintptr_t *)(Skeletal + Magic::Asset_Offset);
-                            if (Tools::IsPtrValid((void *)Asset))
-                            {
-                                uintptr_t ArraySkeletal = *(uintptr_t *)(Asset + Magic::ArraySkeletal);
-                                int32_t BodyCount = *(int32_t *)(Asset + Magic::ArraySkeletal + sizeof(uintptr_t));
-                                if (Tools::IsPtrValid((void *)ArraySkeletal) && BodyCount > 14)
-                                {
-                                    uintptr_t SkeletalBodySetup = *(uintptr_t *)(ArraySkeletal + sizeof(uintptr_t) * 14);
-                                    if (Tools::IsPtrValid((void *)SkeletalBodySetup))
-                                    {
-                                        uintptr_t BoxElems = *(uintptr_t *)(SkeletalBodySetup + Magic::BoxElems_Offset);
-                                        int32_t BoxCount = *(int32_t *)(SkeletalBodySetup + Magic::BoxElems_Offset + sizeof(uintptr_t));
-                                        if (Tools::IsPtrValid((void *)BoxElems) && BoxCount > 0)
-                                        {
-                                            *(float *)(BoxElems + Magic::Ypos) = MagicValue; // Y
-                                            *(float *)(BoxElems + Magic::Zpos) = MagicValue; // Z
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                
-                
-                static bool s_godWasOn = false;
-                if (PlayerGodView)
-                {
-                    s_godWasOn = true;
-                    USceneComponent *MeshContainer = g_PlayerCharacter->MeshContainer;
-                    UCustomSpringArmComponent *SpringArmComp = g_PlayerCharacter->SpringArmComp;
-                    if (MeshContainer) MeshContainer->RelativeLocation.X = 113.f;
-                    if (SpringArmComp) SpringArmComp->RelativeLocation.X = 113.f;
-                 }
-                 else if (s_godWasOn)
-                 {
-                    s_godWasOn = false;
-                    USceneComponent *MeshContainer = g_PlayerCharacter->MeshContainer;
-                    UCustomSpringArmComponent *SpringArmComp = g_PlayerCharacter->SpringArmComp;
-                    if (MeshContainer) MeshContainer->RelativeLocation.X = 0;
-                    if (SpringArmComp) SpringArmComp->RelativeLocation.X = 0;
-                }          
-
-
-                // GetMuzzleTransform is already hooked via GetMuzzleTransform_Offset in main_thread
-                
-                       if (XEffect || RgbCross || !RgbCross)
-                      {
-                     auto AHUD = (ASurviveHUD *)(g_PlayerController->MyHUD);
-                     
-                        static float cnt = 0.0f;
-                        const float rainbowSpeed = 21.f;
-                        
-                        FLinearColor rainbowColors[] = {
-                        FLinearColor(1.0f, 0.0f, 0.0f, 1.0f),
-                        FLinearColor(1.0f, 0.5f, 0.0f, 1.0f),
-                        FLinearColor(1.0f, 1.0f, 0.0f, 1.0f),
-                        FLinearColor(0.0f, 1.0f, 0.0f, 1.0f),
-                        FLinearColor(0.0f, 0.0f, 1.0f, 1.0f),
-                        FLinearColor(0.5f, 0.0f, 1.0f, 1.0f),
-                        FLinearColor(1.0f, 0.0f, 1.0f, 1.0f)
-                        };
-                        //  Calculate the index of the current color
-                        int rainbowColorIndex = static_cast<int>(fmod(cnt * XEffectSpeed, 7.0f));
-
-                        // Interpolate between two adjacent rainbow colors manually
-                        FLinearColor color1 = rainbowColors[rainbowColorIndex];
-                        FLinearColor color2 = rainbowColors[(rainbowColorIndex + 1) % 7]; // Wrap around
-                        float t = fmod(cnt * XEffectSpeed, 1.0f);                         // Interpolation factor
-                        FLinearColor rainbowColor = FLinearColor(
-                            color1.R + (color2.R - color1.R) * t,
-                            color1.G + (color2.G - color1.G) * t,
-                            color1.B + (color2.B - color1.B) * t,
-                            1.0f);
-
-                       if (XEffect && AHUD)
-                       {
-                           float XHitEffectSize = ((float)XEffectSizez * 30.0f);
-                           auto &IconList = AHUD->HitPerform.IconList;
-                           for (int i = 0; i < IconList.Num() && i < 4; i++)
-                           {
-                               IconList[i].Offset = XHitEffectSize;
-                           }
-                       }                       
-                        
-                        SDK::FLinearColor testColor1(testfuckencolor[0], testfuckencolor[1], testfuckencolor[2], testfuckencolor[3]);
-                        SDK::FLinearColor testColor2(testfuckencolor2[0], testfuckencolor2[1], testfuckencolor2[2], testfuckencolor2[3]);
-                        SDK::FLinearColor testColor3(testfuckencolor3[0], testfuckencolor3[1], testfuckencolor3[2], testfuckencolor3[3]);
-                        
-
-                        if (AHUD)
-                        {
-                            if (HeadRandom)
-                            {
-                                AHUD->HitPerform.HitHeadDrawColor = rainbowColor; // head hit color
-                            }
-                            else
-                            {
-                                AHUD->HitPerform.HitHeadDrawColor = testColor1;
-                            }
-
-                            if (BodyRandom)
-                            {
-                                AHUD->HitPerform.HitBodyDrawColor = rainbowColor; // body hit color
-                            }
-                            else
-                            {
-                                AHUD->HitPerform.HitBodyDrawColor = testColor2;
-                            }
-                        }
-                            
-                         if (RgbCross)
-                         {
-                           g_PlayerController->CrossHairColor = rainbowColor;
-                         }
-                       else
-                       {
-                       g_PlayerController->CrossHairColor = testColor3;
-                       }
-                       
-
-                        if (cnt >= 360.0f)
-                            cnt = 0.0f;
-                        else
-                            cnt += 0.02f;
-            }
-
-
-                if (FastRunV2 && Patches.flash.isValid())
-                {
-                    if (PlayerFlash || FastRunV2Mode == 0)
-                    {
-                        Patches.flash.Modify();
-                    }
-                    else
-                    {
-                        Patches.flash.Restore();
-                    }
-                }
-                else if (Patches.flash.isValid())
-                {
-                    Patches.flash.Restore();
-                }
-                
-
-                if (FastRunV2 && FastRunV2Mode == 1)
-                {
-                    if (g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__Crouch || g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__CrouchSprint)
-                    {
-                        PlayerFlash = true;
-                    }
-                    else
-                    {
-                        PlayerFlash = false;
-                    }
-                }
-
-                 if (ServerFixStucks)
-                   {
-                    g_PlayerCharacter->StandHalfHeight = 98.0f;
-                    g_PlayerCharacter->CrouchHalfHeight = 80.0f;
-                   }
-
-                if (KnockSpeed)
-                {
-
-                        if (KnockSpeedValue > 1)
-                        {
-                            g_PlayerCharacter->SpeedScale  = KnockSpeedValue;
-                        }
-                        else
-                        {
-                            g_PlayerCharacter->SpeedScale = 1;
-                        }
-                    
-                }
-
-
-                if (PeekGod)
-                {
-                    USceneComponent *MeshContainer = g_PlayerCharacter->MeshContainer;
-                    UCustomSpringArmComponent *SpringArmComp = g_PlayerCharacter->SpringArmComp;
-                    if (MeshContainer && SpringArmComp)
-                    {
-                        if (g_PlayerCharacter->IsClientPeeking)
-                        {
-                            if (!g_PlayerCharacter->IsPeekLeft)
-                            {
-                                MeshContainer->RelativeLocation.Y = 90.f;
-                                SpringArmComp->RelativeLocation.Y = 90.f;
-                            }
-                            else
-                            {
-                                MeshContainer->RelativeLocation.Y = -90.f;
-                                SpringArmComp->RelativeLocation.Y = -90.f;
-                            }
-                        }
-                        else
-                        {
-                            MeshContainer->RelativeLocation.Y = 0.f;
-                            SpringArmComp->RelativeLocation.Y = 0.f;
-                        }
-                    }
-              }
-
-
-                static bool s_fastSwitchWasOn = false;
-                if (FastSwich)
-                {
-                    s_fastSwitchWasOn = true;
-                    g_PlayerCharacter->SwitchWeaponSpeedScale = 200;
-                } else if (s_fastSwitchWasOn) {
-                    s_fastSwitchWasOn = false;
-                    g_PlayerCharacter->SwitchWeaponSpeedScale = 1;
-                }
-                
-                
-                static bool s_fastRunV5WasOn = false;
-                static float s_origGameGL = 0.f;
-                static float s_origMoveGL = 0.f;
-                static bool s_origSpeedCaptured = false;
-                if (FastRunV5 && UE4)
-                {
-                    if (!s_origSpeedCaptured)
-                    {
-                        memcpy(&s_origGameGL, (const void *)(UE4 + Speed::GameGL), sizeof(float));
-                        memcpy(&s_origMoveGL, (const void *)(UE4 + Speed::MoveGL), sizeof(float));
-                        s_origSpeedCaptured = true;
-                    }
-                    s_fastRunV5WasOn = true;
-                    if (FastRunV5Mode == 1)
-                    {
-                        if (g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__Crouch || g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__CrouchSprint)
-                        {
-                            WriteFloat(UE4 + Speed::GameGL, FastRunV5Value2);  // Game Time
-                            WriteFloat(UE4 + Speed::MoveGL, FastRunV5Value);   // Character
-                        }
-                        else
-                        {
-                            WriteFloat(UE4 + Speed::GameGL, s_origGameGL);
-                            WriteFloat(UE4 + Speed::MoveGL, s_origMoveGL);
-                        }
-                    }
-                    else if (FastRunV5Mode == 0)
-                    {
-                        WriteFloat(UE4 + Speed::GameGL, FastRunV5Value2);  // Game Time
-                        WriteFloat(UE4 + Speed::MoveGL, FastRunV5Value);   // Character
-                    }
-                } else if (s_fastRunV5WasOn && UE4 && s_origSpeedCaptured) {
-                    s_fastRunV5WasOn = false;
-                    WriteFloat(UE4 + Speed::GameGL, s_origGameGL);
-                    WriteFloat(UE4 + Speed::MoveGL, s_origMoveGL);
-                }
-                
-
-
-                /*
-                 if (FastRunV4)
-                {
-                    if (g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__Crouch || g_PlayerCharacter->PoseState == ESTEPoseState__CrouchSprint)
-                    {
-                        WriteFloat(UE4 + Speed::MoveGL, FastRunV4Value); // Character
-                    }
-                    else
-                    {
-                        WriteFloat(UE4 + Speed::MoveGL, 9.99999997e-7);
-                    }
-                }*/
-
-                if (FastRunV4)
-                {
-                    UCharacterMovementComponent *CharacterMovement = g_PlayerCharacter->CharacterMovement;
-                    if (CharacterMovement)
-                    {
-                        //CharacterMovement->GameModeOverride_SpeedScaleModifier = FastRunV4Value;
-                    }
-                }
-
-                static bool s_fastRunV3WasOn = false;
-                if (FastRunV3)
-                {
-                    s_fastRunV3WasOn = true;
-                    auto w = GetWorld();
-                    if (w && w->PersistentLevel && w->PersistentLevel->WorldSettings)
-                    {
-                        if (FlashFastRunV3 || FastRunV3Mode == 0)
-                            w->PersistentLevel->WorldSettings->MatineeTimeDilation = FastRunV3Value;
-                        else
-                            w->PersistentLevel->WorldSettings->MatineeTimeDilation = 1.0f;
-                    }
-
-                    if (FastRunV3Mode == 1)
-                    {
-                        if (g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__Crouch || g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__CrouchSprint)
-                            FlashFastRunV3 = true;
-                        else
-                            FlashFastRunV3 = false;
-                    }
-                }
-                else if (s_fastRunV3WasOn)
-                {
-                    s_fastRunV3WasOn = false;
-                    auto w = GetWorld();
-                    if (w && w->PersistentLevel && w->PersistentLevel->WorldSettings)
-                        w->PersistentLevel->WorldSettings->MatineeTimeDilation = 1.0f;
-                }
-                
-                static bool s_slowWasOn = false;
-                if (SlowMotion)
-                {
-                    s_slowWasOn = true;
-                    if (ManuelSlow || SlowMode == 0)
-                        g_PlayerCharacter->CustomTimeDilation = SlowMotionValue;
-                    else
-                        g_PlayerCharacter->CustomTimeDilation = 1.000f;
-                }
-                else if (s_slowWasOn)
-                {
-                    s_slowWasOn = false;
-                    g_PlayerCharacter->CustomTimeDilation = 1.000f;
-                }
-
-                 if (SlowMotion && SlowMode == 1)
-                {
-                    if (g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__Crouch || g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__CrouchSprint)
-                    {
-                        ManuelSlow = true;
-                    }
-                    else
-                    {
-                        ManuelSlow = false;
-                    }
-                }
-                
-
-                if (MyKill)
-                {
-                    g_PlayerController->RPC_GiveUpGame();
-                }
-
-            }
-        }
-
-        auto td = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count() - t1;
-        std::this_thread::sleep_for(std::chrono::milliseconds(std::max(std::min(0LL, SLEEP_TIME - td), SLEEP_TIME)));
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
     }
 }
-									
-									
+
 void *MessageThread(void *)
 {
     while (true)
@@ -2833,51 +2965,67 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
         }
     
 
-    if (g_PlayerCharacter && g_PlayerController && AimMode == 1 && pFunc->GetFullName().find("UpdateVolleyShootParameters") != string::npos)
+    if (!isObjectInvalid(g_PlayerCharacter) && !isObjectInvalid(g_PlayerController) && AimEnable && AimMode == 1 &&
+        pFunc->GetFullName().find("UpdateVolleyShootParameters") != string::npos)
     {
-
         auto params = (USTExtraShootWeaponComponent_UpdateVolleyShootParameters_Params *)pArgs;
-        if (AimEnable && AimMode == 1)
+        ASTExtraPlayerCharacter *Target = Tools::IsPtrValid(params) ? GetBestLineTarget() : nullptr;
+        FVector TargetAimPosition{};
+        bool hasTarget = false;
+
+        if (!isObjectInvalid(Target))
         {
-            ASTExtraPlayerCharacter *Target = GetBestLineTarget();
-            if (Target)
+            auto WeaponMgr = g_PlayerCharacter->WeaponManagerComponent;
+            auto CurrentWeaponReplicated = Tools::IsPtrValid(WeaponMgr) ? (ASTExtraShootWeapon *)WeaponMgr->CurrentWeaponReplicated : nullptr;
+            if (!isObjectInvalid(CurrentWeaponReplicated))
             {
-                FVector TargetAimPosition = Target->GetBonePos("Head", {});
-                TargetAimPosition.Z -= -MethodAimPostitionZ;
-
-                auto WeaponMgr = g_PlayerCharacter->WeaponManagerComponent;
-                auto CurrentWeaponReplicated = WeaponMgr ? (ASTExtraShootWeapon *)WeaponMgr->CurrentWeaponReplicated : nullptr;
-                if (CurrentWeaponReplicated && g_PlayerController->PlayerCameraManager)
-                {
-                    ASTExtraVehicleBase *CurrentVehicle = Target->CurrentVehicle;
-                    CurrentWeaponReplicated->ShootMode = EShootWeaponShootMode::SWST_TraceTarget;
-                    float BulletFireSpeed = CurrentWeaponReplicated->GetBulletFireSpeedFromEntity();
-                    if (BulletFireSpeed <= 0.f) BulletFireSpeed = 1.f;
-
-                    FVector CurrentPlayerVelocity = CurrentVehicle ? CurrentVehicle->ReplicatedMovement.LinearVelocity : Target->GetVelocity();
-
-                    float Distance = g_PlayerCharacter->GetDistanceTo(Target);
-                    auto TimeToTravel = Distance / BulletFireSpeed;
-
-                    TargetAimPosition = AddVectors(TargetAimPosition, MultiplyVectorFloat(CurrentPlayerVelocity, TimeToTravel));
-
-                    FVector fDir = SubtractVectors(g_PlayerController->PlayerCameraManager->CameraCache.POV.Location, TargetAimPosition);
-                    params->BulletRot = VectorToRotator(fDir);
-                }
+                CurrentWeaponReplicated->ShootMode = EShootWeaponShootMode::SWST_TraceTarget;
+                float BulletFireSpeed = CurrentWeaponReplicated->GetBulletFireSpeedFromEntity();
+                hasTarget = ComputeTargetAimPos(Target, BulletFireSpeed, TargetAimPosition);
+                if (hasTarget)
+                    params->TargetLoc = TargetAimPosition;
             }
         }
+
+        void *ret = oProcessEvent(pObj, pFunc, pArgs);
+        if (hasTarget)
+        {
+            FVector origin = params->StartLoc;
+            if (origin.X == 0.f && origin.Y == 0.f && origin.Z == 0.f && Tools::IsPtrValid(g_PlayerController->PlayerCameraManager))
+                origin = g_PlayerController->PlayerCameraManager->CameraCache.POV.Location;
+
+            FVector dir = TargetAimPosition - origin;
+            float len = std::sqrt(dir.X * dir.X + dir.Y * dir.Y + dir.Z * dir.Z);
+            if (len > 0.001f)
+            {
+                dir.X /= len;
+                dir.Y /= len;
+                dir.Z /= len;
+            }
+            params->BulletDir = dir;
+            params->BulletRot = MakeRotFromX(dir);
+
+            static long long s_lastAim1LogMs = 0;
+            long long nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            if (nowMs - s_lastAim1LogMs >= 1000)
+            {
+                s_lastAim1LogMs = nowMs;
+                __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "[Aim1] UpdateVolley locked dist=%.1fm", g_PlayerCharacter->GetDistanceTo(Target) / 100.f);
+            }
+        }
+        return ret;
     }
 
-    if (g_PlayerCharacter && g_PlayerController && ShowDamage && pFunc->GetFullName().find("ClientOnDamageToOther") != std::string::npos)
+    if (!isObjectInvalid(g_PlayerCharacter) && !isObjectInvalid(g_PlayerController) && ShowDamage &&
+        pFunc->GetFullName().find("ClientOnDamageToOther") != std::string::npos)
     {
-
         ASTExtraPlayerController *localController = (ASTExtraPlayerController *)pObj;
         auto Params = (ASTExtraPlayerController_ClientOnDamageToOther_Params *)pArgs;
-        if (Params)
+        if (!isObjectInvalid(localController) && Tools::IsPtrValid(Params))
         {
             auto damage = Params->_DamageToOther;
             auto HUD = (ASurviveHUD *)localController->MyHUD;
-            if (HUD)
+            if (!isObjectInvalid(HUD))
                 HUD->AddHitDamageNumberWithConfig(damage, g_PlayerCharacter, g_PlayerController, 0, 1, 1, 1);
         }
     }

@@ -55,6 +55,7 @@ bool IgnoreKnocked;
 bool IgnoreBot;
 bool SilentAimFix;
 bool MethodAimLine = false;
+bool TargetTrainingDummies = true;
 // Aim Value
 int MethodAimPostitionZ = 0.f;
 // Sgv
