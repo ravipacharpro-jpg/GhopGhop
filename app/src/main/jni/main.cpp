@@ -2370,7 +2370,7 @@ void *FeatureThread(void *)
                      if (CurrentVehicle)
                     { 
                          auto RootComponent = static_cast<UPrimitiveComponent *>(CurrentVehicle->K2_GetRootComponent());
-                                if (CurrentVehicle->bIsUsingHorn)
+                                if (RootComponent && CurrentVehicle->bIsUsingHorn)
                                 {
                                     RootComponent->SetAllPhysicsLinearVelocity({0, 0, FlyCarValue}, true);
                                 }
@@ -2422,11 +2422,13 @@ void *FeatureThread(void *)
             {
                    UExponentialHeightFogComponent *ExponentialHeightFogComp = (UExponentialHeightFogComponent *)UExponentialHeightFogComponent::StaticClass();
                    if (ExponentialHeightFogComp)
-                   ExponentialHeightFogComp->SetFogMaxOpacity(0.0f);
-                   ExponentialHeightFogComp->SetFogDensity(0.0f);
-                   ExponentialHeightFogComp->SetFogHeightFalloff(0.0f);
-                   ExponentialHeightFogComp->SetFogCutoffDistance(0.0f);
-                   ExponentialHeightFogComp->SetStartDistance(0.0f);
+                   {
+                       ExponentialHeightFogComp->SetFogMaxOpacity(0.0f);
+                       ExponentialHeightFogComp->SetFogDensity(0.0f);
+                       ExponentialHeightFogComp->SetFogHeightFalloff(0.0f);
+                       ExponentialHeightFogComp->SetFogCutoffDistance(0.0f);
+                       ExponentialHeightFogComp->SetStartDistance(0.0f);
+                   }
              }
 /*
                                     if (BlackSky)
@@ -2651,43 +2653,53 @@ void *FeatureThread(void *)
               }
 
 
+                static bool s_fastSwitchWasOn = false;
                 if (FastSwich)
                 {
+                    s_fastSwitchWasOn = true;
                     g_PlayerCharacter->SwitchWeaponSpeedScale = 200;
-                } else {
-                     g_PlayerCharacter->SwitchWeaponSpeedScale = 1;               
+                } else if (s_fastSwitchWasOn) {
+                    s_fastSwitchWasOn = false;
+                    g_PlayerCharacter->SwitchWeaponSpeedScale = 1;
                 }
                 
                 
-                if (FastRunV5)
+                static bool s_fastRunV5WasOn = false;
+                static float s_origGameGL = 0.f;
+                static float s_origMoveGL = 0.f;
+                static bool s_origSpeedCaptured = false;
+                if (FastRunV5 && UE4)
                 {
-                   if (FastRunV5Mode == 1)
-                   {
-                    if (g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__Crouch || g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__CrouchSprint)
+                    if (!s_origSpeedCaptured)
+                    {
+                        memcpy(&s_origGameGL, (const void *)(UE4 + Speed::GameGL), sizeof(float));
+                        memcpy(&s_origMoveGL, (const void *)(UE4 + Speed::MoveGL), sizeof(float));
+                        s_origSpeedCaptured = true;
+                    }
+                    s_fastRunV5WasOn = true;
+                    if (FastRunV5Mode == 1)
+                    {
+                        if (g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__Crouch || g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__CrouchSprint)
+                        {
+                            WriteFloat(UE4 + Speed::GameGL, FastRunV5Value2);  // Game Time
+                            WriteFloat(UE4 + Speed::MoveGL, FastRunV5Value);   // Character
+                        }
+                        else
+                        {
+                            WriteFloat(UE4 + Speed::GameGL, s_origGameGL);
+                            WriteFloat(UE4 + Speed::MoveGL, s_origMoveGL);
+                        }
+                    }
+                    else if (FastRunV5Mode == 0)
                     {
                         WriteFloat(UE4 + Speed::GameGL, FastRunV5Value2);  // Game Time
-                        WriteFloat(UE4 + Speed::MoveGL, FastRunV5Value); // Character
+                        WriteFloat(UE4 + Speed::MoveGL, FastRunV5Value);   // Character
                     }
-                    else
-                    {
-                        WriteFloat(UE4 + Speed::GameGL, 25.72529029846);
-                        WriteFloat(UE4 + Speed::MoveGL, 9.99999997e-7);
-                    }
-                 } 
-                 if (FastRunV5Mode == 0)
-                 {
-                         WriteFloat(UE4 + Speed::GameGL, FastRunV5Value2);  // Game Time
-                        WriteFloat(UE4 + Speed::MoveGL, FastRunV5Value); // Character
-                    }
-                    else
-                    {
-                        WriteFloat(UE4 + Speed::GameGL, 25.72529029846);
-                        WriteFloat(UE4 + Speed::MoveGL, 9.99999997e-7);
-                    }
-                } else {
-                        WriteFloat(UE4 + Speed::GameGL, 25.72529029846);
-                        WriteFloat(UE4 + Speed::MoveGL, 9.99999997e-7);
-                    }
+                } else if (s_fastRunV5WasOn && UE4 && s_origSpeedCaptured) {
+                    s_fastRunV5WasOn = false;
+                    WriteFloat(UE4 + Speed::GameGL, s_origGameGL);
+                    WriteFloat(UE4 + Speed::MoveGL, s_origMoveGL);
+                }
                 
 
 
@@ -2713,48 +2725,47 @@ void *FeatureThread(void *)
                     }
                 }
 
+                static bool s_fastRunV3WasOn = false;
                 if (FastRunV3)
                 {
-                    if (FlashFastRunV3 || FastRunV3Mode == 0)
-                {
-                  GetWorld()->PersistentLevel->WorldSettings->MatineeTimeDilation = FastRunV3Value;
-                }
-                else
-                {
-                  GetWorld()->PersistentLevel->WorldSettings->MatineeTimeDilation = 1.0f;
-                }
-                
+                    s_fastRunV3WasOn = true;
+                    auto w = GetWorld();
+                    if (w && w->PersistentLevel && w->PersistentLevel->WorldSettings)
+                    {
+                        if (FlashFastRunV3 || FastRunV3Mode == 0)
+                            w->PersistentLevel->WorldSettings->MatineeTimeDilation = FastRunV3Value;
+                        else
+                            w->PersistentLevel->WorldSettings->MatineeTimeDilation = 1.0f;
+                    }
 
-                if (FastRunV3 && FastRunV3Mode == 1)
-                {
-                    if (g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__Crouch || g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__CrouchSprint)
+                    if (FastRunV3Mode == 1)
                     {
-                        FlashFastRunV3 = true;
-                    }
-                    else
-                    {
-                        FlashFastRunV3 = false;
+                        if (g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__Crouch || g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__CrouchSprint)
+                            FlashFastRunV3 = true;
+                        else
+                            FlashFastRunV3 = false;
                     }
                 }
-                }        
-                  else
+                else if (s_fastRunV3WasOn)
                 {
-                  GetWorld()->PersistentLevel->WorldSettings->MatineeTimeDilation = 1.0f;
+                    s_fastRunV3WasOn = false;
+                    auto w = GetWorld();
+                    if (w && w->PersistentLevel && w->PersistentLevel->WorldSettings)
+                        w->PersistentLevel->WorldSettings->MatineeTimeDilation = 1.0f;
                 }
                 
+                static bool s_slowWasOn = false;
                 if (SlowMotion)
-              {
-                if (ManuelSlow || SlowMode == 0)
                 {
-                    g_PlayerCharacter->CustomTimeDilation = SlowMotionValue;
+                    s_slowWasOn = true;
+                    if (ManuelSlow || SlowMode == 0)
+                        g_PlayerCharacter->CustomTimeDilation = SlowMotionValue;
+                    else
+                        g_PlayerCharacter->CustomTimeDilation = 1.000f;
                 }
-                else
+                else if (s_slowWasOn)
                 {
-                    g_PlayerCharacter->CustomTimeDilation = 1.000f;
-                }
-              }              
-               else              
-                {
+                    s_slowWasOn = false;
                     g_PlayerCharacter->CustomTimeDilation = 1.000f;
                 }
 
