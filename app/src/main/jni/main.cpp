@@ -208,12 +208,18 @@ static bool ComputeTargetAimPos(ASTExtraPlayerCharacter *Target, float BulletFir
     OutPos = Target->GetBonePos("Head", {});
     if (!IsValidVector(OutPos) || (OutPos.X == 0.f && OutPos.Y == 0.f && OutPos.Z == 0.f))
     {
-        if (!Tools::IsPtrValid(Target->RootComponent))
-            return false;
-        OutPos = Target->K2_GetActorLocation();
-        OutPos.Z += 60.f;
+        if (AimMode == 2)
+            OutPos = Target->GetBonePos("neck_01", {});
+        if (!IsValidVector(OutPos) || (OutPos.X == 0.f && OutPos.Y == 0.f && OutPos.Z == 0.f))
+        {
+            if (!Tools::IsPtrValid(Target->RootComponent))
+                return false;
+            OutPos = Target->K2_GetActorLocation();
+            OutPos.Z += 60.f;
+        }
     }
-    OutPos.Z += (float)MethodAimPostitionZ;
+    // ONECORE BT uses +3.5f neck/head vertical adjustment alongside Z-Position slider
+    OutPos.Z += (float)MethodAimPostitionZ + ((AimMode == 2) ? 3.5f : 0.f);
     if (BulletFireSpeed <= 100.f)
         BulletFireSpeed = 88000.f;
 
@@ -223,7 +229,9 @@ static bool ComputeTargetAimPos(ASTExtraPlayerCharacter *Target, float BulletFir
         : Target->GetVelocity();
 
     float Distance = g_PlayerCharacter->GetDistanceTo(Target);
-    float TimeToTravel = Distance / BulletFireSpeed;
+    // ONECORE BT uses 0.9x early prediction for server sync; Silent Aim uses 1.0x
+    float leadScale = (AimMode == 2) ? 0.9f : 1.0f;
+    float TimeToTravel = (Distance / BulletFireSpeed) * leadScale;
     OutPos = AddVectors(OutPos, MultiplyVectorFloat(CurrentPlayerVelocity, TimeToTravel));
     return true;
 }
@@ -316,11 +324,23 @@ ASTExtraPlayerCharacter *GetBestLineTarget()
             float len = std::sqrt(toEnemy.X * toEnemy.X + toEnemy.Y * toEnemy.Y + toEnemy.Z * toEnemy.Z);
             if (len <= 1.f)
                 continue;
-            float dot = (toEnemy.X * camFwd.X + toEnemy.Y * camFwd.Y + toEnemy.Z * camFwd.Z) / len;
+            float proj = toEnemy.X * camFwd.X + toEnemy.Y * camFwd.Y + toEnemy.Z * camFwd.Z;
+            float dot = proj / len;
             // Require target within ~49 deg half-angle in front of camera when 360 Bullet is OFF
             if (dot < 0.65f)
                 continue;
-            candidateScore = (1.0f - dot) * 50000.f + distance;
+            if (AimMode == 2)
+            {
+                // ONECORE BT: score by perpendicular distance from camera forward ray
+                float perpX = toEnemy.X - proj * camFwd.X;
+                float perpY = toEnemy.Y - proj * camFwd.Y;
+                float perpZ = toEnemy.Z - proj * camFwd.Z;
+                candidateScore = std::sqrt(perpX * perpX + perpY * perpY + perpZ * perpZ);
+            }
+            else
+            {
+                candidateScore = (1.0f - dot) * 50000.f + distance;
+            }
         }
 
         FVector candidateOffset{0.f, 0.f, 0.f};
@@ -399,7 +419,44 @@ void hShootBulletInner_Impl(USTExtraShootWeaponComponent *ShootComponent, FVecto
 
     if (!isObjectInvalid(g_PlayerController) && !isObjectInvalid(g_PlayerCharacter) && Tools::IsPtrValid(ShootComponent))
     {
-        if (AimEnable && (AimMode == 1 || AimMode == 2 || AimMode == 3))
+        // Move PartHitComponent 360 collision angle bypass onto GameThread (safe against GC/races)
+    static UPartHitComponent *s_cachedPartHitComp = nullptr;
+    static std::vector<float> s_origHitAngles;
+    static bool s_bypassFovWasOn = false;
+    if (!isObjectInvalid(g_PlayerCharacter->PartHitComponent))
+    {
+        auto &angles = g_PlayerCharacter->PartHitComponent->ConfigCollisionDistSqAngles;
+        if (s_cachedPartHitComp != g_PlayerCharacter->PartHitComponent)
+        {
+            s_cachedPartHitComp = g_PlayerCharacter->PartHitComponent;
+            s_origHitAngles.clear();
+            if (angles.Num() > 0 && Tools::IsPtrValid(&angles[0]))
+            {
+                for (int j = 0; j < angles.Num(); j++)
+                    s_origHitAngles.push_back(angles[j].Angle);
+            }
+        }
+        if (BypassFovLimit)
+        {
+            s_bypassFovWasOn = true;
+            if (angles.Num() > 0 && Tools::IsPtrValid(&angles[0]))
+            {
+                for (int j = 0; j < angles.Num(); j++)
+                    angles[j].Angle = 180.0f;
+            }
+        }
+        else if (s_bypassFovWasOn)
+        {
+            s_bypassFovWasOn = false;
+            if (angles.Num() > 0 && Tools::IsPtrValid(&angles[0]))
+            {
+                for (int j = 0; j < angles.Num() && j < (int)s_origHitAngles.size(); j++)
+                    angles[j].Angle = s_origHitAngles[j];
+            }
+        }
+    }
+
+    if ((AimEnable && (AimMode == 1 || AimMode == 2 || AimMode == 3)) || FixFakeDamage)
         {
             ASTExtraPlayerCharacter *Target = GetBestLineTarget();
             if (!isObjectInvalid(Target))
@@ -413,12 +470,20 @@ void hShootBulletInner_Impl(USTExtraShootWeaponComponent *ShootComponent, FVecto
                     if (ComputeTargetAimPos(Target, BulletFireSpeed, TargetAimPosition))
                     {
                         // Keep BulletStart at weapon muzzle & leave CameraCache untouched to avoid server ShootPoint termination
-                        FVector ShootDirection = TargetAimPosition - BulletStart;
-                        float shootLenSq = ShootDirection.X * ShootDirection.X + ShootDirection.Y * ShootDirection.Y + ShootDirection.Z * ShootDirection.Z;
-                        if (shootLenSq > 0.0001f)
+                        bool allowShotLock = true;
+                        if (FixFakeDamage && !VisCheck && !AutoSilentGodView)
                         {
-                            FRotator RotDirection = MakeRotFromX(ShootDirection);
-                            BulletRotations = RotDirection;
+                            allowShotLock = g_PlayerController->LineOfSightTo(Target, BulletStart, true);
+                        }
+                        if (allowShotLock)
+                        {
+                            FVector ShootDirection = TargetAimPosition - BulletStart;
+                            float shootLenSq = ShootDirection.X * ShootDirection.X + ShootDirection.Y * ShootDirection.Y + ShootDirection.Z * ShootDirection.Z;
+                            if (shootLenSq > 0.0001f)
+                            {
+                                FRotator RotDirection = MakeRotFromX(ShootDirection);
+                                BulletRotations = RotDirection;
+                            }
                         }
 
                         static long long s_lastAim23LogMs = 0;
@@ -459,9 +524,20 @@ void hUpdateVolley(USTExtraShootWeaponComponent *ShootComponent, const FVector &
                     float BulletFireSpeed = CurrentWeaponReplicated->GetBulletFireSpeedFromEntity();
                     if (ComputeTargetAimPos(Target, BulletFireSpeed, targetAimPos))
                     {
-                        patchedTarget = targetAimPos;
-                        hasTarget = true;
-                        lockedDistM = g_PlayerCharacter->GetDistanceTo(Target) / 100.f;
+                        bool allowShotLock = true;
+                        if (FixFakeDamage && !VisCheck && !AutoSilentGodView)
+                        {
+                            FVector losOrigin = Tools::IsPtrValid(StartLoc) ? *StartLoc : FVector{};
+                            if (losOrigin.X == 0.f && losOrigin.Y == 0.f && losOrigin.Z == 0.f && Tools::IsPtrValid(g_PlayerController->PlayerCameraManager))
+                                losOrigin = g_PlayerController->PlayerCameraManager->CameraCache.POV.Location;
+                            allowShotLock = g_PlayerController->LineOfSightTo(Target, losOrigin, true);
+                        }
+                        if (allowShotLock)
+                        {
+                            patchedTarget = targetAimPos;
+                            hasTarget = true;
+                            lockedDistM = g_PlayerCharacter->GetDistanceTo(Target) / 100.f;
+                        }
                     }
                 }
             }
@@ -1501,7 +1577,7 @@ ImGui::EndChild();
                                 ImGui::Text(OBFUSCATE(" Press Tab on slider for custom value"));
                                 ImGui::Separator();
 
-                                const char *AimModeCombo[] = {oxorany(" Off"), oxorany(" Silent Aim (Rank)"), oxorany(" Bullet Tracking"), oxorany(" Silent Aim v3 :D")};
+                                const char *AimModeCombo[] = {oxorany(" Off"), oxorany(" Silent Aim (Rank)"), oxorany(" Bullet Tracking"), oxorany(" Silent Aim v3")};
                                 ImGui::Combo(OBFUSCATE(" Aimbot Engine"), &AimMode, AimModeCombo, IM_ARRAYSIZE(AimModeCombo));
                                 ImGui::Separator();
 
@@ -2313,7 +2389,44 @@ void RunMemoryFeatures()
     static long long s_lastSlowScanMs = 0;
     long long nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 
-    if (AimEnable && (AimMode == 1 || AimMode == 2 || AimMode == 3))
+    // Move PartHitComponent 360 collision angle bypass onto GameThread (safe against GC/races)
+    static UPartHitComponent *s_cachedPartHitComp = nullptr;
+    static std::vector<float> s_origHitAngles;
+    static bool s_bypassFovWasOn = false;
+    if (!isObjectInvalid(g_PlayerCharacter->PartHitComponent))
+    {
+        auto &angles = g_PlayerCharacter->PartHitComponent->ConfigCollisionDistSqAngles;
+        if (s_cachedPartHitComp != g_PlayerCharacter->PartHitComponent)
+        {
+            s_cachedPartHitComp = g_PlayerCharacter->PartHitComponent;
+            s_origHitAngles.clear();
+            if (angles.Num() > 0 && Tools::IsPtrValid(&angles[0]))
+            {
+                for (int j = 0; j < angles.Num(); j++)
+                    s_origHitAngles.push_back(angles[j].Angle);
+            }
+        }
+        if (BypassFovLimit)
+        {
+            s_bypassFovWasOn = true;
+            if (angles.Num() > 0 && Tools::IsPtrValid(&angles[0]))
+            {
+                for (int j = 0; j < angles.Num(); j++)
+                    angles[j].Angle = 180.0f;
+            }
+        }
+        else if (s_bypassFovWasOn)
+        {
+            s_bypassFovWasOn = false;
+            if (angles.Num() > 0 && Tools::IsPtrValid(&angles[0]))
+            {
+                for (int j = 0; j < angles.Num() && j < (int)s_origHitAngles.size(); j++)
+                    angles[j].Angle = s_origHitAngles[j];
+            }
+        }
+    }
+
+    if ((AimEnable && (AimMode == 1 || AimMode == 2 || AimMode == 3)) || FixFakeDamage)
     {
         auto WeaponManagerComponent = g_PlayerCharacter->WeaponManagerComponent;
         if (Tools::IsPtrValid(WeaponManagerComponent))
@@ -2421,14 +2534,12 @@ void RunMemoryFeatures()
     static float s_origAccVRecoil = 1.f;
     static float s_origAccHRecoil = 1.f;
     static float s_origAccRecovery = 1.f;
-    static float s_origBulletTrackDistanceFix = 0.f;
     static bool s_noRecoilWasOn = false;
     static bool s_noSpreadWasOn = false;
     static bool s_crossWasOn = false;
     static bool s_fastShootWasOn = false;
     static bool s_fastScopeWasOn = false;
     static bool s_instantHitWasOn = false;
-    static bool s_fixFakeDamageWasOn = false;
 
     auto WeaponManagerComponent = g_PlayerCharacter->WeaponManagerComponent;
     if (Tools::IsPtrValid(WeaponManagerComponent))
@@ -2475,19 +2586,9 @@ void RunMemoryFeatures()
                         s_origAccVRecoil = ShootWeaponEntityComp->AccessoriesVRecoilFactor;
                         s_origAccHRecoil = ShootWeaponEntityComp->AccessoriesHRecoilFactor;
                         s_origAccRecovery = ShootWeaponEntityComp->AccessoriesRecoveryFactor;
-                        s_origBulletTrackDistanceFix = ShootWeaponEntityComp->BulletTrackDistanceFix;
                     }
-
-                    if (FixFakeDamage)
-                    {
-                        s_fixFakeDamageWasOn = true;
-                        ShootWeaponEntityComp->BulletTrackDistanceFix = 1000.f;
-                    }
-                    else if (s_fixFakeDamageWasOn)
-                    {
-                        s_fixFakeDamageWasOn = false;
-                        ShootWeaponEntityComp->BulletTrackDistanceFix = s_origBulletTrackDistanceFix;
-                    }
+                    // Do not mutate ShootWeaponEntityComp->BulletTrackDistanceFix (triggers server "Stop Session, reason:7").
+                    // FixFakeDamage is safely enforced via VerifyConfig + pre-shot LineOfSightTo validation.
 
                     if (NoRecoil)
                     {
@@ -3088,9 +3189,24 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
             {
                 CurrentWeaponReplicated->ShootMode = EShootWeaponShootMode::SWST_TraceTarget;
                 float BulletFireSpeed = CurrentWeaponReplicated->GetBulletFireSpeedFromEntity();
-                hasTarget = ComputeTargetAimPos(Target, BulletFireSpeed, TargetAimPosition);
-                if (hasTarget)
-                    params->TargetLoc = TargetAimPosition;
+                FVector candidatePos{};
+                if (ComputeTargetAimPos(Target, BulletFireSpeed, candidatePos))
+                {
+                    bool allowShotLock = true;
+                    if (FixFakeDamage && !VisCheck && !AutoSilentGodView)
+                    {
+                        FVector losOrigin = params->StartLoc;
+                        if (losOrigin.X == 0.f && losOrigin.Y == 0.f && losOrigin.Z == 0.f && Tools::IsPtrValid(g_PlayerController->PlayerCameraManager))
+                            losOrigin = g_PlayerController->PlayerCameraManager->CameraCache.POV.Location;
+                        allowShotLock = g_PlayerController->LineOfSightTo(Target, losOrigin, true);
+                    }
+                    if (allowShotLock)
+                    {
+                        TargetAimPosition = candidatePos;
+                        hasTarget = true;
+                        params->TargetLoc = TargetAimPosition;
+                    }
+                }
             }
         }
 

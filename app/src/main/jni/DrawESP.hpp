@@ -174,42 +174,6 @@ if (CheckAccess && CheckAccess2 == 1)
 			{
 				g_PlayerController = localController;
 				g_PlayerCharacter = localPlayer;
-			
-			static UPartHitComponent *s_cachedPartHitComp = nullptr;
-			static std::vector<float> s_origHitAngles;
-			static bool s_bypassFovWasOn = false;
-			if (!isObjectInvalid(localPlayer->PartHitComponent))
-			{
-				auto &angles = localPlayer->PartHitComponent->ConfigCollisionDistSqAngles;
-				if (s_cachedPartHitComp != localPlayer->PartHitComponent)
-				{
-					s_cachedPartHitComp = localPlayer->PartHitComponent;
-					s_origHitAngles.clear();
-					if (angles.Num() > 0 && Tools::IsPtrValid(&angles[0]))
-					{
-						for (int j = 0; j < angles.Num(); j++)
-							s_origHitAngles.push_back(angles[j].Angle);
-					}
-				}
-				if (BypassFovLimit)
-				{
-					s_bypassFovWasOn = true;
-					if (angles.Num() > 0 && Tools::IsPtrValid(&angles[0]))
-					{
-						for (int j = 0; j < angles.Num(); j++)
-							angles[j].Angle = 180.0f;
-					}
-				}
-				else if (s_bypassFovWasOn)
-				{
-					s_bypassFovWasOn = false;
-					if (angles.Num() > 0 && Tools::IsPtrValid(&angles[0]))
-					{
-						for (int j = 0; j < angles.Num() && j < (int)s_origHitAngles.size(); j++)
-							angles[j].Angle = s_origHitAngles[j];
-					}
-				}
-			}
                 
 					
 						
