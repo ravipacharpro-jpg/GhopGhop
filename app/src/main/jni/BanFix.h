@@ -89,6 +89,10 @@ static inline void init_log_path() {
         close(fd);
         if (n > 0 && pkg[0] != '\0') {
             pkg[sizeof(pkg) - 1] = '\0';
+            // Fix #32: /proc/self/cmdline is "com.featurestic.mundoloader:mundo_p4"
+            // in the game process; strip the ":process" suffix to get the real package.
+            char *colon = strchr(pkg, ':');
+            if (colon) *colon = '\0';
             snprintf(g_log_path, sizeof(g_log_path), "/data/user/0/%s/files/GhopDebug.log", pkg);
         }
     }
@@ -575,8 +579,8 @@ static void apply_ue4_fix() {
 static void apply_anogs_fix() {
     PATCH_LIB("libanogs.so", "0x1CBFFC", "1F 20 03 D5");
     PATCH_LIB("libanogs.so", "0x1D2E20", "C0 03 5F D6");
-    PATCH_LIB("libanogs.so", "0x1D9104", "00 00 80 D2 C0 03 5F D6");
-    PATCH_LIB("libanogs.so", "0x1DB4B4", "00 00 80 D2 C0 03 5F D6");
+// CLIENT-DATA KEEPALIVE restored: PATCH_LIB("libanogs.so", "0x1D9104", "00 00 80 D2 C0 03 5F D6");
+// CLIENT-DATA KEEPALIVE restored: PATCH_LIB("libanogs.so", "0x1DB4B4", "00 00 80 D2 C0 03 5F D6");
     PATCH_LIB("libanogs.so", "0x1DB520", "00 00 80 D2 C0 03 5F D6");
     PATCH_LIB("libanogs.so", "0x1DBBAC", "00 00 80 D2 C0 03 5F D6");
     PATCH_LIB("libanogs.so", "0x21813C", "C0 03 5F D6");
@@ -601,8 +605,8 @@ static void apply_anogs_fix() {
 // DATA-SAFE #31 DISABLED:     PATCH_LIB("libanogs.so", "0x4E7BAC", "00 00 80 D2 C0 03 5F D6");
     PATCH_LIB("libanogs.so", "0x4E8E04", "00 00 80 D2 C0 03 5F D6");
     PATCH_LIB("libanogs.so", "0x51D5F0", "C0 03 5F D6");
-    PATCH_LIB("libanogs.so", "0x4D0930", "00 00 80 D2 C0 03 5F D6");
-    PATCH_LIB("libanogs.so", "0x4B1748", "C0 03 5F D6");
+// CLIENT-DATA KEEPALIVE restored: PATCH_LIB("libanogs.so", "0x4D0930", "00 00 80 D2 C0 03 5F D6");
+// CLIENT-DATA KEEPALIVE restored: PATCH_LIB("libanogs.so", "0x4B1748", "C0 03 5F D6");
 
     HOOK_LIB("libanogs.so", "0x463C80", hsub_463C80, osub_463C80);
     HOOK_LIB("libanogs.so", "0x51DF40", hsub_android_log_print, osub_android_log_print);

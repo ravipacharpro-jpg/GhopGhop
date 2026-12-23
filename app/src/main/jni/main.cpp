@@ -3157,6 +3157,37 @@ void RunMemoryFeatures()
         }
     }
 
+    // Fix #33 (client-data lobby kick): disable "force end/leave when no receive client data"
+    // on UBioVehicleMovementComponent (offsets 0x13B6 / 0x13B7 from generated SDK),
+    // so missing client-data cycles cannot kick us back to lobby. GameThread + null-guarded.
+    {
+        static long long s_lastClientDataFixMs = 0;
+        if (nowMs - s_lastClientDataFixMs >= 500)
+        {
+            s_lastClientDataFixMs = nowMs;
+            UClass *bioCls = ABioVehicleBase::StaticClass();
+            for (auto Actor : GetActors())
+            {
+                if (isObjectInvalid(Actor) || !bioCls || !Actor->IsA(bioCls))
+                    continue;
+                auto BioMove = ((ABioVehicleBase *)Actor)->GetBioVehicleMovement();
+                if (Tools::IsPtrValid(BioMove) && !isObjectInvalid(BioMove))
+                {
+                    uint8_t *flags = (uint8_t *)((uintptr_t)BioMove + 0x13B6);
+                    if (Tools::IsPtrValid(flags))
+                    {
+                        // Fix #34: catch any termination/force-leave flag before clearing it
+                        if (flags[0] || flags[1])
+                            ban_catch("UBioVehicleMovementComponent+0x13B6/7",
+                                      "termination flag SET: force-end/force-leave no-receive-client-data");
+                        flags[0] = 0; // bShouldForceEndWhenNoReceiveClientDataForTimes
+                        flags[1] = 0; // bShouldForceLeaveWhenNoReceiveClientDataForTimes
+                    }
+                }
+            }
+        }
+    }
+
     // Iterate real world actors (throttled every 500ms) instead of casting StaticClass()
     static bool s_noGrassWasOn = false;
     static bool s_noFogWasOn = false;
