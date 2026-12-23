@@ -195,9 +195,10 @@ public:
 };
 FPSCounter fps;
 
-// Original shoot hook targets (inline + per-weapon vtable fallback for BGMI 4.7.0)
+// Original shoot hook targets (inline + per-weapon vtable fallback + UpdateVolley native hook for BGMI 4.7.0)
 void (*oShootBulletInner)(USTExtraShootWeaponComponent *ShootComponent, FVector BulletStart, FRotator BulletRotations, ASTExtraShootWeapon *Weapons, int Unknown) = nullptr;
 void (*oShootBulletInner_VTable)(USTExtraShootWeaponComponent *ShootComponent, FVector BulletStart, FRotator BulletRotations, ASTExtraShootWeapon *Weapons, int Unknown) = nullptr;
+void (*oUpdateVolley)(USTExtraShootWeaponComponent *ShootComponent, const FVector &TargetLoc, FVector *StartLoc, FRotator *BulletRot, FVector *BulletDir) = nullptr;
 
 // Helper: calculate aim position (head + Z offset + velocity lead) for target
 static bool ComputeTargetAimPos(ASTExtraPlayerCharacter *Target, float BulletFireSpeed, FVector &OutPos)
@@ -357,7 +358,7 @@ void hShootBulletInner_Impl(USTExtraShootWeaponComponent *ShootComponent, FVecto
 
     if (!isObjectInvalid(g_PlayerController) && !isObjectInvalid(g_PlayerCharacter) && Tools::IsPtrValid(ShootComponent))
     {
-        if (AimEnable && (AimMode == 2 || AimMode == 3))
+        if (AimEnable && (AimMode == 1 || AimMode == 2 || AimMode == 3))
         {
             ASTExtraPlayerCharacter *Target = GetBestLineTarget();
             if (!isObjectInvalid(Target))
@@ -370,31 +371,17 @@ void hShootBulletInner_Impl(USTExtraShootWeaponComponent *ShootComponent, FVecto
                     FVector TargetAimPosition{};
                     if (ComputeTargetAimPos(Target, BulletFireSpeed, TargetAimPosition))
                     {
+                        // Keep BulletStart at weapon muzzle & leave CameraCache untouched to avoid server ShootPoint termination
                         FVector ShootDirection = TargetAimPosition - BulletStart;
                         FRotator RotDirection = MakeRotFromX(ShootDirection);
                         BulletRotations = RotDirection;
-                        if (AimMode == 2)
-                        {
-                            BulletStart = TargetAimPosition;
-                        }
-                        else if (AimMode == 3)
-                        {
-                            BulletStart = TargetAimPosition;
-                            auto PlayerCameraManage = g_PlayerController->PlayerCameraManager;
-                            if (!isObjectInvalid(PlayerCameraManage))
-                            {
-                                FVector currViewAngle = PlayerCameraManage->CameraCache.POV.Location;
-                                FRotator aimRotation = ToRotator1(currViewAngle, TargetAimPosition);
-                                PlayerCameraManage->CameraCache.POV.Rotation = aimRotation;
-                            }
-                        }
 
                         static long long s_lastAim23LogMs = 0;
                         long long nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
                         if (nowMs - s_lastAim23LogMs >= 1000)
                         {
                             s_lastAim23LogMs = nowMs;
-                            __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "[Aim%d] ShootBulletInner locked dist=%.1fm", AimMode, g_PlayerCharacter->GetDistanceTo(Target) / 100.f);
+                            __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "[Aim%d] ShootBulletInner rot-locked dist=%.1fm", AimMode, g_PlayerCharacter->GetDistanceTo(Target) / 100.f);
                         }
                     }
                 }
@@ -404,6 +391,68 @@ void hShootBulletInner_Impl(USTExtraShootWeaponComponent *ShootComponent, FVecto
 
     origFn(ShootComponent, BulletStart, BulletRotations, Weapons, Unknown);
     s_inShootHook = false;
+}
+
+void hUpdateVolley(USTExtraShootWeaponComponent *ShootComponent, const FVector &TargetLoc, FVector *StartLoc, FRotator *BulletRot, FVector *BulletDir)
+{
+    FVector patchedTarget = TargetLoc;
+    bool hasTarget = false;
+    FVector targetAimPos{};
+    float lockedDistM = 0.f;
+
+    if (!isObjectInvalid(g_PlayerController) && !isObjectInvalid(g_PlayerCharacter) && Tools::IsPtrValid(ShootComponent))
+    {
+        if (AimEnable && AimMode == 1)
+        {
+            ASTExtraPlayerCharacter *Target = GetBestLineTarget();
+            if (!isObjectInvalid(Target))
+            {
+                auto WeaponMgr = g_PlayerCharacter->WeaponManagerComponent;
+                auto CurrentWeaponReplicated = Tools::IsPtrValid(WeaponMgr) ? (ASTExtraShootWeapon *)WeaponMgr->CurrentWeaponReplicated : nullptr;
+                if (!isObjectInvalid(CurrentWeaponReplicated))
+                {
+                    float BulletFireSpeed = CurrentWeaponReplicated->GetBulletFireSpeedFromEntity();
+                    if (ComputeTargetAimPos(Target, BulletFireSpeed, targetAimPos))
+                    {
+                        patchedTarget = targetAimPos;
+                        hasTarget = true;
+                        lockedDistM = g_PlayerCharacter->GetDistanceTo(Target) / 100.f;
+                    }
+                }
+            }
+        }
+    }
+
+    if (oUpdateVolley)
+        oUpdateVolley(ShootComponent, patchedTarget, StartLoc, BulletRot, BulletDir);
+
+    if (hasTarget && Tools::IsPtrValid(BulletRot) && Tools::IsPtrValid(BulletDir))
+    {
+        FVector origin{};
+        if (Tools::IsPtrValid(StartLoc))
+            origin = *StartLoc;
+        if (origin.X == 0.f && origin.Y == 0.f && origin.Z == 0.f && Tools::IsPtrValid(g_PlayerController->PlayerCameraManager))
+            origin = g_PlayerController->PlayerCameraManager->CameraCache.POV.Location;
+
+        FVector dir = targetAimPos - origin;
+        float len = std::sqrt(dir.X * dir.X + dir.Y * dir.Y + dir.Z * dir.Z);
+        if (len > 0.001f)
+        {
+            dir.X /= len;
+            dir.Y /= len;
+            dir.Z /= len;
+            *BulletDir = dir;
+            *BulletRot = MakeRotFromX(dir);
+
+            static long long s_lastNativeAim1LogMs = 0;
+            long long nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            if (nowMs - s_lastNativeAim1LogMs >= 1000)
+            {
+                s_lastNativeAim1LogMs = nowMs;
+                __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "[Aim1] Native UpdateVolley locked dist=%.1fm", lockedDistM);
+            }
+        }
+    }
 }
 
 void hShootBulletInner(USTExtraShootWeaponComponent *ShootComponent, FVector BulletStart, FRotator BulletRotations, ASTExtraShootWeapon *Weapons, int Unknown)
@@ -2217,7 +2266,7 @@ void RunMemoryFeatures()
     static long long s_lastSlowScanMs = 0;
     long long nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 
-    if (AimEnable && (AimMode == 2 || AimMode == 3))
+    if (AimEnable && (AimMode == 1 || AimMode == 2 || AimMode == 3))
     {
         auto WeaponManagerComponent = g_PlayerCharacter->WeaponManagerComponent;
         if (Tools::IsPtrValid(WeaponManagerComponent))
@@ -3073,7 +3122,8 @@ void *main_thread(void *) {
     Tools::Hook((void *)eglSwapFunc, (void *)_eglSwapBuffers, (void **)&orig_eglSwapBuffers);
     }
     
-    Tools::Hook((void *)(UE4 + ProcessEvent_Offset), (void *)hkProcessEvent, (void **)&oProcessEvent);    
+    Tools::Hook((void *)(UE4 + ProcessEvent_Offset), (void *)hkProcessEvent, (void **)&oProcessEvent);
+    Tools::Hook((void *)(UE4 + UpdateVolley), (void *)hUpdateVolley, (void **)&oUpdateVolley);
 	Tools::Hook((void *)(UE4 + ShootBulletInner_Offset), (void *)hShootBulletInner, (void **)&oShootBulletInner);    
 	Tools::Hook((void *)(UE4 + GetMuzzleTransform_Offset), (void *)GetMuzzleTransform, (void **)&O_GetMuzzleTransform);    
     GhopCrash::install();
