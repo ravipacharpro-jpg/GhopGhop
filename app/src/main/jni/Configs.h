@@ -463,7 +463,7 @@ void LoadConfig()
     FppViewValue = ini.GetDoubleValue("Memory", "Fpp View Value", 103);
     FastShootValue = ini.GetDoubleValue("Memory", "Fast Shoot Value", 35);
     FastCarValue = ini.GetDoubleValue("Memory", "Fast Car Value", 1800);
-    ScopeFovValue = ini.GetDoubleValue("Memory", "Scope Fov Value", 40);
+    ScopeFovValue = ini.GetDoubleValue("Memory", "Scope Fov Value", 95);
     WeaponSizeValue = ini.GetDoubleValue("Memory", "Weapon Size Value", 1.000f);
     PlayerSizeValue = ini.GetDoubleValue("Memory", "Player Size Value", 1.000f);
     FlyPlayerValue = ini.GetDoubleValue("Memory", "Fly Player Value", -0.500f);
@@ -579,7 +579,7 @@ void UnloadConfig()
     FastRunValue = 1.500f;
     FastShootValue = 35;
     FppViewValue = 103;
-    ScopeFovValue = 40;
+    ScopeFovValue = 95;
     FastCarValue = 1800;
     WeaponSizeValue = 1.000f;
     SpinPlayerValue = 25;

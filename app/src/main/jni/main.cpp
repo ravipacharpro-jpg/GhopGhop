@@ -1922,9 +1922,13 @@ ImGui::EndChild();
                             {
                                 if (ImGui::TreeNode(OBFUSCATE("Scope FOV")))
                                 {
-                                    ImGui::Text(OBFUSCATE("Zoom / Size:"));
+                                    ImGui::Text(OBFUSCATE("Wide View (Small Scope):"));
+                                    ImGui::SliderInt(OBFUSCATE("##scopefov"), &ScopeFovValue, 15, 140, "%d deg");
+                                    if (ImGui::Button(OBFUSCATE("Small 95"), ImVec2(95, 24)))
+                                        ScopeFovValue = 95;
                                     ImGui::SameLine();
-                                    ImGui::SliderInt(OBFUSCATE("##scopefov"), &ScopeFovValue, 5, 110, "%d deg");
+                                    if (ImGui::Button(OBFUSCATE("Wide 120"), ImVec2(95, 24)))
+                                        ScopeFovValue = 120;
                                     ImGui::TreePop();
                                 }
                             }
@@ -3587,22 +3591,70 @@ void RunMemoryFeatures()
 
     static bool s_scopeFovWasOn = false;
     static float s_origScopeFov = 70.0f;
+    static float s_origCharScopeFov = 70.0f;
+    static float s_origFarAimFov = 70.0f;
+    static float s_origMidAimFov = 70.0f;
+    static float s_origCamMgrFov = 80.0f;
+    static float s_origFppScopeMin = 5.0f;
+    static float s_origFppScopeMax = 75.0f;
+    static float s_origFppMinScope = 5.0f;
+    static bool  s_scopeDefaultsCaptured = false;
+    static ASTExtraPlayerCharacter *s_lastScopeChar = nullptr;
     static UCameraComponent *s_lastScopeCam = nullptr;
+
     UCameraComponent *ScopeCameraComp = g_PlayerCharacter->ScopeCameraComp;
-    if (Tools::IsPtrValid(ScopeCameraComp) && s_lastScopeCam != ScopeCameraComp)
+    UBaseFPPComponent *FppComp = g_PlayerCharacter->FPPComp;
+    APlayerCameraManager *CamMgr = g_PlayerController->PlayerCameraManager;
+
+    if (s_lastScopeChar != g_PlayerCharacter || (Tools::IsPtrValid(ScopeCameraComp) && s_lastScopeCam != ScopeCameraComp))
     {
+        s_lastScopeChar = g_PlayerCharacter;
         s_lastScopeCam = ScopeCameraComp;
-        FMinimalViewInfo scopeView{};
-        ScopeCameraComp->GetCameraView(0.0f, &scopeView);
-        if (scopeView.FOV > 1.0f)
-            s_origScopeFov = scopeView.FOV;
+        s_scopeFovWasOn = false;
+        s_scopeDefaultsCaptured = false;
     }
+    if (!s_scopeDefaultsCaptured)
+    {
+        s_scopeDefaultsCaptured = true;
+        if (Tools::IsPtrValid(ScopeCameraComp))
+        {
+            FMinimalViewInfo scopeView{};
+            ScopeCameraComp->GetCameraView(0.0f, &scopeView);
+            if (scopeView.FOV > 1.0f)
+                s_origScopeFov = scopeView.FOV;
+        }
+        if (g_PlayerCharacter->ScopeFov > 5.0f) s_origCharScopeFov = g_PlayerCharacter->ScopeFov;
+        if (g_PlayerCharacter->FarDistanceAimFOV > 5.0f) s_origFarAimFov = g_PlayerCharacter->FarDistanceAimFOV;
+        if (g_PlayerCharacter->MiddleDistanceAimFOV > 5.0f) s_origMidAimFov = g_PlayerCharacter->MiddleDistanceAimFOV;
+        if (Tools::IsPtrValid(CamMgr) && CamMgr->DefaultFOV > 5.0f) s_origCamMgrFov = CamMgr->DefaultFOV;
+        if (Tools::IsPtrValid(FppComp))
+        {
+            if (FppComp->ScopeFovMin > 0.5f) s_origFppScopeMin = FppComp->ScopeFovMin;
+            if (FppComp->ScopeFovMax > 5.0f) s_origFppScopeMax = FppComp->ScopeFovMax;
+            if (FppComp->MinScopeFov > 0.5f) s_origFppMinScope = FppComp->MinScopeFov;
+        }
+    }
+
     if (ScopeFov && g_PlayerCharacter->bIsGunADS)
     {
         s_scopeFovWasOn = true;
-        float targetFov = (float)std::max(5, std::min(110, ScopeFovValue));
+        float targetFov = (float)std::max(15, std::min(140, ScopeFovValue));
+        if (Tools::IsPtrValid(FppComp))
+        {
+            FppComp->ScopeFovMin = targetFov;
+            FppComp->ScopeFovMax = targetFov;
+            FppComp->MinScopeFov = targetFov;
+        }
+        g_PlayerCharacter->ScopeFov = targetFov;
+        g_PlayerCharacter->CurrentCameraFOV = targetFov;
+        g_PlayerCharacter->FarDistanceAimFOV = targetFov;
+        g_PlayerCharacter->MiddleDistanceAimFOV = targetFov;
+        if (Tools::IsPtrValid(CamMgr))
+            CamMgr->DefaultFOV = targetFov;
         if (Tools::IsPtrValid(ScopeCameraComp))
             ScopeCameraComp->SetFieldOfView(targetFov);
+        if (Tools::IsPtrValid(g_PlayerCharacter->CurrentActiveCameraCache))
+            g_PlayerCharacter->CurrentActiveCameraCache->SetFieldOfView(targetFov);
         if (Tools::IsPtrValid(ThirdPersonCam))
             ThirdPersonCam->SetFieldOfView(targetFov);
         if (Tools::IsPtrValid(FPPCameraComp))
@@ -3611,6 +3663,17 @@ void RunMemoryFeatures()
     else if (s_scopeFovWasOn)
     {
         s_scopeFovWasOn = false;
+        if (Tools::IsPtrValid(FppComp))
+        {
+            FppComp->ScopeFovMin = s_origFppScopeMin;
+            FppComp->ScopeFovMax = s_origFppScopeMax;
+            FppComp->MinScopeFov = s_origFppMinScope;
+        }
+        g_PlayerCharacter->ScopeFov = s_origCharScopeFov;
+        g_PlayerCharacter->FarDistanceAimFOV = s_origFarAimFov;
+        g_PlayerCharacter->MiddleDistanceAimFOV = s_origMidAimFov;
+        if (Tools::IsPtrValid(CamMgr))
+            CamMgr->DefaultFOV = s_origCamMgrFov;
         if (Tools::IsPtrValid(ScopeCameraComp))
             ScopeCameraComp->SetFieldOfView(s_origScopeFov);
         if (Tools::IsPtrValid(ThirdPersonCam))
