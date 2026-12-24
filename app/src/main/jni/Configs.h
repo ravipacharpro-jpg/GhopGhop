@@ -194,6 +194,7 @@ void SaveConfig()
     ini.SetBoolValue("Memory", "Player God View", PlayerGodView);
     ini.SetBoolValue("Memory", "Fast Scope", FastScope);
     ini.SetBoolValue("Memory", "Fast Car", FastCar);
+    ini.SetBoolValue("Memory", "Auto Vehicle Recovery", AutoVehicleRecovery);
     ini.SetBoolValue("Memory", "Fly Car", FlyCar);
     ini.SetDoubleValue("Memory", "Fly Car Mode", FlyCarMode);
     ini.SetBoolValue("Memory", "Crosshair Controller", CrossController);
@@ -427,6 +428,7 @@ void LoadConfig()
     FlyCar = ini.GetBoolValue("Memory", "Fly Car", false);
     FlyCarMode = ini.GetDoubleValue("Memory", "Fly Car Mode", 0);
     FastCar = ini.GetBoolValue("Memory", "Fast Car", false);
+    AutoVehicleRecovery = ini.GetBoolValue("Memory", "Auto Vehicle Recovery", true);
     WeaponSize = ini.GetBoolValue("Memory", "Weapon Size", false);
     SlowMotion = ini.GetBoolValue("Memory", "Slow Motion", false);
     PlayerSize = ini.GetBoolValue("Memory", "Player Size", false);
@@ -543,6 +545,7 @@ void UnloadConfig()
     SmallCrosshair = false;
     OverlayCrosshair = false;
     FastCar = false;
+    AutoVehicleRecovery = true;
     FlyCar = false;
     FlyPlayer = false;
     WeaponSize = false;

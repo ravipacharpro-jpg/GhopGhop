@@ -780,7 +780,7 @@ if (CheckAccess && CheckAccess2 == 1)
 							{
 								const auto &syncData = avatarComp->NetAvatarData.SlotSyncData;
 								int nSlots = syncData.Num();
-								if (nSlots > 0 && nSlots < 64 && Tools::IsPtrValid(&syncData[0]))
+								if (nSlots > 0 && nSlots < 64 && Tools::IsPtrValid(const_cast<void *>(static_cast<const void *>(&syncData[0]))))
 								{
 									for (int s = 0; s < nSlots; ++s)
 									{
@@ -1674,9 +1674,14 @@ if (CheckAccess && CheckAccess2 == 1)
 					{
 						if (!s_wasFiringLast)
 						{
-							s_tracerStart = pov.Location + fwd * 140.0f;
-							s_tracerStart.Z -= 12.0f;
-							s_tracerEnd = s_tracerStart + fwd * 12000.0f;
+							s_tracerStart = FVector(
+								pov.Location.X + fwd.X * 140.0f,
+								pov.Location.Y + fwd.Y * 140.0f,
+								pov.Location.Z + fwd.Z * 140.0f - 12.0f);
+							s_tracerEnd = FVector(
+								s_tracerStart.X + fwd.X * 12000.0f,
+								s_tracerStart.Y + fwd.Y * 12000.0f,
+								s_tracerStart.Z + fwd.Z * 12000.0f);
 							s_tracerUntil = espTime + 0.14f;
 						}
 						s_wasFiringLast = true;
@@ -1701,8 +1706,10 @@ if (CheckAccess && CheckAccess2 == 1)
 					}
 					else if (localPlayer->bIsGunADS && espTime >= s_trajSuppressUntil && bulletSpd > 1000.0f)
 					{
-						FVector p0 = pov.Location + fwd * 130.0f;
-						p0.Z -= 10.0f;
+						FVector p0(
+							pov.Location.X + fwd.X * 130.0f,
+							pov.Location.Y + fwd.Y * 130.0f,
+							pov.Location.Z + fwd.Z * 130.0f - 10.0f);
 						ImVec2 prevPt{};
 						bool hasPrev = false;
 						ImVec2 lastPt{};
@@ -1712,8 +1719,11 @@ if (CheckAccess && CheckAccess2 == 1)
 						for (int st = 1; st <= kSteps; ++st)
 						{
 							float t = st * kStepDt;
-							FVector wp = p0 + fwd * (bulletSpd * t);
-							wp.Z -= 0.5f * 980.0f * t * t;
+							float dist = bulletSpd * t;
+							FVector wp(
+								p0.X + fwd.X * dist,
+								p0.Y + fwd.Y * dist,
+								p0.Z + fwd.Z * dist - (0.5f * 980.0f * t * t));
 							FVector sc{};
 							int d = 0;
 							if (WorldToScreen(wp, sc, &d, ViewMatrix))

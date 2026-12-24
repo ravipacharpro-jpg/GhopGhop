@@ -1787,6 +1787,7 @@ ImGui::EndChild();
                             GhopToggle(OBFUSCATE("Auto-Heal (Cover Safe)"), &AutoHeal, 2);
                             GhopToggle(OBFUSCATE("Fast Scope"), &FastScope, 1);
                             GhopToggle(OBFUSCATE("Fast Car"), &FastCar, 2);
+                            GhopToggle(OBFUSCATE("Auto Vehicle Recovery"), &AutoVehicleRecovery, 1);
                             GhopToggle(OBFUSCATE("Slow Motion"), &SlowMotion, 2);
                             GhopToggle(OBFUSCATE("Local Teleport"), &TeleportBool, 2);
                             GhopToggle(OBFUSCATE("Fly Car"), &FlyCar, 2);
@@ -2795,6 +2796,10 @@ int hooked_AInputQueue_getEvent(AInputQueue *queue, AInputEvent **outEvent)
 }
 
 
+// Fix #43: shared Flash/Corona state visible to both RunMemoryFeatures() and FlashCoronaGuard.
+static float g_flashOrigMinUndilated = 0.0005f;
+static float g_flashActiveMinUndilated = 0.0f; // 0 = Flash inactive
+
 // Runs on UE4 GameThread from ProcessEventModule (ReceiveDrawHUD) so UObjects cannot be GC'd mid-tick
 void RunMemoryFeatures()
 {
@@ -3548,6 +3553,71 @@ void RunMemoryFeatures()
         }
     }
 
+    if (AutoVehicleRecovery)
+    {
+        static ASTExtraVehicleBase *s_lastVeh = nullptr;
+        static double s_stuckSinceSec = 0.0;
+        static double s_lastRecoverSec = 0.0;
+        ASTExtraVehicleBase *CurrentVehicle = g_PlayerCharacter->CurrentVehicle;
+        if (!isObjectInvalid(CurrentVehicle))
+        {
+            if (CurrentVehicle != s_lastVeh)
+            {
+                s_lastVeh = CurrentVehicle;
+                s_stuckSinceSec = 0.0;
+            }
+            auto normDeg = [](float a) {
+                while (a > 180.f) a -= 360.f;
+                while (a < -180.f) a += 360.f;
+                return a;
+            };
+            FRotator rot = CurrentVehicle->K2_GetActorRotation();
+            float roll = normDeg(rot.Roll);
+            float pitch = normDeg(rot.Pitch);
+            FVector vel = CurrentVehicle->GetVelocity();
+            float speedSq = vel.X * vel.X + vel.Y * vel.Y + vel.Z * vel.Z;
+            bool extremeFlip = (fabsf(roll) > 72.0f || fabsf(pitch) > 72.0f) && fabsf(vel.Z) < 120.0f;
+            bool tiltedStuck = CurrentVehicle->bIsEngineStarted &&
+                               (fabsf(roll) > 42.0f || fabsf(pitch) > 42.0f) &&
+                               speedSq < (35.0f * 35.0f);
+            double nowVehSec = GhopOverlay::GetMonotonicSeconds();
+            if (extremeFlip || tiltedStuck)
+            {
+                if (s_stuckSinceSec <= 0.0)
+                    s_stuckSinceSec = nowVehSec;
+                double waitThresh = extremeFlip ? 0.75 : 1.25;
+                if ((nowVehSec - s_stuckSinceSec) >= waitThresh && (nowVehSec - s_lastRecoverSec) >= 1.5)
+                {
+                    FVector loc = CurrentVehicle->K2_GetActorLocation();
+                    loc.Z += 95.0f;
+                    FRotator uprightRot(0.0f, rot.Yaw, 0.0f);
+                    FHitResult hit{};
+                    CurrentVehicle->K2_SetActorLocationAndRotation(loc, uprightRot, false, true, &hit);
+                    UPrimitiveComponent *VehComp = !isObjectInvalid(CurrentVehicle->Mesh)
+                        ? static_cast<UPrimitiveComponent *>(CurrentVehicle->Mesh)
+                        : static_cast<UPrimitiveComponent *>(CurrentVehicle->K2_GetRootComponent());
+                    if (Tools::IsPtrValid(VehComp))
+                    {
+                        VehComp->SetAllPhysicsAngularVelocity({0.0f, 0.0f, 0.0f}, false);
+                        VehComp->SetAllPhysicsLinearVelocity({0.0f, 0.0f, 0.0f}, false);
+                    }
+                    s_lastRecoverSec = nowVehSec;
+                    s_stuckSinceSec = 0.0;
+                    GhopDebug::log(1, "AutoVehicleRecovery: righted vehicle (roll=%.1f pitch=%.1f)", roll, pitch);
+                }
+            }
+            else
+            {
+                s_stuckSinceSec = 0.0;
+            }
+        }
+        else
+        {
+            s_lastVeh = nullptr;
+            s_stuckSinceSec = 0.0;
+        }
+    }
+
     static bool s_flyPlayerWasOn = false;
     UCharacterMovementComponent *CharMove = g_PlayerCharacter->CharacterMovement;
     if (FlyPlayer)
@@ -4076,12 +4146,10 @@ void *MessageThread(void *)
 
 
 void *(*oProcessEvent)(UObject *pObj, UFunction *pFunc, void *pArgs);
-// Fix #43: shared Flash/Corona state + RAII guard for server-safe Flash v1.
+// Fix #43: RAII guard for server-safe Flash v1.
 // MinUndilatedFrameTime is both a local AWorldSettings field and server-validated
 // ECoronaClientData enum=4. During Corona/TSS UFunction sampling, temporarily restore
 // the original value so the server sees clean client data while Flash still works locally.
-static float g_flashOrigMinUndilated = 0.0005f;
-static float g_flashActiveMinUndilated = 0.0f; // 0 = Flash inactive
 struct FlashCoronaGuard {
     AWorldSettings *ws = nullptr;
     float saved = 0.0f;
@@ -4126,6 +4194,28 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
             snprintf(hsMsg, sizeof(hsMsg), "Helpshift UFunction blocked: %s", hsFull.c_str());
             ban_fire("libUE4.so+ProcessEvent", hsMsg);
             return nullptr;
+        }
+
+        // Fix #44 (end-to-end verified): enemy-report / complaint kill-flow shield.
+        // Enemy pressing Report goes enemy-client -> server (cannot be blocked locally).
+        // Server then invokes RPC_Client_ReportPlayerKillFlow / ReportPlayerKillFlow /
+        // ImprisonmentTeammate(bIscomplaint=true) on OUR client. Block ONLY those
+        // client-side kill-flow UFunctions; do NOT block ReportPlayers/ImprisonmentReport
+        // so normal reporting/ack protocol is not starved.
+        if (hsFull.find("RPC_Client_ReportPlayerKillFlow") != std::string::npos ||
+            hsFull.find("SecuryInfoComponent.ReportPlayerKillFlow") != std::string::npos)
+        {
+            ban_catch("libUE4.so+ProcessEvent", ("enemy-report kill flow blocked: " + hsFull).c_str());
+            return nullptr;
+        }
+        if (hsFull.find("SecurityImprisonComp.ImprisonmentTeammate") != std::string::npos && pArgs)
+        {
+            // Params: uint64 PlayerUID @0, bool bIscomplaint @8
+            if (*reinterpret_cast<uint8_t *>((uintptr_t)pArgs + 8))
+            {
+                ban_catch("libUE4.so+ProcessEvent", "complaint-based imprisonment blocked");
+                return nullptr;
+            }
         }
 
         // Fix #38 (library-level, Ghidra + SDK verified): TSS Eigeninfo / high-risk

@@ -105,6 +105,7 @@ bool CrossController;
 bool SmallCrosshair = false;
 bool OverlayCrosshair = false;
 bool FastCar;
+bool AutoVehicleRecovery = true;
 bool FlyCar;
 bool FlyPlayer;
 bool WeaponSize;
