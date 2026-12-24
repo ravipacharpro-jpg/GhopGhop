@@ -420,102 +420,7 @@ void hShootBulletInner_Impl(USTExtraShootWeaponComponent *ShootComponent, FVecto
 
     if (!isObjectInvalid(g_PlayerController) && !isObjectInvalid(g_PlayerCharacter) && Tools::IsPtrValid(ShootComponent))
     {
-        // Move PartHitComponent 360 collision angle bypass onto GameThread (safe against GC/races)
-    static UPartHitComponent *s_cachedPartHitComp = nullptr;
-    static std::vector<float> s_origHitAngles;
-    static bool s_bypassFovWasOn = false;
-    if (!isObjectInvalid(g_PlayerCharacter->PartHitComponent))
-    {
-        auto &angles = g_PlayerCharacter->PartHitComponent->ConfigCollisionDistSqAngles;
-        if (s_cachedPartHitComp != g_PlayerCharacter->PartHitComponent)
-        {
-            s_cachedPartHitComp = g_PlayerCharacter->PartHitComponent;
-            s_origHitAngles.clear();
-            if (angles.Num() > 0 && Tools::IsPtrValid(&angles[0]))
-            {
-                for (int j = 0; j < angles.Num(); j++)
-                    s_origHitAngles.push_back(angles[j].Angle);
-            }
-        }
-        if (BypassFovLimit)
-        {
-            s_bypassFovWasOn = true;
-            if (angles.Num() > 0 && Tools::IsPtrValid(&angles[0]))
-            {
-                for (int j = 0; j < angles.Num(); j++)
-                    angles[j].Angle = 180.0f;
-            }
-        }
-        else if (s_bypassFovWasOn)
-        {
-            s_bypassFovWasOn = false;
-            if (angles.Num() > 0 && Tools::IsPtrValid(&angles[0]))
-            {
-                for (int j = 0; j < angles.Num() && j < (int)s_origHitAngles.size(); j++)
-                    angles[j].Angle = s_origHitAngles[j];
-            }
-        }
-    }
-
-    if (AimEnable && AimMode == 4 && g_PlayerCharacter->bIsWeaponFiring && Tools::IsPtrValid(g_PlayerController->PlayerCameraManager))
-    {
-        auto WeaponMgr = g_PlayerCharacter->WeaponManagerComponent;
-        if (Tools::IsPtrValid(WeaponMgr))
-        {
-            auto slot = WeaponMgr->GetCurrentUsingPropSlot();
-            if ((int)slot.GetValue() >= 1 && (int)slot.GetValue() <= 3)
-            {
-                auto CurrentWeapon = (ASTExtraShootWeapon *)WeaponMgr->CurrentWeaponReplicated;
-                if (!isObjectInvalid(CurrentWeapon))
-                {
-                    ASTExtraPlayerCharacter *Target = GetBestLineTarget();
-                    if (!isObjectInvalid(Target))
-                    {
-                        FVector camLoc = g_PlayerController->PlayerCameraManager->CameraCache.POV.Location;
-                        if (!FixFakeDamage || VisCheck || AutoSilentGodView || g_PlayerController->LineOfSightTo(Target, camLoc, true))
-                        {
-                            float BulletFireSpeed = CurrentWeapon->GetBulletFireSpeedFromEntity();
-                            FVector targetAimPos{};
-                            if (ComputeTargetAimPos(Target, BulletFireSpeed, targetAimPos))
-                            {
-                                FVector dir = targetAimPos - camLoc;
-                                float lenSq = dir.X * dir.X + dir.Y * dir.Y + dir.Z * dir.Z;
-                                if (lenSq > 0.0001f)
-                                {
-                                    FRotator desired = MakeRotFromX(dir);
-                                    FRotator current = g_PlayerController->ControlRotation;
-                                    while (current.Pitch > 180.f) current.Pitch -= 360.f;
-                                    while (current.Pitch < -180.f) current.Pitch += 360.f;
-                                    while (current.Yaw > 180.f) current.Yaw -= 360.f;
-                                    while (current.Yaw < -180.f) current.Yaw += 360.f;
-
-                                    float dPitch = desired.Pitch - current.Pitch;
-                                    float dYaw = desired.Yaw - current.Yaw;
-                                    while (dPitch > 180.f) dPitch -= 360.f;
-                                    while (dPitch < -180.f) dPitch += 360.f;
-                                    while (dYaw > 180.f) dYaw -= 360.f;
-                                    while (dYaw < -180.f) dYaw += 360.f;
-
-                                    float smooth = (CameraAimSmooth < 1.0f) ? 1.0f : CameraAimSmooth;
-                                    FRotator out{};
-                                    out.Pitch = current.Pitch + dPitch / smooth;
-                                    out.Yaw = current.Yaw + dYaw / smooth;
-                                    out.Roll = 0.f;
-                                    if (out.Pitch > 75.f) out.Pitch = 75.f;
-                                    if (out.Pitch < -75.f) out.Pitch = -75.f;
-                                    while (out.Yaw > 180.f) out.Yaw -= 360.f;
-                                    while (out.Yaw < -180.f) out.Yaw += 360.f;
-                                    g_PlayerController->ControlRotation = out;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if ((AimEnable && (AimMode == 1 || AimMode == 2 || AimMode == 3)) || FixFakeDamage)
+        if ((AimEnable && (AimMode == 1 || AimMode == 2 || AimMode == 3)) || FixFakeDamage)
         {
             ASTExtraPlayerCharacter *Target = GetBestLineTarget();
             if (!isObjectInvalid(Target))
@@ -1334,6 +1239,7 @@ if (tab == 1)
                 ImGui::Separator();
                 GhopToggle(OBFUSCATE("Enemy Line"), &PlayerLine);
                 GhopToggle(OBFUSCATE("Enemy Name"), &PlayerName);
+                GhopToggle(OBFUSCATE("Show Armor / Helmet"), &PlayerArmor);
                 GhopToggle(OBFUSCATE("Enemy Skeleton"), &PlayerSkeleton);
                 GhopToggle(OBFUSCATE("Enemy Health"), &PlayerHealth);
                 GhopToggle(OBFUSCATE("Enemy Distance"), &PlayerDistance);
@@ -1345,6 +1251,7 @@ if (tab == 1)
                 GhopToggle(OBFUSCATE("Enemy Warning"), &EnemyisAimingAtYou);
                 GhopToggle(OBFUSCATE("Enemy Alert 360"), &Alert360);
                 GhopToggle(OBFUSCATE("Bullet Position"), &BulletPosition);
+                GhopToggle(OBFUSCATE("Bullet Trajectory (ADS)"), &BulletTrajectory);
                 GhopToggle(OBFUSCATE("Show Items"), &ItemsESP);
                 GhopToggle(OBFUSCATE("Show Deadbox"), &CrateBoxESP);
                 GhopToggle(OBFUSCATE("Deadbox Loot Items"), &CrateItemsESP);
@@ -1788,11 +1695,15 @@ ImGui::EndChild();
 
                                 ImGui::Separator();
 
-                                const char *AimModeCombo[] = {oxorany(" Off"), oxorany(" Silent Aim (Rank)"), oxorany(" Bullet Tracking"), oxorany(" Silent Aim v3"), oxorany(" Aimbot Camera")};
+                                const char *AimModeCombo[] = {oxorany(" Off"), oxorany(" Silent Aim (Rank)"), oxorany(" Bullet Tracking"), oxorany(" Silent Aim v3"), oxorany(" Natural Pro Aim")};
                                 ImGui::Combo(OBFUSCATE(" Aimbot Engine"), &AimMode, AimModeCombo, IM_ARRAYSIZE(AimModeCombo));
                                 if (AimMode == 4)
                                 {
-                                    ImGui::SliderFloat(OBFUSCATE("Camera Smooth"), &CameraAimSmooth, 1.0f, 15.0f, "%.1f");
+                                    ImGui::SliderFloat(OBFUSCATE("Camera Smooth"), &CameraAimSmooth, 1.5f, 15.0f, "%.1f");
+                                    ImGui::SliderFloat(OBFUSCATE("Natural FOV"), &CameraAimFov, 4.0f, 45.0f, "%.0f deg");
+                                    const char *BoneFocusCombo[] = {oxorany("Smart (Head+Chest)"), oxorany("Chest / Body"), oxorany("Head Priority")};
+                                    ImGui::Combo(OBFUSCATE("Bone Focus"), &CameraAimBoneMode, BoneFocusCombo, IM_ARRAYSIZE(BoneFocusCombo));
+                                    GhopToggle(OBFUSCATE("Show Aim FOV Circle"), &AimFov);
                                 }
                                 ImGui::Separator();
 
@@ -1873,6 +1784,7 @@ ImGui::EndChild();
                             GhopToggle(OBFUSCATE("Flash v1"), &FlashV1, 2);
                             GhopToggle(OBFUSCATE("Fast Parachute"), &FastParachute, 1);
                             GhopToggle(OBFUSCATE("Fast Gun Switch"), &FastSwich, 1);
+                            GhopToggle(OBFUSCATE("Auto-Heal (Cover Safe)"), &AutoHeal, 2);
                             GhopToggle(OBFUSCATE("Fast Scope"), &FastScope, 1);
                             GhopToggle(OBFUSCATE("Fast Car"), &FastCar, 2);
                             GhopToggle(OBFUSCATE("Slow Motion"), &SlowMotion, 2);
@@ -1917,6 +1829,16 @@ ImGui::EndChild();
                                     ImGui::Text(OBFUSCATE("Value:"));
                                     ImGui::SameLine();
                                     ImGui::SliderInt(OBFUSCATE("##Instanhitvalue"), &InstantHitValue, 500, 10000);
+                                    ImGui::TreePop();
+                                }
+                            }
+
+                            if (AutoHeal)
+                            {
+                                if (ImGui::TreeNode(OBFUSCATE("Auto-Heal Settings")))
+                                {
+                                    ImGui::Text(OBFUSCATE("Trigger Below HP:"));
+                                    ImGui::SliderInt(OBFUSCATE("##AutoHealHP"), &AutoHealThreshold, 20, 75, "%d HP");
                                     ImGui::TreePop();
                                 }
                             }
@@ -2523,7 +2445,7 @@ ImGui::EndChild();
                                 DrawStatusBadge(OBFUSCATE("PlayerCtrl / LocalPawn"),
                                                 (!isObjectInvalid(g_PlayerController) && !isObjectInvalid(g_PlayerCharacter)),
                                                 OBFUSCATE("IN MATCH"), OBFUSCATE("NONE"));
-                                const char *aimModesDbg[] = {"Off", "Silent Aim", "Bullet Tracking", "Silent Aim v3", "Aimbot Camera"};
+                                const char *aimModesDbg[] = {"Off", "Silent Aim", "Bullet Tracking", "Silent Aim v3", "Natural Pro Aim"};
                                 const char *curModeName = (AimMode >= 0 && AimMode <= 4) ? aimModesDbg[AimMode] : "Unknown";
                                 ImGui::Text(OBFUSCATE("AimBot: %s | Mode: %s | FOV: %d (%s) | 360: %s | FakeFix: %s"),
                                             AimEnable ? "ON" : "OFF", curModeName, AimFovValue, AimFov ? "ON" : "OFF",
@@ -2922,8 +2844,102 @@ void RunMemoryFeatures()
         }
     }
 
-    if (AimEnable && AimMode == 4 && g_PlayerCharacter->bIsWeaponFiring && Tools::IsPtrValid(g_PlayerController->PlayerCameraManager))
+    // Resolve any pending enemy Helmet / Armor skin IDs safely on GameThread
     {
+        std::vector<int> pendingHelms, pendingArmors;
+        {
+            std::lock_guard<std::mutex> lock(GhopOverlay::g_EquipMutex);
+            for (int id : GhopOverlay::g_PendingHelmIds)
+            {
+                pendingHelms.push_back(id);
+                if (pendingHelms.size() >= 12) break;
+            }
+            for (int id : pendingHelms) GhopOverlay::g_PendingHelmIds.erase(id);
+            for (int id : GhopOverlay::g_PendingArmorIds)
+            {
+                pendingArmors.push_back(id);
+                if (pendingArmors.size() >= 12) break;
+            }
+            for (int id : pendingArmors) GhopOverlay::g_PendingArmorIds.erase(id);
+        }
+        if (!pendingHelms.empty())
+        {
+            static UFunction *helmFn = UObject::FindObject<UFunction>("Function ShadowTrackerExtra.BackpackUtils.GetEquipmentHelmetLevel");
+            std::unordered_map<int, int> resolved;
+            for (int id : pendingHelms)
+                resolved[id] = helmFn ? UBackpackUtils::GetEquipmentHelmetLevel(id) : 0;
+            std::lock_guard<std::mutex> lock(GhopOverlay::g_EquipMutex);
+            for (const auto &kv : resolved)
+                GhopOverlay::g_HelmLvCache[kv.first] = kv.second;
+        }
+        if (!pendingArmors.empty())
+        {
+            static UFunction *armorFn = UObject::FindObject<UFunction>("Function ShadowTrackerExtra.BackpackUtils.GetEquipmentArmorLevel");
+            std::unordered_map<int, int> resolved;
+            for (int id : pendingArmors)
+                resolved[id] = armorFn ? UBackpackUtils::GetEquipmentArmorLevel(id) : 0;
+            std::lock_guard<std::mutex> lock(GhopOverlay::g_EquipMutex);
+            for (const auto &kv : resolved)
+                GhopOverlay::g_ArmorLvCache[kv.first] = kv.second;
+        }
+    }
+
+    // Safe Guarded Auto-Heal (behind cover / non-firing / non-driving / 7.5s cooldown)
+    if (AutoHeal && !g_PlayerCharacter->bDead && g_PlayerCharacter->Health > 0.f &&
+        g_PlayerCharacter->Health < (float)AutoHealThreshold)
+    {
+        static double s_lastHealAttemptSec = 0.0;
+        double nowHealSec = GhopOverlay::GetMonotonicSeconds();
+        if (nowHealSec - s_lastHealAttemptSec >= 7.5 &&
+            !g_PlayerCharacter->bIsWeaponFiring && !g_PlayerCharacter->bIsGunADS &&
+            isObjectInvalid(g_PlayerCharacter->CurrentVehicle) &&
+            (!Tools::IsPtrValid(g_PlayerCharacter->CharacterMovement) || !g_PlayerCharacter->CharacterMovement->IsFalling()))
+        {
+            FVector vel = g_PlayerCharacter->GetVelocity();
+            float speed2D = sqrtf(vel.X * vel.X + vel.Y * vel.Y);
+            if (speed2D < 140.0f && Tools::IsPtrValid(g_PlayerController->BackpackComponent))
+            {
+                static UFunction *cntFn = UObject::FindObject<UFunction>("Function ShadowTrackerExtra.BackpackUtils.GetItemCountByResID");
+                static UFunction *useFn = UObject::FindObject<UFunction>("Function ShadowTrackerExtra.STExtraPlayerController.UseItem");
+                if (cntFn && useFn)
+                {
+                    int chosenMed = 0;
+                    if (g_PlayerCharacter->Health < 25.0f &&
+                        UBackpackUtils::GetItemCountByResID(g_PlayerController->BackpackComponent, 601006) > 0)
+                        chosenMed = 601006; // Med Kit
+                    else if (UBackpackUtils::GetItemCountByResID(g_PlayerController->BackpackComponent, 601005) > 0)
+                        chosenMed = 601005; // First Aid Kit
+                    else if (UBackpackUtils::GetItemCountByResID(g_PlayerController->BackpackComponent, 601004) > 0)
+                        chosenMed = 601004; // Bandage
+
+                    if (chosenMed != 0)
+                    {
+                        s_lastHealAttemptSec = nowHealSec;
+                        g_PlayerController->UseItem(chosenMed);
+                        GhopDebug::log(1, "AutoHeal: applied item %d at HP %.0f", chosenMed, g_PlayerCharacter->Health);
+                    }
+                }
+            }
+        }
+    }
+
+    if (AimEnable && AimMode == 4 && (g_PlayerCharacter->bIsWeaponFiring || g_PlayerCharacter->bIsGunADS) &&
+        Tools::IsPtrValid(g_PlayerController->PlayerCameraManager))
+    {
+        static double s_lastNaturalCamSec = 0.0;
+        static double s_sprayDurationSec = 0.0;
+        static double s_switchGraceUntilSec = 0.0;
+        static ASTExtraPlayerCharacter *s_lockedCamTarget = nullptr;
+
+        double nowCamSec = GhopOverlay::GetMonotonicSeconds();
+        float dtCam = (s_lastNaturalCamSec > 0.0) ? (float)std::max(0.002, std::min(0.05, nowCamSec - s_lastNaturalCamSec)) : 0.016f;
+        s_lastNaturalCamSec = nowCamSec;
+
+        if (g_PlayerCharacter->bIsWeaponFiring)
+            s_sprayDurationSec += dtCam;
+        else
+            s_sprayDurationSec = 0.0;
+
         auto WeaponMgr = g_PlayerCharacter->WeaponManagerComponent;
         if (Tools::IsPtrValid(WeaponMgr))
         {
@@ -2933,47 +2949,181 @@ void RunMemoryFeatures()
                 auto CurrentWeapon = (ASTExtraShootWeapon *)WeaponMgr->CurrentWeaponReplicated;
                 if (!isObjectInvalid(CurrentWeapon))
                 {
-                    ASTExtraPlayerCharacter *Target = GetBestLineTarget();
-                    if (!isObjectInvalid(Target))
-                    {
-                        FVector camLoc = g_PlayerController->PlayerCameraManager->CameraCache.POV.Location;
-                        if (!FixFakeDamage || VisCheck || AutoSilentGodView || g_PlayerController->LineOfSightTo(Target, camLoc, true))
+                    FRotator current = g_PlayerController->ControlRotation;
+                    auto normalizeAng = [](float a) -> float {
+                        while (a > 180.f) a -= 360.f;
+                        while (a < -180.f) a += 360.f;
+                        return a;
+                    };
+                    current.Pitch = normalizeAng(current.Pitch);
+                    current.Yaw = normalizeAng(current.Yaw);
+
+                    FVector camLoc = g_PlayerController->PlayerCameraManager->CameraCache.POV.Location;
+                    float BulletFireSpeed = CurrentWeapon->GetBulletFireSpeedFromEntity();
+                    if (BulletFireSpeed <= 100.f) BulletFireSpeed = 88000.f;
+
+                    float fovConeDeg = BypassFovLimit ? 42.0f : std::max(4.0f, CameraAimFov);
+                    if (g_PlayerCharacter->bIsGunADS && !BypassFovLimit)
+                        fovConeDeg *= 0.80f;
+
+                    auto computeNaturalPos = [&](ASTExtraPlayerCharacter *tgt, FVector &outPos) -> bool {
+                        if (isObjectInvalid(tgt)) return false;
+                        float distCm = g_PlayerCharacter->GetDistanceTo(tgt);
+                        const char *boneName = "Head";
+                        float extraZ = (float)MethodAimPostitionZ;
+
+                        if (CameraAimBoneMode == 1)
                         {
-                            float BulletFireSpeed = CurrentWeapon->GetBulletFireSpeedFromEntity();
-                            FVector targetAimPos{};
-                            if (ComputeTargetAimPos(Target, BulletFireSpeed, targetAimPos))
+                            boneName = "spine_03";
+                            extraZ += 4.0f;
+                        }
+                        else if (CameraAimBoneMode == 0)
+                        {
+                            if (s_sprayDurationSec > 0.42 || distCm > 5500.0f)
                             {
-                                FVector dir = targetAimPos - camLoc;
-                                float lenSq = dir.X * dir.X + dir.Y * dir.Y + dir.Z * dir.Z;
-                                if (lenSq > 0.0001f)
+                                boneName = "spine_03";
+                                extraZ += 5.0f;
+                            }
+                            else if (s_sprayDurationSec > 0.14 || distCm > 2400.0f)
+                            {
+                                boneName = "neck_01";
+                            }
+                            else
+                            {
+                                boneName = "Head";
+                            }
+                        }
+
+                        outPos = tgt->GetBonePos(boneName, {});
+                        if (!IsValidVector(outPos) || (outPos.X == 0.f && outPos.Y == 0.f && outPos.Z == 0.f))
+                        {
+                            outPos = tgt->GetBonePos("neck_01", {});
+                            if (!IsValidVector(outPos) || (outPos.X == 0.f && outPos.Y == 0.f && outPos.Z == 0.f))
+                            {
+                                if (!Tools::IsPtrValid(tgt->RootComponent)) return false;
+                                outPos = tgt->K2_GetActorLocation() + FVector{0.f, 0.f, 52.f};
+                            }
+                        }
+
+                        outPos.Z += extraZ;
+                        ASTExtraVehicleBase *veh = tgt->CurrentVehicle;
+                        FVector tgtVel = !isObjectInvalid(veh) ? veh->ReplicatedMovement.LinearVelocity : tgt->GetVelocity();
+                        float tFlight = distCm / BulletFireSpeed;
+                        outPos = AddVectors(outPos, MultiplyVectorFloat(tgtVel, tFlight));
+                        if (distCm > 4500.0f)
+                            outPos.Z += 0.5f * 980.0f * tFlight * tFlight * 0.45f;
+                        return true;
+                    };
+
+                    if (!isObjectInvalid(s_lockedCamTarget))
+                    {
+                        bool deadOrInv = (s_lockedCamTarget->bDead || s_lockedCamTarget->IsInvincible ||
+                                          (IgnoreKnocked && s_lockedCamTarget->Health <= 0.f));
+                        if (deadOrInv)
+                        {
+                            s_lockedCamTarget = nullptr;
+                            s_switchGraceUntilSec = nowCamSec + 0.14;
+                        }
+                    }
+
+                    ASTExtraPlayerCharacter *bestTgt = nullptr;
+                    if (nowCamSec >= s_switchGraceUntilSec)
+                    {
+                        float bestAngScore = fovConeDeg;
+                        auto Actors = GetActors();
+                        for (auto Actor : Actors)
+                        {
+                            if (isObjectInvalid(Actor) || !Actor->IsA(ASTExtraPlayerCharacter::StaticClass()))
+                                continue;
+                            auto *cand = static_cast<ASTExtraPlayerCharacter *>(Actor);
+                            if (cand == g_PlayerCharacter || cand->TeamID == g_PlayerCharacter->TeamID ||
+                                !Tools::IsPtrValid(cand->RootComponent) || cand->bDead || cand->IsInvincible)
+                                continue;
+                            if (!TargetTrainingDummies && cand->PlayerName.ToString() == "ModelTarget")
+                                continue;
+                            if (IgnoreBot && cand->bEnsure)
+                                continue;
+                            if (IgnoreKnocked && cand->Health <= 0.0f)
+                                continue;
+
+                            FVector pos{};
+                            if (!computeNaturalPos(cand, pos))
+                                continue;
+                            FVector dir = pos - camLoc;
+                            if ((dir.X * dir.X + dir.Y * dir.Y + dir.Z * dir.Z) < 1.0f)
+                                continue;
+                            FRotator des = MakeRotFromX(dir);
+                            float dp = normalizeAng(des.Pitch - current.Pitch);
+                            float dy = normalizeAng(des.Yaw - current.Yaw);
+                            float ang = sqrtf(dp * dp + dy * dy);
+                            float score = (cand == s_lockedCamTarget) ? (ang * 0.80f) : ang;
+                            if (score > fovConeDeg)
+                                continue;
+
+                            if (VisCheck && !g_PlayerController->LineOfSightTo(cand, camLoc, true))
+                                continue;
+                            if (!FixFakeDamage || VisCheck || AutoSilentGodView || g_PlayerController->LineOfSightTo(cand, camLoc, true))
+                            {
+                                if (score < bestAngScore)
                                 {
-                                    FRotator desired = MakeRotFromX(dir);
-                                    FRotator current = g_PlayerController->ControlRotation;
-                                    while (current.Pitch > 180.f) current.Pitch -= 360.f;
-                                    while (current.Pitch < -180.f) current.Pitch += 360.f;
-                                    while (current.Yaw > 180.f) current.Yaw -= 360.f;
-                                    while (current.Yaw < -180.f) current.Yaw += 360.f;
-
-                                    float dPitch = desired.Pitch - current.Pitch;
-                                    float dYaw = desired.Yaw - current.Yaw;
-                                    while (dPitch > 180.f) dPitch -= 360.f;
-                                    while (dPitch < -180.f) dPitch += 360.f;
-                                    while (dYaw > 180.f) dYaw -= 360.f;
-                                    while (dYaw < -180.f) dYaw += 360.f;
-
-                                    float smooth = (CameraAimSmooth < 1.0f) ? 1.0f : CameraAimSmooth;
-                                    FRotator out{};
-                                    out.Pitch = current.Pitch + dPitch / smooth;
-                                    out.Yaw = current.Yaw + dYaw / smooth;
-                                    out.Roll = 0.f;
-                                    if (out.Pitch > 75.f) out.Pitch = 75.f;
-                                    if (out.Pitch < -75.f) out.Pitch = -75.f;
-                                    while (out.Yaw > 180.f) out.Yaw -= 360.f;
-                                    while (out.Yaw < -180.f) out.Yaw += 360.f;
-                                    g_PlayerController->ControlRotation = out;
+                                    bestAngScore = score;
+                                    bestTgt = cand;
                                 }
                             }
                         }
+                    }
+
+                    if (!isObjectInvalid(bestTgt))
+                    {
+                        s_lockedCamTarget = bestTgt;
+                        FVector targetAimPos{};
+                        if (computeNaturalPos(bestTgt, targetAimPos))
+                        {
+                            FVector dir = targetAimPos - camLoc;
+                            if ((dir.X * dir.X + dir.Y * dir.Y + dir.Z * dir.Z) > 0.0001f)
+                            {
+                                FRotator desired = MakeRotFromX(dir);
+                                float dPitch = normalizeAng(desired.Pitch - current.Pitch);
+                                float dYaw = normalizeAng(desired.Yaw - current.Yaw);
+                                float angErr = sqrtf(dPitch * dPitch + dYaw * dYaw);
+
+                                float smoothVal = std::max(1.5f, CameraAimSmooth);
+                                float rate = 24.0f / smoothVal;
+                                float gain = 1.0f - expf(-rate * dtCam);
+                                if (angErr < 2.8f)
+                                    gain *= (0.55f + 0.45f * (angErr / 2.8f));
+
+                                float stepPitch = 0.0f, stepYaw = 0.0f;
+                                if (angErr > 0.18f)
+                                {
+                                    stepPitch = dPitch * gain;
+                                    stepYaw = dYaw * gain;
+                                    float stepMag = sqrtf(stepPitch * stepPitch + stepYaw * stepYaw);
+                                    float maxStep = (380.0f / smoothVal) * dtCam;
+                                    if (stepMag > maxStep && stepMag > 0.0001f)
+                                    {
+                                        float cap = maxStep / stepMag;
+                                        stepPitch *= cap;
+                                        stepYaw *= cap;
+                                    }
+                                }
+                                else if (g_PlayerCharacter->bIsWeaponFiring)
+                                {
+                                    stepPitch = sinf((float)nowCamSec * 7.3f) * 0.035f;
+                                    stepYaw   = cosf((float)nowCamSec * 5.9f) * 0.035f;
+                                }
+
+                                FRotator out{};
+                                out.Pitch = std::max(-75.f, std::min(75.f, current.Pitch + stepPitch));
+                                out.Yaw = normalizeAng(current.Yaw + stepYaw);
+                                out.Roll = 0.f;
+                                g_PlayerController->ControlRotation = out;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        s_lockedCamTarget = nullptr;
                     }
                 }
             }
@@ -3858,6 +4008,7 @@ void RunMemoryFeatures()
             {
                 s_origMinUndilated = (worldSettings->MinUndilatedFrameTime > 0.0f && worldSettings->MinUndilatedFrameTime < 0.02f)
                     ? worldSettings->MinUndilatedFrameTime : 0.0005f;
+                g_flashOrigMinUndilated = s_origMinUndilated; // Fix #43 shared with Corona guard
                 s_origFrameCaptured = true;
             }
             bool inVehicle = !isObjectInvalid(g_PlayerCharacter->CurrentVehicle);
@@ -3866,12 +4017,15 @@ void RunMemoryFeatures()
             if (FlashV1 && !inVehicle && !combatPause && !falling)
             {
                 s_flashV1WasOn = true;
-                worldSettings->MinUndilatedFrameTime = std::max(0.020f, std::min(0.140f, FlashV1Value));
+                float flashVal = std::max(0.020f, std::min(0.140f, FlashV1Value));
+                worldSettings->MinUndilatedFrameTime = flashVal;
+                g_flashActiveMinUndilated = flashVal; // Fix #43
             }
             else if (s_flashV1WasOn)
             {
                 s_flashV1WasOn = false;
                 worldSettings->MinUndilatedFrameTime = s_origMinUndilated;
+                g_flashActiveMinUndilated = 0.0f; // Fix #43
             }
         }
     }
@@ -3922,6 +4076,37 @@ void *MessageThread(void *)
 
 
 void *(*oProcessEvent)(UObject *pObj, UFunction *pFunc, void *pArgs);
+// Fix #43: shared Flash/Corona state + RAII guard for server-safe Flash v1.
+// MinUndilatedFrameTime is both a local AWorldSettings field and server-validated
+// ECoronaClientData enum=4. During Corona/TSS UFunction sampling, temporarily restore
+// the original value so the server sees clean client data while Flash still works locally.
+static float g_flashOrigMinUndilated = 0.0005f;
+static float g_flashActiveMinUndilated = 0.0f; // 0 = Flash inactive
+struct FlashCoronaGuard {
+    AWorldSettings *ws = nullptr;
+    float saved = 0.0f;
+    bool applied = false;
+    FlashCoronaGuard(const std::string &fn) {
+        if (g_flashActiveMinUndilated <= 0.0f) return;
+        UWorld *w = GetWorld();
+        ws = (Tools::IsPtrValid(w) && Tools::IsPtrValid(w->PersistentLevel))
+            ? w->PersistentLevel->WorldSettings : nullptr;
+        if (!Tools::IsPtrValid(ws)) return;
+        bool coronaFn = fn.find("HiggsBoson") != std::string::npos ||
+                        fn.find("TssManager") != std::string::npos ||
+                        fn.find("Corona") != std::string::npos ||
+                        fn.find("Integrity") != std::string::npos ||
+                        fn.find("EnableTickEncrypt") != std::string::npos;
+        if (!coronaFn) return;
+        saved = ws->MinUndilatedFrameTime;
+        ws->MinUndilatedFrameTime = g_flashOrigMinUndilated;
+        applied = true;
+    }
+    ~FlashCoronaGuard() {
+        if (applied && Tools::IsPtrValid(ws)) ws->MinUndilatedFrameTime = saved;
+    }
+};
+
 void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
 {
     const char *EngineHUD = ("Function Engine.HUD.ReceiveDrawHUD");
@@ -4032,6 +4217,7 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
             }
         }
 
+        FlashCoronaGuard flashGuard(hsFull); // Fix #43: clean Corona sample, local Flash intact
         void *ret = oProcessEvent(pObj, pFunc, pArgs);
         if (hasTarget)
         {

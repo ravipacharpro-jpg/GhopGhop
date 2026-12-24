@@ -772,6 +772,42 @@ if (CheckAccess && CheckAccess2 == 1)
 							infoNextY = draw->AddBadgePill(Screen.X, infoNextY, bFontSz, stripeCol, textCol, badgeStr);
 						}
 
+						if (PlayerArmor)
+						{
+							int helmLv = 0, armorLv = 0;
+							auto *avatarComp = Player->AvatarComponent2;
+							if (!isObjectInvalid(avatarComp))
+							{
+								const auto &syncData = avatarComp->NetAvatarData.SlotSyncData;
+								int nSlots = syncData.Num();
+								if (nSlots > 0 && nSlots < 64 && Tools::IsPtrValid(&syncData[0]))
+								{
+									for (int s = 0; s < nSlots; ++s)
+									{
+										int sid = syncData[s].SlotID;
+										int iid = syncData[s].ItemId;
+										int aid = syncData[s].AdditionalItemID;
+										if (sid == 9)
+										{
+											int lv = GhopOverlay::LookupEquipLevel(true, iid);
+											if (lv <= 0 && aid > 0) lv = GhopOverlay::LookupEquipLevel(true, aid);
+											if (lv > helmLv) helmLv = lv;
+										}
+										else if (sid == 10)
+										{
+											int lv = GhopOverlay::LookupEquipLevel(false, iid);
+											if (lv <= 0 && aid > 0) lv = GhopOverlay::LookupEquipLevel(false, aid);
+											if (lv > armorLv) armorLv = lv;
+										}
+									}
+								}
+							}
+							if (helmLv > 0 || armorLv > 0)
+							{
+								infoNextY = draw->AddGearBadge(Screen.X, infoNextY, helmLv, armorLv);
+							}
+						}
+
 						if (PlayerID)
 						{
 							std::string uidStr = Player->PlayerUID.ToString();
@@ -1617,6 +1653,110 @@ if (CheckAccess && CheckAccess2 == 1)
 				outFrame->gameInfo.playerPerTeam = playerPerTeam;
 				outFrame->gameInfo.matchStatus = isMatchFinish;
 			}
+
+				if (BulletTrajectory && draw && Tools::IsPtrValid(localPlayer->WeaponManagerComponent) &&
+				    Tools::IsPtrValid(localController->PlayerCameraManager))
+				{
+					static float s_trajSuppressUntil = 0.0f;
+					static float s_tracerUntil = 0.0f;
+					static FVector s_tracerStart{}, s_tracerEnd{};
+					static bool s_wasFiringLast = false;
+
+					const auto &pov = localController->PlayerCameraManager->CameraCache.POV;
+					float pRad = DEG2RAD(pov.Rotation.Pitch);
+					float yRad = DEG2RAD(pov.Rotation.Yaw);
+					FVector fwd(cosf(pRad) * cosf(yRad), cosf(pRad) * sinf(yRad), sinf(pRad));
+
+					auto *curWep = (ASTExtraShootWeapon *)localPlayer->WeaponManagerComponent->CurrentWeaponReplicated;
+					float bulletSpd = !isObjectInvalid(curWep) ? curWep->GetBulletFireSpeedFromEntity() : 0.0f;
+
+					if (localPlayer->bIsWeaponFiring && bulletSpd > 1000.0f)
+					{
+						if (!s_wasFiringLast)
+						{
+							s_tracerStart = pov.Location + fwd * 140.0f;
+							s_tracerStart.Z -= 12.0f;
+							s_tracerEnd = s_tracerStart + fwd * 12000.0f;
+							s_tracerUntil = espTime + 0.14f;
+						}
+						s_wasFiringLast = true;
+						s_trajSuppressUntil = espTime + 0.65f;
+					}
+					else
+					{
+						s_wasFiringLast = false;
+					}
+
+					if (espTime < s_tracerUntil)
+					{
+						FVector scA{}, scB{};
+						int dA = 0, dB = 0;
+						if (WorldToScreen(s_tracerStart, scA, &dA, ViewMatrix) &&
+						    WorldToScreen(s_tracerEnd, scB, &dB, ViewMatrix))
+						{
+							float frac = std::max(0.0f, std::min(1.0f, (s_tracerUntil - espTime) / 0.14f));
+							int al = (int)(frac * 210.0f);
+							draw->AddLine(ImVec2(scA.X, scA.Y), ImVec2(scB.X, scB.Y), IM_COL32(255, 210, 80, al), 1.6f);
+						}
+					}
+					else if (localPlayer->bIsGunADS && espTime >= s_trajSuppressUntil && bulletSpd > 1000.0f)
+					{
+						FVector p0 = pov.Location + fwd * 130.0f;
+						p0.Z -= 10.0f;
+						ImVec2 prevPt{};
+						bool hasPrev = false;
+						ImVec2 lastPt{};
+						bool hasLast = false;
+						const int kSteps = 14;
+						const float kStepDt = 0.052f;
+						for (int st = 1; st <= kSteps; ++st)
+						{
+							float t = st * kStepDt;
+							FVector wp = p0 + fwd * (bulletSpd * t);
+							wp.Z -= 0.5f * 980.0f * t * t;
+							FVector sc{};
+							int d = 0;
+							if (WorldToScreen(wp, sc, &d, ViewMatrix))
+							{
+								ImVec2 curPt(sc.X, sc.Y);
+								if (hasPrev)
+								{
+									int alpha = 215 - (st * 9);
+									draw->AddLine(prevPt, curPt, IM_COL32(0, 229, 255, std::max(60, alpha)), 1.7f);
+								}
+								if (st == 4 || st == 8 || st == 12)
+								{
+									draw->AddCircleFilled(curPt, 2.3f, IM_COL32(255, 215, 75, 210), 8);
+								}
+								prevPt = curPt;
+								hasPrev = true;
+								lastPt = curPt;
+								hasLast = true;
+							}
+							else
+							{
+								hasPrev = false;
+							}
+						}
+						if (hasLast)
+						{
+							draw->AddCircle(lastPt, 6.0f, IM_COL32(8, 10, 14, 190), 16, 2.0f);
+							draw->AddCircle(lastPt, 6.0f, IM_COL32(0, 229, 255, 230), 16, 1.3f);
+							draw->AddCircleFilled(lastPt, 2.1f, IM_COL32(255, 46, 84, 240), 10);
+						}
+					}
+				}
+
+				if (AimEnable && AimMode == 4 && AimFov && draw && Tools::IsPtrValid(localController->PlayerCameraManager))
+				{
+					float camFov = localController->PlayerCameraManager->CameraCache.POV.FOV;
+					if (camFov < 20.0f || camFov > 150.0f) camFov = 90.0f;
+					float effFov = BypassFovLimit ? 42.0f : CameraAimFov;
+					float radRatio = tanf(DEG2RAD(std::min(44.0f, effFov))) / tanf(DEG2RAD(camFov * 0.5f));
+					float fovRadiusPx = std::max(18.0f, std::min((float)glHeight * 0.48f, (glWidth * 0.5f) * radRatio));
+					ImVec2 ctr(glWidth * 0.5f, glHeight * 0.5f);
+					draw->AddCircle(ctr, fovRadiusPx, IM_COL32(0, 229, 255, 115), 48, 1.2f);
+				}
 
 				if (CrossController && OverlayCrosshair && draw && !localPlayer->bIsGunADS)
 				{

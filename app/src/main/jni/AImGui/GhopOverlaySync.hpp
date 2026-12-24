@@ -8,6 +8,8 @@
 #include <ctime>
 #include <mutex>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 struct GhopLootEntrySnap
@@ -58,7 +60,8 @@ struct GhopDrawCmd
         CMD_BORDER_TEXT,
         CMD_BADGE_PILL,
         CMD_ESP_PILL_TAG,
-        CMD_LOOT_CARD
+        CMD_LOOT_CARD,
+        CMD_GEAR_BADGE
     };
 
     Type        type = CMD_LINE;
@@ -255,6 +258,17 @@ public:
         cmds.push_back(std::move(c));
     }
 
+    float AddGearBadge(float centerX, float topY, int helmLv, int armorLv)
+    {
+        GhopDrawCmd c;
+        c.type = GhopDrawCmd::CMD_GEAR_BADGE;
+        c.p1 = ImVec2(centerX, topY);
+        c.i1 = helmLv;
+        c.lootHidden = armorLv;
+        cmds.push_back(std::move(c));
+        return topY + 17.0f;
+    }
+
     void Replay(ImDrawList *dl, ImFont *mainFont, ImFont *espFont, float sx, float sy) const
     {
         if (!dl) return;
@@ -427,6 +441,42 @@ public:
                     }
                     break;
                 }
+                case GhopDrawCmd::CMD_GEAR_BADGE:
+                {
+                    auto gearColor = [](int lv) -> ImU32 {
+                        if (lv <= 0) return IM_COL32(135, 145, 160, 185);
+                        if (lv == 1) return IM_COL32(210, 222, 236, 255);
+                        if (lv == 2) return IM_COL32(0, 229, 255, 255);
+                        if (lv == 3) return IM_COL32(255, 212, 64, 255);
+                        return IM_COL32(255, 58, 92, 255);
+                    };
+                    char hBuf[12], aBuf[12];
+                    if (c.i1 > 0) snprintf(hBuf, sizeof(hBuf), "H%d", c.i1);
+                    else          snprintf(hBuf, sizeof(hBuf), "H0");
+                    if (c.lootHidden > 0) snprintf(aBuf, sizeof(aBuf), "A%d", c.lootHidden);
+                    else                  snprintf(aBuf, sizeof(aBuf), "A0");
+
+                    float fSz = 11.0f * sMin;
+                    ImVec2 hSz = fntDefault->CalcTextSizeA(fSz, FLT_MAX, 0.0f, hBuf);
+                    ImVec2 sSz = fntDefault->CalcTextSizeA(fSz, FLT_MAX, 0.0f, " | ");
+                    ImVec2 aSz = fntDefault->CalcTextSizeA(fSz, FLT_MAX, 0.0f, aBuf);
+                    float padX = 7.0f * sMin;
+                    float pw = hSz.x + sSz.x + aSz.x + padX * 2.0f;
+                    float ph = std::max(hSz.y, aSz.y) + 3.5f * sMin;
+                    ImVec2 pos = sc(c.p1);
+                    ImVec2 pMin(pos.x - pw * 0.5f, pos.y);
+                    ImVec2 pMax(pos.x + pw * 0.5f, pos.y + ph);
+                    dl->AddRectFilled(pMin, pMax, IM_COL32(10, 13, 19, 195), 4.0f * sMin);
+                    dl->AddRect(pMin, pMax, IM_COL32(38, 50, 72, 180), 4.0f * sMin, 0, 1.0f);
+                    float curX = pMin.x + padX;
+                    float ty = pMin.y + 1.8f * sMin;
+                    dl->AddText(fntDefault, fSz, ImVec2(curX, ty), gearColor(c.i1), hBuf);
+                    curX += hSz.x;
+                    dl->AddText(fntDefault, fSz, ImVec2(curX, ty), IM_COL32(120, 135, 155, 200), " | ");
+                    curX += sSz.x;
+                    dl->AddText(fntDefault, fSz, ImVec2(curX, ty), gearColor(c.lootHidden), aBuf);
+                    break;
+                }
             }
         }
     }
@@ -460,6 +510,48 @@ namespace GhopOverlay
     inline GhopDrawList     *g_ActiveRecorder = nullptr;
     inline std::mutex        g_FrameMutex;
     inline GhopEspFrame      g_PublishedFrame;
+
+    inline std::mutex               g_EquipMutex;
+    inline std::unordered_map<int, int> g_HelmLvCache;
+    inline std::unordered_map<int, int> g_ArmorLvCache;
+    inline std::unordered_set<int>      g_PendingHelmIds;
+    inline std::unordered_set<int>      g_PendingArmorIds;
+
+    inline int FastStaticHelmLv(int itemId)
+    {
+        if (itemId == 502001) return 1;
+        if (itemId == 502002) return 2;
+        if (itemId == 502003) return 3;
+        if (itemId == 502004 || itemId == 502005 || itemId == 502006) return 4;
+        return -1;
+    }
+
+    inline int FastStaticArmorLv(int itemId)
+    {
+        if (itemId == 503001) return 1;
+        if (itemId == 503002) return 2;
+        if (itemId == 503003) return 3;
+        if (itemId == 503004 || itemId == 503005 || itemId == 503006) return 4;
+        return -1;
+    }
+
+    inline int LookupEquipLevel(bool isHelmet, int itemId)
+    {
+        if (itemId <= 0) return 0;
+        int fast = isHelmet ? FastStaticHelmLv(itemId) : FastStaticArmorLv(itemId);
+        if (fast > 0) return fast;
+
+        std::lock_guard<std::mutex> lock(g_EquipMutex);
+        auto &cache = isHelmet ? g_HelmLvCache : g_ArmorLvCache;
+        auto it = cache.find(itemId);
+        if (it != cache.end())
+            return it->second;
+
+        auto &pending = isHelmet ? g_PendingHelmIds : g_PendingArmorIds;
+        if (pending.size() < 256)
+            pending.insert(itemId);
+        return 0;
+    }
 
     inline double GetMonotonicSeconds()
     {

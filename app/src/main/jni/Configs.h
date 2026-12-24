@@ -27,6 +27,8 @@ void SaveConfig()
     ini.SetBoolValue("ESP", "Show safezone", SafezoneESP);
     ini.SetBoolValue("ESP", "Show items", ItemsESP);
     ini.SetBoolValue("ESP", "Show vehicle", VehicleESP);
+    ini.SetBoolValue("ESP", "Show armor", PlayerArmor);
+    ini.SetBoolValue("ESP", "Bullet trajectory", BulletTrajectory);
     ini.SetBoolValue("ESP", "Show Nearest Weapon(AR)", WeaponLine);
     ini.SetBoolValue("ESP", "Show grande location", GrenadeWarningESP);
     ini.SetBoolValue("ESP", "Show enemy team", PlayerTeamID);
@@ -164,6 +166,10 @@ void SaveConfig()
     ini.SetDoubleValue("Aim", "Aim Z Postition", MethodAimPostitionZ);
     ini.SetDoubleValue("Aim", "Aim Mode", AimMode);
     ini.SetDoubleValue("Aim", "Camera Aim Smooth", CameraAimSmooth);
+    ini.SetDoubleValue("Aim", "Camera Aim FOV", CameraAimFov);
+    ini.SetLongValue("Aim", "Camera Bone Mode", CameraAimBoneMode);
+    ini.SetBoolValue("Memory", "Auto Heal", AutoHeal);
+    ini.SetLongValue("Memory", "Auto Heal HP", AutoHealThreshold);
     ini.SetBoolValue("Memory", "FTF", AutoSilentGodViewFake);
     ini.SetBoolValue("Memory", "Silent God View", AutoSilentGodView);
     ini.SetBoolValue("Memory", "Magic Bullet", MagicBullet);
@@ -256,6 +262,8 @@ void LoadConfig()
     RedzoneESP = ini.GetBoolValue("ESP", "Show redzone", false);
     ItemsESP = ini.GetBoolValue("ESP", "Show items", false);
     VehicleESP = ini.GetBoolValue("ESP", "Show vehicle", false);
+    PlayerArmor = ini.GetBoolValue("ESP", "Show armor", true);
+    BulletTrajectory = ini.GetBoolValue("ESP", "Bullet trajectory", true);
     GrenadeWarningESP = ini.GetBoolValue("ESP", "Show grande location", false);
     CountStyle = ini.GetDoubleValue("ESP", "Count Style", 1);
     HealthStyle = ini.GetDoubleValue("ESP", "Health Style", 1);
@@ -389,7 +397,11 @@ void LoadConfig()
     Settings::ESP::Size::PlayerName = ini.GetDoubleValue("ESP", "Player name size", 14.0f);
     Settings::ESP::Size::BotName = ini.GetDoubleValue("ESP", "Bot name size", 15.0f);
     MethodAimPostitionZ = ini.GetDoubleValue("Aim", "Aim Z Postition", 0.f);
-    CameraAimSmooth = (float)ini.GetDoubleValue("Aim", "Camera Aim Smooth", 3.0f);
+    CameraAimSmooth = (float)ini.GetDoubleValue("Aim", "Camera Aim Smooth", 4.5f);
+    CameraAimFov = (float)ini.GetDoubleValue("Aim", "Camera Aim FOV", 16.0f);
+    CameraAimBoneMode = (int)ini.GetLongValue("Aim", "Camera Bone Mode", 0);
+    AutoHeal = ini.GetBoolValue("Memory", "Auto Heal", false);
+    AutoHealThreshold = (int)ini.GetLongValue("Memory", "Auto Heal HP", 45);
     AutoSilentGodViewFake = ini.GetBoolValue("Memory", "FTF", false);
     AutoSilentGodView = ini.GetBoolValue("Memory", "Silent God View", false);
     FastShoot = ini.GetBoolValue("Memory", "Fast Shoot", false);
@@ -473,6 +485,8 @@ void UnloadConfig()
     VehicleESP = false;
     GrenadeWarningESP = false;
     PlayerID = false;
+    PlayerArmor = true;
+    BulletTrajectory = true;
     SafezoneESP = false;
     ItemsESP = false;
     BulletTrackEnable = false;
@@ -492,7 +506,11 @@ void UnloadConfig()
     FromCenterAimLine = false;
     CountStyle = 1;
     MethodAimPostitionZ = 0.f;
-    CameraAimSmooth = 3.0f;
+    CameraAimSmooth = 4.5f;
+    CameraAimFov = 16.0f;
+    CameraAimBoneMode = 0;
+    AutoHeal = false;
+    AutoHealThreshold = 45;
     AimMode = 0.f;
     AutoSilentGodViewFake = false;
     AutoSilentGodView = false;

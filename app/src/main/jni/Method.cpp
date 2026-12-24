@@ -35,6 +35,8 @@ bool VehicleESP = false;
 bool WeaponLine = false;
 bool GrenadeWarningESP = false;
 bool PlayerID = false;
+bool PlayerArmor = true;
+bool BulletTrajectory = true;
 int UpdateTickValue = 100;
 int language = 0;
 int CountStyle = 1;
@@ -65,7 +67,11 @@ bool MethodAimLine = false;
 bool TargetTrainingDummies = true;
 // Aim Value
 int MethodAimPostitionZ = 0.f;
-float CameraAimSmooth = 3.0f;
+float CameraAimSmooth = 4.5f;
+float CameraAimFov = 16.0f;
+int CameraAimBoneMode = 0;
+bool AutoHeal = false;
+int AutoHealThreshold = 45;
 // Sgv
 bool AutoSilentGodViewFake;
 bool AutoSilentGodView;
