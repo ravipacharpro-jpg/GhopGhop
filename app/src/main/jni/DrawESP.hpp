@@ -36,11 +36,9 @@ static void DrawEspPillTag(ImDrawList *dl, float x, float y, const char *icon,
 
     if (pulseAnchor)
     {
-        float t = (float)ImGui::GetTime();
-        float pulse = 0.5f + 0.5f * sinf(t * 4.5f);
         ImVec2 anchor(x, pMax.y + 5.0f);
-        dl->AddCircle(anchor, 3.5f + pulse * 3.0f, (accentCol & 0x00FFFFFF) | ((ImU32)((1.0f - pulse) * 180.0f) << 24), 16, 1.2f);
-        dl->AddCircleFilled(anchor, 2.4f, accentCol, 12);
+        dl->AddCircle(anchor, 4.2f, IM_COL32(8, 10, 14, 190), 14, 1.4f);
+        dl->AddCircleFilled(anchor, 2.3f, accentCol, 12);
     }
 }
 
@@ -310,6 +308,8 @@ static DynamicIslandRect DrawDynamicIslandCounter(ImDrawList *dl, int screenW,
         dl->AddRectFilled(ImVec2(pMin.x + 18.0f, pMax.y + 2.0f), ImVec2(pMax.x - 18.0f, pMax.y + 5.0f), IM_COL32(0, 229, 255, tailA), 3.0f);
     }
 
+    g_IslandAnchorX = center.x;
+    g_IslandAnchorY = pMax.y;
     return {center, curWidth, curHeight, pMax.y};
 }
 
@@ -605,50 +605,49 @@ if (CheckAccess && CheckAccess2 == 1)
                           
                           	    
                          if (Alert360)
-                         {	    
-                         // Renk ayarı
-                         Alert360Color = blinkState ? IM_COL32(0, 0, 0, 0) : PlayerBoxClrCf;
-
-					    						
-                         bool HAXBEYAlert360 = false;
-                        FVector MyPosition{0, 0, 0}, EntityPosition{0, 0, 0};
-                        ASTExtraVehicleBase* CurrentVehicle = Player->CurrentVehicle;
-                        if (CurrentVehicle && CurrentVehicle->RootComponent) {
-                            MyPosition = CurrentVehicle->RootComponent->RelativeLocation;
-                        } else if (Player->RootComponent) {
-                            MyPosition = Player->RootComponent->RelativeLocation;
-                        }
-                        ASTExtraVehicleBase* CurrentVehicleAI = localPlayer->CurrentVehicle;
-                        if (CurrentVehicleAI && CurrentVehicleAI->RootComponent) {
-                            EntityPosition = CurrentVehicleAI->RootComponent->RelativeLocation;
-                        } else if (localPlayer->RootComponent) {
-                            EntityPosition = localPlayer->RootComponent->RelativeLocation;
-                        }
-                        FVector EntityPos = WorldToRadar(localController->PlayerCameraManager->CameraCache.POV.Rotation.Yaw, MyPosition, EntityPosition, NULL, NULL, Vector3(glWidth, glHeight, 0), HAXBEYAlert360);
-                        FVector angle = FVector();
-                        Vector3 toEntity = Vector3((float)(glWidth / 2) - EntityPos.X, (float)(glHeight / 2) - EntityPos.Y, 0.0f);
-                        VectorAnglesRadar(toEntity, angle);
-                        const auto angle_yaw_rad = DEG2RAD(angle.Y + 180.f);
-                        const auto new_point_x = (glWidth / 2) + (30) / 2 * 10 * cosf(angle_yaw_rad);
-                        const auto new_point_y = (glHeight / 2) + (30) / 2 * 10 * sinf(angle_yaw_rad);    
-                        const float iconSize = 12.0f; // İkon boyutu
-                        ImVec2 iconPos = ImVec2(new_point_x - iconSize/2, new_point_y - iconSize/2);                               
-							if (Player->Health == 0.00f)
-							{
-							const float sphereRadius = 4.f;
-                          draw->AddCircleFilled(ImVec2(new_point_x, new_point_y), sphereRadius, PlayerBoxClrCf); 
-                          } else {
-                          if (playerstatus(Player->CurrentStates) == "PARACHUTE")
-                          {
-                          draw->AddText(iconPos, Alert360Color, ICON_FA_PARACHUTE_BOX); // Paraşüt ikonu (blinking renk
-                          } else if (Player->bEnsure)
-                        {                     
-                        const float sphereRadius = 8.f;
-                          draw->AddCircleFilled(ImVec2(new_point_x, new_point_y), sphereRadius, PlayerBoxClrCf); 
-                          } else {
-                          draw->AddCircle(ImVec2(new_point_x, new_point_y), 8.0f, Alert360Color, 64, 4.0f);
-                               }
-                              }
+                         {
+                             // Matte directional compass chevron (non-blinking)
+                             bool HAXBEYAlert360 = false;
+                             FVector MyPosition{0, 0, 0}, EntityPosition{0, 0, 0};
+                             ASTExtraVehicleBase* CurrentVehicle = Player->CurrentVehicle;
+                             if (CurrentVehicle && CurrentVehicle->RootComponent) {
+                                 MyPosition = CurrentVehicle->RootComponent->RelativeLocation;
+                             } else if (Player->RootComponent) {
+                                 MyPosition = Player->RootComponent->RelativeLocation;
+                             }
+                             ASTExtraVehicleBase* CurrentVehicleAI = localPlayer->CurrentVehicle;
+                             if (CurrentVehicleAI && CurrentVehicleAI->RootComponent) {
+                                 EntityPosition = CurrentVehicleAI->RootComponent->RelativeLocation;
+                             } else if (localPlayer->RootComponent) {
+                                 EntityPosition = localPlayer->RootComponent->RelativeLocation;
+                             }
+                             FVector EntityPos = WorldToRadar(localController->PlayerCameraManager->CameraCache.POV.Rotation.Yaw, MyPosition, EntityPosition, NULL, NULL, Vector3(glWidth, glHeight, 0), HAXBEYAlert360);
+                             FVector angle = FVector();
+                             Vector3 toEntity = Vector3((float)(glWidth / 2) - EntityPos.X, (float)(glHeight / 2) - EntityPos.Y, 0.0f);
+                             VectorAnglesRadar(toEntity, angle);
+                             const float rad = DEG2RAD(angle.Y + 180.f);
+                             const float radarR = 152.0f;
+                             const float px = (glWidth * 0.5f) + radarR * cosf(rad);
+                             const float py = (glHeight * 0.5f) + radarR * sinf(rad);
+                             if (Player->Health == 0.00f)
+                             {
+                                 draw->AddCircleFilled(ImVec2(px, py), 3.8f, PlayerBoxClrCf, 12);
+                             }
+                             else if (playerstatus(Player->CurrentStates) == "PARACHUTE")
+                             {
+                                 draw->AddText(ImVec2(px - 6.0f, py - 6.0f), PlayerBoxClrCf, ICON_FA_PARACHUTE_BOX);
+                             }
+                             else
+                             {
+                                 float sz = Player->bEnsure ? 6.5f : 8.5f;
+                                 float fx = cosf(rad), fy = sinf(rad);
+                                 float sx = -fy, sy = fx;
+                                 ImVec2 tip(px + fx * sz, py + fy * sz);
+                                 ImVec2 left(px - fx * (sz * 0.55f) + sx * (sz * 0.65f), py - fy * (sz * 0.55f) + sy * (sz * 0.65f));
+                                 ImVec2 right(px - fx * (sz * 0.55f) - sx * (sz * 0.65f), py - fy * (sz * 0.55f) - sy * (sz * 0.65f));
+                                 draw->AddTriangleFilled(tip, left, right, PlayerBoxClrCf);
+                                 draw->AddTriangle(tip, left, right, IM_COL32(8, 10, 14, 210), 1.3f);
+                             }
                          }
 											
 						
@@ -663,127 +662,87 @@ if (CheckAccess && CheckAccess2 == 1)
 			    		{
 							if (playerstatus(Player->CurrentStates) == "Aiming")
 							{
-								float pulseW = 0.5f + 0.5f * sinf(espTime * 10.0f);
-								WarnColor = IM_COL32(255, (int)(40 + 180 * pulseW), 60, 255);
 								DrawEspPillTag(draw, glWidth * 0.5f, glHeight * 0.19f, ICON_FA_EXCLAMATION_TRIANGLE,
-								               "ENEMY AIMING AT YOU", (int)Distance, WarnColor, 16.5f, true);
+								               "ENEMY AIMING AT YOU", (int)Distance, IM_COL32(235, 58, 78, 255), 16.0f, false);
 							}
 				    	}
-																					
-																		
-															
-						if (PlayerDistance)
+
+						// Unified frosted VisionOS micro-nameplate ([Team] Name • 45m)
+						float infoNextY = (Screen.Y + Screen.Z) + 6.0f;
+						if (PlayerName || PlayerTeamID || PlayerDistance)
 						{
-							std::string DisText = std::to_string((int)Distance) +"m";
-							
-							int baseOffsetDis = 5.2;
-
-							if (PlayerName)
-								baseOffsetDis += 16;
-						   if (HealthStyle == 2)
-						      baseOffsetDis += 16;
+							std::string badgeStr;
 							if (PlayerTeamID)
-								baseOffsetDis += 16;
-								
-
-							DrawBorderString(font2, Settings::ESP::Size::Distance, DisText, Screen.X, (Screen.Y + Screen.Z) + baseOffsetDis, ImColor(Settings::ESP::Color::Distance[0], Settings::ESP::Color::Distance[1], Settings::ESP::Color::Distance[2], Settings::ESP::Color::Distance[3]), true);
-						}	
-						
-						if (PlayerID)
-            {              
-              std::string PlayerID = Player->PlayerUID.ToString(); 
-              
-              int baseOffsetPID = 5.2;
-
-              if (PlayerName)
-                baseOffsetPID += 16;
-               if (HealthStyle == 2)
-                  baseOffsetPID += 16;
-              if (PlayerTeamID)
-                baseOffsetPID += 16;
-                 if (PlayerDistance)
-                baseOffsetPID += 16;  
-
-              DrawBorderString(font2, Settings::ESP::Size::PlayerID, PlayerID, Screen.X, (Screen.Y + Screen.Z) + baseOffsetPID, ImColor(Settings::ESP::Color::PlayerID[0], Settings::ESP::Color::PlayerID[1], Settings::ESP::Color::PlayerID[2], Settings::ESP::Color::PlayerID[3]), true);
-            }
-						
-		             if (PlayerTeamID)
-						{							
-							std::string TeamID = std::to_string((int)Player->TeamID);
-							
-							int baseOffsetID = 5.2;
-
+								badgeStr += "[" + std::to_string((int)Player->TeamID) + "] ";
 							if (PlayerName)
-								baseOffsetID += 16;
+								badgeStr += Player->bEnsure ? "Bot" : Player->PlayerName.ToString();
+							if (PlayerDistance)
+							{
+								if (!badgeStr.empty()) badgeStr += " • ";
+								badgeStr += std::to_string((int)Distance) + "m";
+							}
 
-							DrawBorderString(font2, Settings::ESP::Size::TeamID, TeamID, Screen.X, (Screen.Y + Screen.Z) + baseOffsetID, ImColor(Settings::ESP::Color::TeamID[0], Settings::ESP::Color::TeamID[1], Settings::ESP::Color::TeamID[2], Settings::ESP::Color::TeamID[3]), true);
-						}		
-						
-											
+							ImU32 stripeCol = (ImU32)PlayerBoxClrCf;
+							ImU32 textCol = IM_COL32(236, 242, 248, 255);
+							if (Player->Health <= 0.0f)
+								textCol = IM_COL32(215, 220, 228, 220);
+							else if (Player->bEnsure)
+								textCol = ImColor(Settings::ESP::Color::BotName[0], Settings::ESP::Color::BotName[1], Settings::ESP::Color::BotName[2], Settings::ESP::Color::BotName[3]);
+							else if (PlayerName)
+								textCol = ImColor(Settings::ESP::Color::PlayerName[0], Settings::ESP::Color::PlayerName[1], Settings::ESP::Color::PlayerName[2], Settings::ESP::Color::PlayerName[3]);
+
+							ImFont *fntBadge = ImGui::GetFont();
+							float bFontSz = std::max(11.5f, std::min(16.0f, Settings::ESP::Size::PlayerName));
+							ImVec2 bTxtSz = fntBadge->CalcTextSizeA(bFontSz, FLT_MAX, 0.0f, badgeStr.c_str());
+							float bw = bTxtSz.x + 15.0f;
+							float bh = bTxtSz.y + 5.0f;
+							ImVec2 bMin(Screen.X - bw * 0.5f, infoNextY);
+							ImVec2 bMax(Screen.X + bw * 0.5f, infoNextY + bh);
+							draw->AddRectFilled(bMin, bMax, IM_COL32(10, 13, 19, 195), 5.0f);
+							draw->AddRect(bMin, bMax, IM_COL32(42, 54, 76, 180), 5.0f, 0, 1.0f);
+							draw->AddRectFilled(bMin, ImVec2(bMin.x + 2.5f, bMax.y), stripeCol, 2.5f);
+							draw->AddText(fntBadge, bFontSz, ImVec2(bMin.x + 8.5f, bMin.y + 2.5f), textCol, badgeStr.c_str());
+							infoNextY = bMax.y + 3.0f;
+						}
+
+						if (PlayerID)
+						{
+							std::string uidStr = Player->PlayerUID.ToString();
+							DrawBorderString(font2, Settings::ESP::Size::PlayerID, uidStr, Screen.X, infoNextY, ImColor(Settings::ESP::Color::PlayerID[0], Settings::ESP::Color::PlayerID[1], Settings::ESP::Color::PlayerID[2], Settings::ESP::Color::PlayerID[3]), true);
+							infoNextY += 14.0f;
+						}
+
 						if (EnemyAiming && playerstatus(Player->CurrentStates) == "Aiming")
 						{
-							Text = "AIMING";
+							DrawBorderString(font2, Settings::ESP::Size::Aiming, "AIMING", Screen.X, infoNextY, ImColor(Settings::ESP::Color::Aiming[0], Settings::ESP::Color::Aiming[1], Settings::ESP::Color::Aiming[2], Settings::ESP::Color::Aiming[3]), true);
+						}
 
-							int baseOffsetAim = 5.2;
-
-							if (PlayerName)
-								baseOffsetAim += 16;
-						   if (HealthStyle == 2)
-						      baseOffsetAim += 16;
-							if (PlayerTeamID)
-								baseOffsetAim += 16;
-   							if (PlayerDistance)
-								baseOffsetAim += 16;			
-						    if (PlayerID)	
-							   baseOffsetAim += 16;		    
-
-							DrawBorderString(font2, Settings::ESP::Size::Aiming, Text, Screen.X, (Screen.Y + Screen.Z) + baseOffsetAim, ImColor(Settings::ESP::Color::Aiming[0], Settings::ESP::Color::Aiming[1], Settings::ESP::Color::Aiming[2], Settings::ESP::Color::Aiming[3]), true);
-						}			
-	
-							if (PlayerName)
-							{
-							    std::string NameText;
-
-							    if (Player->bEnsure)
-							    {	
-  							      NameText = "Bot";  // Bot
-							    } 
-							    else 
-							    {
-							      NameText = Player->PlayerName.ToString();  //  PlayerName
-							    }
-
-							    if (Player->Health == 0.00f)
-							    {			
-     							   DrawBorderString(font2, Settings::ESP::Size::PlayerName, NameText, Screen.X, (Screen.Y + Screen.Z) + 5, IM_COL32(255, 255, 255, 255), true);
-							    }
-							    else
-							    {
-							        if (Player->bEnsure)
- 							       {		
-							            DrawBorderString(font2, Settings::ESP::Size::BotName, NameText, Screen.X, (Screen.Y + Screen.Z) + 5, ImColor(Settings::ESP::Color::BotName[0], Settings::ESP::Color::BotName[1], Settings::ESP::Color::BotName[2], Settings::ESP::Color::BotName[3]), true);
-							        }
-							        else
-							        {
-							            DrawBorderString(font2, Settings::ESP::Size::PlayerName, NameText, Screen.X, (Screen.Y + Screen.Z) + 5, ImColor(Settings::ESP::Color::PlayerName[0], Settings::ESP::Color::PlayerName[1], Settings::ESP::Color::PlayerName[2], Settings::ESP::Color::PlayerName[3]), true);
-							        }
-							    }
-							}
-							
-						   
 						if (PlayerLine)
 						{
 							if (Player->Health > 0)
 							{
+								float originX = (g_IslandAnchorX > 1.0f) ? g_IslandAnchorX : (glWidth * 0.5f);
+								float originY = (g_IslandAnchorY > 1.0f) ? g_IslandAnchorY : 54.0f;
+								float endX = Screen.X;
 								float endY = (PlayerBox == true) ? Screen.Y : (Screen.Y - 27.0f);
-								float lineW = Settings::ESP::Size::Line;
-								if (!Player->bEnsure && Distance < 35.0f)
-								{
-									lineW += 0.6f;
-									draw->AddLine(ImVec2(glWidth * 0.5f, 0.0f), ImVec2(Screen.X, endY),
-									              (PlayerBoxClrCf & 0x00FFFFFF) | 0x44000000, lineW + 2.0f);
-								}
-								draw->AddLine(ImVec2(glWidth * 0.5f, 0.0f), ImVec2(Screen.X, endY), PlayerBoxClrCf, lineW);
+								float lineW = Settings::ESP::Size::Line + ((!Player->bEnsure && Distance < 35.0f) ? 0.5f : 0.0f);
+								ImU32 baseCol = (ImU32)PlayerBoxClrCf;
+								ImU32 colRgb = baseCol & 0x00FFFFFF;
+
+								// 3-segment alpha-tapered tactical line originating from Dynamic Island bottom edge
+								float x1 = originX + (endX - originX) * 0.35f;
+								float y1 = originY + (endY - originY) * 0.35f;
+								float x2 = originX + (endX - originX) * 0.72f;
+								float y2 = originY + (endY - originY) * 0.72f;
+								draw->AddLine(ImVec2(originX, originY), ImVec2(x1, y1), colRgb | 0x38000000, std::max(0.8f, lineW * 0.65f));
+								draw->AddLine(ImVec2(x1, y1), ImVec2(x2, y2), colRgb | 0x8C000000, std::max(0.9f, lineW * 0.85f));
+								draw->AddLine(ImVec2(x2, y2), ImVec2(endX, endY), baseCol, lineW);
+
+								// Minimal matte diamond target anchor
+								float dR = 3.2f;
+								draw->AddQuadFilled(
+									ImVec2(endX, endY - dR), ImVec2(endX + dR, endY),
+									ImVec2(endX, endY + dR), ImVec2(endX - dR, endY), baseCol);
 							}
 						}
 
@@ -816,15 +775,14 @@ if (CheckAccess && CheckAccess2 == 1)
 							}
 							else if (isReload)
 							{
-								float pulse = 0.5f + 0.5f * sinf(espTime * 9.0f);
-								wpCol = IM_COL32(255, (int)(55 + pulse * 145), 45, 255);
+								wpCol = IM_COL32(240, 175, 55, 255);
 								weaponname += " [RLD]";
 							}
 							else
 							{
 								wpCol = ImColor(Settings::ESP::Color::EnemyWeapon[0], Settings::ESP::Color::EnemyWeapon[1], Settings::ESP::Color::EnemyWeapon[2], Settings::ESP::Color::EnemyWeapon[3]);
 							}
-							DrawEspPillTag(draw, Screen.X, Screen.Y - baseOffsetWp, wpIcon, weaponname, -1, wpCol, Settings::ESP::Size::EnemyWeapon, isReload);
+							DrawEspPillTag(draw, Screen.X, Screen.Y - baseOffsetWp, wpIcon, weaponname, -1, wpCol, Settings::ESP::Size::EnemyWeapon, false);
 						}
 
 						if (PlayerHealth)
@@ -905,9 +863,7 @@ if (CheckAccess && CheckAccess2 == 1)
 							float bh = Screen.Z + 5.0f;
 							if (!Player->bEnsure && Distance < 35.0f && Player->Health > 0.0f)
 							{
-								float closePulse = 0.35f + 0.35f * sinf(espTime * 8.0f);
-								ImU32 haloCol = (boxCol & 0x00FFFFFF) | ((ImU32)(closePulse * 140.0f) << 24);
-								draw->AddRect(ImVec2(bx - 2.0f, by - 2.0f), ImVec2(bx + bw + 2.0f, by + bh + 2.0f), haloCol, 4.0f, 0, 2.0f);
+								draw->AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw, by + bh), (boxCol & 0x00FFFFFF) | 0x12000000, 2.0f);
 							}
 							DrawCorneredBox(bx, by, bw, bh, boxCol, Settings::ESP::Size::Box);
 						}
@@ -968,26 +924,25 @@ if (CheckAccess && CheckAccess2 == 1)
 								continue;
 
 
+								auto DrawBone = [&](const FVector2D &a, const FVector2D &b) {
+									draw->AddLine(ImVec2(a.X, a.Y), ImVec2(b.X, b.Y), IM_COL32(8, 10, 14, 175), Settings::ESP::Size::Skeleton + 1.4f);
+									draw->AddLine(ImVec2(a.X, a.Y), ImVec2(b.X, b.Y), (ImU32)PlayerBoxClrCf, Settings::ESP::Size::Skeleton);
+								};
+								DrawCircle(Head.X, Head.Y, Screen.Z / 12, IM_COL32(8, 10, 14, 175), Settings::ESP::Size::Skeleton + 1.4f);
 								DrawCircle(Head.X, Head.Y, Screen.Z / 12, PlayerBoxClrCf, Settings::ESP::Size::Skeleton);
-								DrawLine(Chest.X, Chest.Y, Pelvis.X, Pelvis.Y, PlayerBoxClrCf, Settings::ESP::Size::Skeleton);
-
-								DrawLine(Chest.X, Chest.Y, lSholder.X, lSholder.Y, PlayerBoxClrCf, Settings::ESP::Size::Skeleton);
-								DrawLine(Chest.X, Chest.Y, rSholder.X, rSholder.Y, PlayerBoxClrCf, Settings::ESP::Size::Skeleton);
-
-								DrawLine(lSholder.X, lSholder.Y, lElbow.X, lElbow.Y, PlayerBoxClrCf, Settings::ESP::Size::Skeleton);
-								DrawLine(rSholder.X, rSholder.Y, rElbow.X, rElbow.Y, PlayerBoxClrCf, Settings::ESP::Size::Skeleton);
-								DrawLine(lElbow.X, lElbow.Y, lWrist.X, lWrist.Y, PlayerBoxClrCf, Settings::ESP::Size::Skeleton);
-								DrawLine(rElbow.X, rElbow.Y, rWrist.X, rWrist.Y, PlayerBoxClrCf, Settings::ESP::Size::Skeleton);
-
-								DrawLine(Pelvis.X, Pelvis.Y, lThigh.X, lThigh.Y, PlayerBoxClrCf, Settings::ESP::Size::Skeleton);
-								DrawLine(Pelvis.X, Pelvis.Y, rThigh.X, rThigh.Y, PlayerBoxClrCf, Settings::ESP::Size::Skeleton);
-
-								// ayak birleşimi penis ustu
-								DrawLine(lThigh.X, lThigh.Y, lKnee.X, lKnee.Y, PlayerBoxClrCf, Settings::ESP::Size::Skeleton);
-								DrawLine(rThigh.X, rThigh.Y, rKnee.X, rKnee.Y, PlayerBoxClrCf, Settings::ESP::Size::Skeleton);
-								DrawLine(lKnee.X, lKnee.Y, lAnkle.X, lAnkle.Y, PlayerBoxClrCf, Settings::ESP::Size::Skeleton);
-
-								DrawLine(rKnee.X, rKnee.Y, rAnkle.X, rAnkle.Y, PlayerBoxClrCf, Settings::ESP::Size::Skeleton);
+								DrawBone(Chest, Pelvis);
+								DrawBone(Chest, lSholder);
+								DrawBone(Chest, rSholder);
+								DrawBone(lSholder, lElbow);
+								DrawBone(rSholder, rElbow);
+								DrawBone(lElbow, lWrist);
+								DrawBone(rElbow, rWrist);
+								DrawBone(Pelvis, lThigh);
+								DrawBone(Pelvis, rThigh);
+								DrawBone(lThigh, lKnee);
+								DrawBone(rThigh, rKnee);
+								DrawBone(lKnee, lAnkle);
+								DrawBone(rKnee, rAnkle);
 					
 						}
 
@@ -1255,19 +1210,21 @@ DrawBorderString(
 								continue;
 							if (Distance > 100.0f)
 								continue;
+							int grDist = (int)Distance;
 							if (classname == oxorany("Frag"))
 							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Grenade, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Grenade[0], Settings::ESP::ItemColor::Grenade[1], Settings::ESP::ItemColor::Grenade[2], Settings::ESP::ItemColor::Grenade[3]), true);
+								ImU32 grCol = ImColor(Settings::ESP::ItemColor::Grenade[0], Settings::ESP::ItemColor::Grenade[1], Settings::ESP::ItemColor::Grenade[2], Settings::ESP::ItemColor::Grenade[3]);
+								DrawEspPillTag(draw, Screen.X, Screen.Y, ICON_FA_BOMB, "Frag", grDist, grCol, Settings::ESP::ItemSize::Grenade, true);
 							}
-
-							if (classname == oxorany("Smoke"))
+							else if (classname == oxorany("Smoke"))
 							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Smoke, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Smoke[0], Settings::ESP::ItemColor::Smoke[1], Settings::ESP::ItemColor::Smoke[2], Settings::ESP::ItemColor::Smoke[3]), true);
+								ImU32 grCol = ImColor(Settings::ESP::ItemColor::Smoke[0], Settings::ESP::ItemColor::Smoke[1], Settings::ESP::ItemColor::Smoke[2], Settings::ESP::ItemColor::Smoke[3]);
+								DrawEspPillTag(draw, Screen.X, Screen.Y, ICON_FA_CLOUD, "Smoke", grDist, grCol, Settings::ESP::ItemSize::Smoke, false);
 							}
-
-							if (classname == oxorany("Burn"))
+							else if (classname == oxorany("Burn"))
 							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Molotov, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Molotov[0], Settings::ESP::ItemColor::Molotov[1], Settings::ESP::ItemColor::Molotov[2], Settings::ESP::ItemColor::Molotov[3]), true);
+								ImU32 grCol = ImColor(Settings::ESP::ItemColor::Molotov[0], Settings::ESP::ItemColor::Molotov[1], Settings::ESP::ItemColor::Molotov[2], Settings::ESP::ItemColor::Molotov[3]);
+								DrawEspPillTag(draw, Screen.X, Screen.Y, ICON_FA_FIRE, "Molotov", grDist, grCol, Settings::ESP::ItemSize::Molotov, true);
 							}
 						}
 					}
@@ -1286,7 +1243,14 @@ DrawBorderString(
 					ImVec2 aimBonePosSC;
 					if (W2S(aimBonePos, (FVector2D *)&aimBonePosSC))
 					{
-						draw->AddLine(aimBonePosSC, {glWidth / 2.f, FromCenterAimLine ? glHeight / 2.f : (float)glHeight}, ImColor(Settings::ESP::Color::Aimline[0], Settings::ESP::Color::Aimline[1], Settings::ESP::Color::Aimline[2], Settings::ESP::Color::Aimline[3]), Settings::ESP::Size::Aimline);
+						ImVec2 startAim(glWidth * 0.5f, FromCenterAimLine ? (glHeight * 0.5f) : (float)glHeight);
+						ImU32 aimCol = ImColor(Settings::ESP::Color::Aimline[0], Settings::ESP::Color::Aimline[1], Settings::ESP::Color::Aimline[2], Settings::ESP::Color::Aimline[3]);
+						ImU32 aimRgb = aimCol & 0x00FFFFFF;
+						ImVec2 midAim(startAim.x + (aimBonePosSC.x - startAim.x) * 0.45f, startAim.y + (aimBonePosSC.y - startAim.y) * 0.45f);
+						draw->AddLine(startAim, midAim, aimRgb | 0x45000000, std::max(0.8f, Settings::ESP::Size::Aimline * 0.7f));
+						draw->AddLine(midAim, aimBonePosSC, aimCol, Settings::ESP::Size::Aimline);
+						draw->AddCircle(aimBonePosSC, 5.5f, IM_COL32(8, 10, 14, 190), 16, 2.0f);
+						draw->AddCircle(aimBonePosSC, 5.5f, aimCol, 16, 1.3f);
 					}
 				}
 			}
