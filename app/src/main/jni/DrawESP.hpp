@@ -44,12 +44,23 @@ static void DrawEspPillTag(ImDrawList *dl, float x, float y, const char *icon,
     }
 }
 
-// Dynamic Island HUD Counter (ported cleanly from 5_6204086014328186056.h onto BGMI 4.7 SDK)
-static void DrawDynamicIslandCounter(ImDrawList *dl, int screenW, ASTExtraPlayerCharacter *localPlayer,
-                                     int totalEnemies, int totalBots)
+struct DynamicIslandRect
 {
-    if (!dl || !localPlayer || screenW <= 0)
-        return;
+    ImVec2 center;
+    float width;
+    float height;
+    float bottomY;
+};
+
+// Always-visible Dynamic Island Menu Trigger + Live In-Match Threat Counter
+static DynamicIslandRect DrawDynamicIslandCounter(ImDrawList *dl, int screenW,
+                                                  ASTExtraPlayerCharacter *localPlayer,
+                                                  int totalEnemies, int totalBots,
+                                                  bool menuOpen, bool showThreats,
+                                                  bool espHidden)
+{
+    if (!dl || screenW <= 0)
+        return {ImVec2(0.0f, 0.0f), 0.0f, 0.0f, 0.0f};
 
     enum IslandState { ISLAND_IDLE = 0, ISLAND_WALK = 1, ISLAND_JUMP = 2, ISLAND_CROUCH = 3, ISLAND_AIM = 4 };
     static float s_islandAnimTime = 0.0f;
@@ -57,33 +68,47 @@ static void DrawDynamicIslandCounter(ImDrawList *dl, int screenW, ASTExtraPlayer
     static float s_jumpLerp = 0.0f;
     static float s_crouchLerp = 0.0f;
     static float s_aimLerp = 0.0f;
+    static float s_pillWidth = 196.0f;
+    static float s_menuGlowLerp = 0.0f;
 
     ImGuiIO &io = ImGui::GetIO();
     float dt = std::min(io.DeltaTime, 0.05f);
     s_islandAnimTime += dt;
 
-    bool bAim = (localPlayer->bIsGunADS || localPlayer->bIsWeaponFiring);
-    bool bJump = (Tools::IsPtrValid(localPlayer->CharacterMovement) && localPlayer->CharacterMovement->IsFalling());
-    bool bCrouch = (localPlayer->PoseState == ESTEPoseState::ESTEPoseState__Crouch ||
-                    localPlayer->PoseState == ESTEPoseState::ESTEPoseState__CrouchSprint);
-    FVector vel = localPlayer->GetVelocity();
-    bool bWalk = (fabsf(vel.X) > 25.0f || fabsf(vel.Y) > 25.0f);
+    bool hasValidPlayer = !isObjectInvalid(localPlayer);
+    bool matchTelemetry = (!espHidden && showThreats && hasValidPlayer);
 
     IslandState curState = ISLAND_IDLE;
-    if (bAim) curState = ISLAND_AIM;
-    else if (bJump) curState = ISLAND_JUMP;
-    else if (bCrouch) curState = ISLAND_CROUCH;
-    else if (bWalk) curState = ISLAND_WALK;
+    if (matchTelemetry)
+    {
+        bool bAim = (localPlayer->bIsGunADS || localPlayer->bIsWeaponFiring);
+        bool bJump = (Tools::IsPtrValid(localPlayer->CharacterMovement) && localPlayer->CharacterMovement->IsFalling());
+        bool bCrouch = (localPlayer->PoseState == ESTEPoseState::ESTEPoseState__Crouch ||
+                        localPlayer->PoseState == ESTEPoseState::ESTEPoseState__CrouchSprint);
+        FVector vel = localPlayer->GetVelocity();
+        bool bWalk = (fabsf(vel.X) > 25.0f || fabsf(vel.Y) > 25.0f);
 
-    const float lerpSpeed = 5.0f;
-    s_walkLerp   = (curState == ISLAND_WALK)   ? std::min(s_walkLerp + dt * lerpSpeed, 1.0f)   : std::max(s_walkLerp - dt * lerpSpeed, 0.0f);
-    s_jumpLerp   = (curState == ISLAND_JUMP)   ? std::min(s_jumpLerp + dt * lerpSpeed, 1.0f)   : std::max(s_jumpLerp - dt * lerpSpeed, 0.0f);
-    s_crouchLerp = (curState == ISLAND_CROUCH) ? std::min(s_crouchLerp + dt * lerpSpeed, 1.0f) : std::max(s_crouchLerp - dt * lerpSpeed, 0.0f);
-    s_aimLerp    = (curState == ISLAND_AIM)    ? std::min(s_aimLerp + dt * lerpSpeed, 1.0f)    : std::max(s_aimLerp - dt * lerpSpeed, 0.0f);
+        if (bAim) curState = ISLAND_AIM;
+        else if (bJump) curState = ISLAND_JUMP;
+        else if (bCrouch) curState = ISLAND_CROUCH;
+        else if (bWalk) curState = ISLAND_WALK;
+    }
+
+    const float lerpSpeed = 5.5f;
+    s_walkLerp     = (curState == ISLAND_WALK)   ? std::min(s_walkLerp + dt * lerpSpeed, 1.0f)   : std::max(s_walkLerp - dt * lerpSpeed, 0.0f);
+    s_jumpLerp     = (curState == ISLAND_JUMP)   ? std::min(s_jumpLerp + dt * lerpSpeed, 1.0f)   : std::max(s_jumpLerp - dt * lerpSpeed, 0.0f);
+    s_crouchLerp   = (curState == ISLAND_CROUCH) ? std::min(s_crouchLerp + dt * lerpSpeed, 1.0f) : std::max(s_crouchLerp - dt * lerpSpeed, 0.0f);
+    s_aimLerp      = (curState == ISLAND_AIM)    ? std::min(s_aimLerp + dt * lerpSpeed, 1.0f)    : std::max(s_aimLerp - dt * lerpSpeed, 0.0f);
+    s_menuGlowLerp = menuOpen                    ? std::min(s_menuGlowLerp + dt * 7.0f, 1.0f)   : std::max(s_menuGlowLerp - dt * 7.0f, 0.0f);
 
     float curScale  = 1.0f - (1.0f - 0.88f) * s_crouchLerp;
-    float curY      = 46.0f + s_jumpLerp * (-8.0f);
-    float curWidth  = (226.0f + 54.0f * std::max(s_walkLerp, s_aimLerp)) * curScale;
+    float curY      = (matchTelemetry ? 46.0f : 38.0f) + s_jumpLerp * (-8.0f);
+    float targetW   = matchTelemetry
+        ? (226.0f + 54.0f * std::max(s_walkLerp, s_aimLerp))
+        : (192.0f + 18.0f * s_menuGlowLerp);
+    s_pillWidth    += (targetW - s_pillWidth) * std::min(1.0f, dt * 10.0f);
+
+    float curWidth  = s_pillWidth * curScale;
     float curHeight = 32.0f * curScale;
 
     ImVec2 center(screenW * 0.5f, curY);
@@ -93,16 +118,20 @@ static void DrawDynamicIslandCounter(ImDrawList *dl, int screenW, ASTExtraPlayer
 
     ImU32 userAccent = ImColor(Settings::ESP::Color::Count[0], Settings::ESP::Color::Count[1],
                                Settings::ESP::Color::Count[2], Settings::ESP::Color::Count[3]);
-    bool threatNear = (totalEnemies + totalBots > 0);
-    ImU32 glowBase = (curState == ISLAND_AIM || threatNear)
-        ? IM_COL32(255, 46, 84, 255)
-        : (userAccent & 0x00FFFFFF) | 0xFF000000;
+    bool threatNear = matchTelemetry && (totalEnemies + totalBots > 0);
+    ImU32 glowBase = espHidden
+        ? IM_COL32(70, 90, 120, 255)
+        : ((curState == ISLAND_AIM || threatNear || menuOpen)
+            ? IM_COL32(255, 46, 84, 255)
+            : ((userAccent & 0x00FFFFFF) | 0xFF000000));
 
     // Symmetrical multi-layer glow centered on IslandCenter
-    for (int i = 3; i >= 1; i--)
+    int glowScale = espHidden ? 1 : 3;
+    for (int i = glowScale; i >= 1; i--)
     {
         float pad = i * 3.0f * curScale;
-        ImU32 alphaBits = (ImU32)((18 + (4 - i) * 12)) << 24;
+        int baseAlpha = (espHidden ? 10 : (16 + (4 - i) * 12)) + (int)(16.0f * s_menuGlowLerp);
+        ImU32 alphaBits = (ImU32)std::min(255, baseAlpha) << 24;
         dl->AddRectFilled(
             ImVec2(pMin.x - pad, pMin.y - pad),
             ImVec2(pMax.x + pad, pMax.y + pad),
@@ -112,83 +141,122 @@ static void DrawDynamicIslandCounter(ImDrawList *dl, int screenW, ASTExtraPlayer
 
     // Drop shadow + dark Slate-Glass pill body + top highlight
     dl->AddRectFilled(ImVec2(pMin.x, pMin.y + 4.0f * curScale), ImVec2(pMax.x, pMax.y + 4.0f * curScale), IM_COL32(0, 0, 0, 95), radius);
-    dl->AddRectFilled(pMin, pMax, IM_COL32(11, 14, 20, 235), radius);
-    dl->AddRect(pMin, pMax, threatNear ? IM_COL32(255, 46, 84, 175) : IM_COL32(38, 50, 72, 225), radius, 0, 1.1f);
-    dl->AddLine(ImVec2(pMin.x + radius, pMin.y + 1.5f), ImVec2(pMax.x - radius, pMin.y + 1.5f), IM_COL32(255, 255, 255, 55), 1.2f);
+    dl->AddRectFilled(pMin, pMax, IM_COL32(11, 14, 20, espHidden ? 205 : 238), radius);
+    ImU32 borderCol = menuOpen
+        ? IM_COL32(0, 229, 255, 225)
+        : (threatNear ? IM_COL32(255, 46, 84, 185) : IM_COL32(38, 50, 72, 225));
+    dl->AddRect(pMin, pMax, borderCol, radius, 0, 1.2f);
+    dl->AddLine(ImVec2(pMin.x + radius, pMin.y + 1.5f), ImVec2(pMax.x - radius, pMin.y + 1.5f), IM_COL32(255, 255, 255, 60), 1.2f);
 
     ImFont *fnt = ImGui::GetFont();
     float badgeFontSz = 14.0f * curScale;
-    float dotRadius = 5.5f * curScale;
+    float dotRadius = 5.0f * curScale;
 
-    // Left: Real Players (Crimson dot + count)
-    ImVec2 dotLeft(pMin.x + 16.0f * curScale, center.y);
-    dl->AddCircleFilled(dotLeft, dotRadius, IM_COL32(255, 46, 84, 255), 16);
-    std::string realStr = std::to_string(totalEnemies);
-    ImVec2 realSz = fnt->CalcTextSizeA(badgeFontSz, FLT_MAX, 0.0f, realStr.c_str());
-    dl->AddText(fnt, badgeFontSz, ImVec2(dotLeft.x + dotRadius + 6.0f, center.y - realSz.y * 0.5f), IM_COL32(240, 245, 252, 255), realStr.c_str());
-
-    // Right: Bots (Emerald dot + count)
-    ImVec2 dotRight(pMax.x - 16.0f * curScale, center.y);
-    dl->AddCircleFilled(dotRight, dotRadius, IM_COL32(25, 216, 117, 255), 16);
-    std::string botStr = std::to_string(totalBots);
-    ImVec2 botSz = fnt->CalcTextSizeA(badgeFontSz, FLT_MAX, 0.0f, botStr.c_str());
-    dl->AddText(fnt, badgeFontSz, ImVec2(dotRight.x - dotRadius - 6.0f - botSz.x, center.y - botSz.y * 0.5f), IM_COL32(240, 245, 252, 255), botStr.c_str());
-
-    // Center live status (Ammo / Jump / Crouch / Move / Idle)
-    std::string centerStr;
-    ImU32 centerCol = IM_COL32(200, 212, 228, 255);
-    float centerYOffset = 0.0f;
-
-    if (curState == ISLAND_AIM)
+    if (matchTelemetry)
     {
-        int curAmmo = 0, maxAmmo = 0;
-        auto wmc = localPlayer->WeaponManagerComponent;
-        if (Tools::IsPtrValid(wmc))
+        // Left: Real Players (Crimson dot + count)
+        ImVec2 dotLeft(pMin.x + 16.0f * curScale, center.y);
+        dl->AddCircleFilled(dotLeft, dotRadius, IM_COL32(255, 46, 84, 255), 16);
+        std::string realStr = std::to_string(totalEnemies);
+        ImVec2 realSz = fnt->CalcTextSizeA(badgeFontSz, FLT_MAX, 0.0f, realStr.c_str());
+        dl->AddText(fnt, badgeFontSz, ImVec2(dotLeft.x + dotRadius + 6.0f, center.y - realSz.y * 0.5f), IM_COL32(240, 245, 252, 255), realStr.c_str());
+
+        // Right: Bots (Emerald dot + count)
+        ImVec2 dotRight(pMax.x - 16.0f * curScale, center.y);
+        dl->AddCircleFilled(dotRight, dotRadius, IM_COL32(25, 216, 117, 255), 16);
+        std::string botStr = std::to_string(totalBots);
+        ImVec2 botSz = fnt->CalcTextSizeA(badgeFontSz, FLT_MAX, 0.0f, botStr.c_str());
+        dl->AddText(fnt, badgeFontSz, ImVec2(dotRight.x - dotRadius - 6.0f - botSz.x, center.y - botSz.y * 0.5f), IM_COL32(240, 245, 252, 255), botStr.c_str());
+
+        // Center live status (Ammo / Jump / Crouch / Move / Idle)
+        std::string centerStr;
+        ImU32 centerCol = IM_COL32(200, 212, 228, 255);
+        float centerYOffset = 0.0f;
+
+        if (curState == ISLAND_AIM)
         {
-            auto curWep = (ASTExtraShootWeapon *)wmc->CurrentWeaponReplicated;
-            if (!isObjectInvalid(curWep))
+            int curAmmo = 0, maxAmmo = 0;
+            auto wmc = localPlayer->WeaponManagerComponent;
+            if (Tools::IsPtrValid(wmc))
             {
-                curAmmo = curWep->GetCurBulletNumInClipForUI();
-                maxAmmo = curWep->CurMaxBulletNumInOneClip;
+                auto curWep = (ASTExtraShootWeapon *)wmc->CurrentWeaponReplicated;
+                if (!isObjectInvalid(curWep))
+                {
+                    curAmmo = curWep->GetCurBulletNumInClipForUI();
+                    maxAmmo = curWep->CurMaxBulletNumInOneClip;
+                }
             }
+            centerStr = (maxAmmo > 0)
+                ? (std::string(ICON_FA_CROSSHAIRS " ") + std::to_string(curAmmo) + "/" + std::to_string(maxAmmo))
+                : std::string(ICON_FA_CROSSHAIRS " AIM");
+            centerCol = IM_COL32(255, 215, 70, 255);
         }
-        centerStr = (maxAmmo > 0)
-            ? (std::string(ICON_FA_CROSSHAIRS " ") + std::to_string(curAmmo) + "/" + std::to_string(maxAmmo))
-            : std::string(ICON_FA_CROSSHAIRS " AIM");
-        centerCol = IM_COL32(255, 215, 70, 255);
-    }
-    else if (curState == ISLAND_JUMP)
-    {
-        centerYOffset = sinf(s_islandAnimTime * 8.0f) * 2.0f;
-        centerStr = ICON_FA_ARROW_UP " JUMP";
-        centerCol = IM_COL32(0, 229, 255, 255);
-    }
-    else if (curState == ISLAND_CROUCH)
-    {
-        centerStr = ICON_FA_ARROW_DOWN " CROUCH";
-        centerCol = IM_COL32(170, 185, 205, 255);
-    }
-    else if (curState == ISLAND_WALK)
-    {
-        int a = 185 + (int)(70.0f * fabsf(sinf(s_islandAnimTime * 4.0f)));
-        centerStr = ICON_FA_RUNNING " MOVE";
-        centerCol = IM_COL32(0, 229, 255, a);
+        else if (curState == ISLAND_JUMP)
+        {
+            centerYOffset = sinf(s_islandAnimTime * 8.0f) * 2.0f;
+            centerStr = ICON_FA_ARROW_UP " JUMP";
+            centerCol = IM_COL32(0, 229, 255, 255);
+        }
+        else if (curState == ISLAND_CROUCH)
+        {
+            centerStr = ICON_FA_ARROW_DOWN " CROUCH";
+            centerCol = IM_COL32(170, 185, 205, 255);
+        }
+        else if (curState == ISLAND_WALK)
+        {
+            int a = 185 + (int)(70.0f * fabsf(sinf(s_islandAnimTime * 4.0f)));
+            centerStr = ICON_FA_RUNNING " MOVE";
+            centerCol = IM_COL32(0, 229, 255, a);
+        }
+        else
+        {
+            centerStr = threatNear ? (ICON_FA_SKULL " ALERT") : (ICON_FA_SHIELD_ALT " CLEAR");
+            centerCol = threatNear ? IM_COL32(255, 95, 120, 255) : IM_COL32(130, 150, 175, 255);
+        }
+
+        float centerFontSz = 14.0f * curScale;
+        ImVec2 cSz = fnt->CalcTextSizeA(centerFontSz, FLT_MAX, 0.0f, centerStr.c_str());
+        dl->AddText(fnt, centerFontSz, ImVec2(center.x - cSz.x * 0.5f, center.y - cSz.y * 0.5f + centerYOffset), centerCol, centerStr.c_str());
     }
     else
     {
-        centerStr = threatNear ? (ICON_FA_SKULL " ALERT") : (ICON_FA_SHIELD_ALT " CLEAR");
-        centerCol = threatNear ? IM_COL32(255, 95, 120, 255) : IM_COL32(130, 150, 175, 255);
-    }
+        // Always-available Lobby / Compact / Hide-ESP Dynamic Island Menu Trigger
+        float pulse = 0.5f + 0.5f * sinf(s_islandAnimTime * 3.5f);
+        ImVec2 dotLeft(pMin.x + 16.0f * curScale, center.y);
+        ImU32 leftCol = espHidden
+            ? IM_COL32(110, 130, 155, 210)
+            : (menuOpen ? IM_COL32(0, 229, 255, 255) : IM_COL32(255, 46, 84, 210 + (int)(45.0f * pulse)));
+        dl->AddCircleFilled(dotLeft, dotRadius, leftCol, 16);
 
-    float centerFontSz = 14.0f * curScale;
-    ImVec2 cSz = fnt->CalcTextSizeA(centerFontSz, FLT_MAX, 0.0f, centerStr.c_str());
-    dl->AddText(fnt, centerFontSz, ImVec2(center.x - cSz.x * 0.5f, center.y - cSz.y * 0.5f + centerYOffset), centerCol, centerStr.c_str());
+        const char *brandLeft = "Ghop";
+        const char *brandRight = "Ghop";
+        const char *suffixTxt = espHidden ? " HIDDEN" : (menuOpen ? " OPEN" : " 4.7");
+        ImVec2 s1 = fnt->CalcTextSizeA(badgeFontSz, FLT_MAX, 0.0f, brandLeft);
+        ImVec2 s2 = fnt->CalcTextSizeA(badgeFontSz, FLT_MAX, 0.0f, brandRight);
+        ImVec2 s3 = fnt->CalcTextSizeA(badgeFontSz, FLT_MAX, 0.0f, suffixTxt);
+        float totalTxtW = s1.x + s2.x + s3.x;
+        float tx = center.x - totalTxtW * 0.5f;
+        float ty = center.y - s1.y * 0.5f;
+        dl->AddText(fnt, badgeFontSz, ImVec2(tx, ty), IM_COL32(238, 244, 250, 255), brandLeft);
+        dl->AddText(fnt, badgeFontSz, ImVec2(tx + s1.x, ty), IM_COL32(255, 46, 84, 255), brandRight);
+        dl->AddText(fnt, badgeFontSz, ImVec2(tx + s1.x + s2.x, ty),
+                    espHidden ? IM_COL32(130, 150, 175, 230) : IM_COL32(0, 229, 255, 255), suffixTxt);
+
+        ImVec2 dotRight(pMax.x - 16.0f * curScale, center.y);
+        const char *rightIcon = espHidden ? ICON_FA_EYE_SLASH : (menuOpen ? ICON_FA_CHEVRON_UP : ICON_FA_BARS);
+        float iconSzPx = 12.0f * curScale;
+        ImVec2 rSz = fnt->CalcTextSizeA(iconSzPx, FLT_MAX, 0.0f, rightIcon);
+        dl->AddText(fnt, iconSzPx, ImVec2(dotRight.x - rSz.x * 0.5f, center.y - rSz.y * 0.5f),
+                    menuOpen ? IM_COL32(0, 229, 255, 255) : IM_COL32(180, 196, 218, 230), rightIcon);
+    }
 
     if (curState == ISLAND_JUMP && s_jumpLerp > 0.2f)
     {
         int tailA = (int)((1.0f - s_jumpLerp) * 140.0f);
         dl->AddRectFilled(ImVec2(pMin.x + 18.0f, pMax.y + 2.0f), ImVec2(pMax.x - 18.0f, pMax.y + 5.0f), IM_COL32(0, 229, 255, tailA), 3.0f);
     }
+
+    return {center, curWidth, curHeight, pMax.y};
 }
 
 void GameInformationThread()
@@ -206,7 +274,7 @@ blinkState = !blinkState;
 }    
 }
 
-	if (GameInfo)
+	if (GameInfo && !HideESP)
 	{
 		ImGuiStyle &style = ImGui::GetStyle();
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f);
@@ -262,7 +330,7 @@ void *GameInformation(void *)
 	{
 		int tickMs = (UpdateTickValue >= 16) ? UpdateTickValue : 100;
 		bool slept = false;
-		if (GameInfo)
+		if (GameInfo && !HideESP)
 		{
 			auto GWorld = GetWorld();
 			if (GWorld)
@@ -315,6 +383,10 @@ void DrawESP(ImDrawList *draw, int screenWidth, int screenHeight)
 
 if (CheckAccess && CheckAccess2 == 1)
    {
+		g_IslandEnemies = 0;
+		g_IslandBots = 0;
+		g_IslandLocalPlayer = nullptr;
+
 		GameInformationThread();
 
 		auto Actors = GetActors();
@@ -361,9 +433,10 @@ if (CheckAccess && CheckAccess2 == 1)
 			{
 				g_PlayerController = localController;
 				g_PlayerCharacter = localPlayer;
+				g_IslandLocalPlayer = localPlayer;
                 
-					
-						
+			if (!HideESP)
+			{
 				FVector ViewPosY{0, 0, 0};
 				if (localPlayer)
 				{
@@ -1173,10 +1246,8 @@ DrawBorderString(
 
 
 
-			if (TotalEnemy)
-			{
-				DrawDynamicIslandCounter(draw, screenWidth, localPlayer, totalEnemies, totalBots);
-			}
+			g_IslandEnemies = totalEnemies;
+			g_IslandBots = totalBots;
 
 				if (CrossController && OverlayCrosshair && draw && !localPlayer->bIsGunADS)
 				{
@@ -1209,6 +1280,7 @@ DrawBorderString(
 					draw->AddLine(ImVec2(cx, cy + gap), ImVec2(cx, cy + gap + len), crossCol, 1.6f);
 					draw->AddCircleFilled(ImVec2(cx, cy), 1.8f, crossCol);
 				}
+			} // end !HideESP
 		     	} // localPlayer Finish
 		     	else
 		     	{

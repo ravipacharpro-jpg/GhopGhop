@@ -983,50 +983,134 @@ if (ImGui::Button(OBFUSCATE("Login"), {206.f, 31.f}))
             ShowMenu = false;
         }
 
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6, 5));
-        static auto Flags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar;
+        static float s_menuAnim = 0.0f;
+        static float s_islandRipple = 0.0f;
+        float dtAnim = std::min(Io.DeltaTime, 0.05f);
+        const float animSpeed = 6.2f;
+        s_menuAnim = ShowMenu
+            ? std::min(s_menuAnim + dtAnim * animSpeed, 1.0f)
+            : std::max(s_menuAnim - dtAnim * animSpeed, 0.0f);
+        if (s_islandRipple > 0.0f)
+            s_islandRipple = std::max(0.0f, s_islandRipple - dtAnim * 2.6f);
 
-        ImGui::SetNextWindowSize({176, 48});
-        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.043f, 0.055f, 0.078f, 0.92f));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12.0f);
+        float menuEase = 1.0f - powf(1.0f - s_menuAnim, 3.0f);
+        float t1 = s_menuAnim - 1.0f;
+        float menuSpring = ShowMenu
+            ? (1.0f + 1.45f * t1 * t1 * t1 + 0.45f * t1 * t1)
+            : menuEase;
 
-        if (ImGui::Begin(OBFUSCATE("##OpenButton"), 0, Flags | ImGuiWindowFlags_NoTitleBar))
+        ImDrawList *fgDraw = ImGui::GetForegroundDrawList();
+        ASTExtraPlayerCharacter *islandPlayer = (!HideESP && !isObjectInvalid(g_IslandLocalPlayer)) ? g_IslandLocalPlayer : nullptr;
+        DynamicIslandRect islandGeo = DrawDynamicIslandCounter(
+            fgDraw,
+            glWidth,
+            islandPlayer,
+            g_IslandEnemies,
+            g_IslandBots,
+            ShowMenu || (s_menuAnim > 0.01f),
+            TotalEnemy,
+            HideESP);
+
+        if (islandGeo.width > 0.0f && islandGeo.height > 0.0f)
         {
-            ImGui::SetCursorPos(ImVec2(8, 7));
-            ImVec4 pillActive = ImVec4(1.000f, 0.180f, 0.329f, 1.00f);
-            ImVec4 pillIdle = ImVec4(0.098f, 0.133f, 0.192f, 1.00f);
+            if (s_islandRipple > 0.01f && fgDraw)
+            {
+                float rp = 1.0f - s_islandRipple;
+                float rExpand1 = rp * 26.0f;
+                float rExpand2 = rp * 42.0f;
+                int a1 = (int)(s_islandRipple * 185.0f);
+                int a2 = (int)(s_islandRipple * 110.0f);
+                float hw = islandGeo.width * 0.5f;
+                float hh = islandGeo.height * 0.5f;
+                float baseR = hh;
+                fgDraw->AddRect(
+                    ImVec2(islandGeo.center.x - hw - rExpand1, islandGeo.center.y - hh - rExpand1 * 0.55f),
+                    ImVec2(islandGeo.center.x + hw + rExpand1, islandGeo.center.y + hh + rExpand1 * 0.55f),
+                    IM_COL32(0, 229, 255, a1), baseR + rExpand1 * 0.55f, 0, 2.0f);
+                fgDraw->AddRect(
+                    ImVec2(islandGeo.center.x - hw - rExpand2, islandGeo.center.y - hh - rExpand2 * 0.55f),
+                    ImVec2(islandGeo.center.x + hw + rExpand2, islandGeo.center.y + hh + rExpand2 * 0.55f),
+                    IM_COL32(255, 46, 84, a2), baseR + rExpand2 * 0.55f, 0, 1.5f);
+            }
 
-            ImGui::PushStyleColor(ImGuiCol_Button, ShowMenu ? pillActive : pillIdle);
-            if (ImGui::Button(OBFUSCATE(ICON_FA_PLAY), ImVec2(36, 32)))
-                ShowMenu = !ShowMenu;
-
-            ImGui::SameLine(0.0f, 8.0f);
-            ImGui::TextUnformatted(OBFUSCATE("Ghop"));
-            ImGui::SameLine(0.0f, 0.0f);
-            ImGui::TextColored(ImVec4(1.000f, 0.180f, 0.329f, 1.0f), OBFUSCATE("Ghop"));
-            ImGui::PopStyleColor();
+            float hitW = islandGeo.width + 18.0f;
+            float hitH = islandGeo.height + 16.0f;
+            ImGui::SetNextWindowPos(ImVec2(islandGeo.center.x - hitW * 0.5f, islandGeo.center.y - hitH * 0.5f), ImGuiCond_Always);
+            ImGui::SetNextWindowSize(ImVec2(hitW, hitH), ImGuiCond_Always);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+            if (ImGui::Begin(OBFUSCATE("##DynamicIslandMenu"), nullptr,
+                ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse |
+                ImGuiWindowFlags_NoBackground))
+            {
+                if (ImGui::InvisibleButton(OBFUSCATE("##IslandToggle"), ImVec2(hitW, hitH)))
+                {
+                    ShowMenu = !ShowMenu;
+                    s_islandRipple = 1.0f;
+                }
+            }
+            ImGui::End();
+            ImGui::PopStyleVar(2);
         }
-        ImGui::End();
-        ImGui::PopStyleVar(2);
-        ImGui::PopStyleColor();
 
-        if (ShowMenu)
+        if (ShowMenu || s_menuAnim > 0.01f)
         {
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(7, 4));
-            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12.0f);
+            float startW = (islandGeo.width > 0.0f) ? islandGeo.width : 200.0f;
+            float startH = (islandGeo.height > 0.0f) ? islandGeo.height : 32.0f;
+            float startX = (islandGeo.width > 0.0f) ? (islandGeo.center.x - startW * 0.5f) : (glWidth * 0.5f - 100.0f);
+            float startY = (islandGeo.height > 0.0f) ? (islandGeo.center.y - startH * 0.5f) : 26.0f;
+            float islandClearY = (islandGeo.bottomY > 0.0f) ? (islandGeo.bottomY + 10.0f) : 68.0f;
 
-            static auto MenuFlags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoTitleBar;
+            float targetW = 860.0f;
+            float targetH = 620.0f;
+            float targetX = glWidth * 0.5f - targetW * 0.5f;
+            float targetY = std::max(islandClearY, (glHeight - targetH) * 0.5f);
+            if (targetY + targetH > (float)glHeight - 6.0f)
+                targetY = std::max(islandClearY, (float)glHeight - targetH - 6.0f);
+
+            float curMenuW = std::max(startW, startW + (targetW - startW) * menuSpring);
+            float curMenuH = std::max(startH, startH + (targetH - startH) * menuSpring);
+            float curMenuX = startX + (targetX - startX) * menuEase - (curMenuW - (startW + (targetW - startW) * menuEase)) * 0.5f;
+            float curMenuY = startY + (targetY - startY) * menuEase;
+            float menuAlpha = std::max(0.05f, std::min(1.0f, menuEase * 1.15f));
+
+            if (s_menuAnim < 0.99f && fgDraw)
+            {
+                float fxAlpha = sinf(menuEase * 3.14159f);
+                int beamA = (int)(fxAlpha * 170.0f);
+                int glowA = (int)(fxAlpha * 145.0f);
+                if (islandGeo.bottomY > 0.0f && curMenuY > islandGeo.bottomY)
+                {
+                    fgDraw->AddLine(
+                        ImVec2(islandGeo.center.x, islandGeo.bottomY),
+                        ImVec2(curMenuX + curMenuW * 0.5f, curMenuY),
+                        IM_COL32(0, 229, 255, beamA), 2.5f);
+                }
+                fgDraw->AddRect(
+                    ImVec2(curMenuX - 3.0f, curMenuY - 3.0f),
+                    ImVec2(curMenuX + curMenuW + 3.0f, curMenuY + curMenuH + 3.0f),
+                    IM_COL32(255, 46, 84, glowA), 14.0f, 0, 2.2f);
+            }
+
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(7, 4));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12.0f + std::max(0.0f, 1.0f - menuEase) * 8.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_Alpha, menuAlpha);
+
+            auto MenuFlags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove;
+            if (!ShowMenu)
+                MenuFlags |= ImGuiWindowFlags_NoInputs;
 
             static ImVec4 active = ImVec4(1.000f, 0.180f, 0.329f, 1.00f);
             static ImVec4 inactive = ImVec4(0.075f, 0.098f, 0.141f, 0.65f);
             ImVec4 slateCardBg = ImVec4(0.075f, 0.098f, 0.141f, 0.92f);
 
-            ImGui::SetNextWindowSize({860, 620});
-            ImGui::SetNextWindowPos(ImVec2(glWidth * 0.5f - 430.0f, glHeight * 0.5f - 310.0f), ImGuiCond_Once);
+            ImGui::SetNextWindowSize(ImVec2(curMenuW, curMenuH), ImGuiCond_Always);
+            ImGui::SetNextWindowPos(ImVec2(curMenuX, curMenuY), ImGuiCond_Always);
 
             if (ImGui::Begin(OBFUSCATE("#####GhopGhopBegin"), &opened, MenuFlags))
             {
-                if (CheckAccess && CheckAccess2 == 1)
+                if (CheckAccess && CheckAccess2 == 1 && menuEase > 0.22f)
                 {
                     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
                     ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.0f);
@@ -1197,6 +1281,8 @@ if (tab == 1)
         {
             ImGui::BeginChild(OBFUSCATE("###Esp"), ImVec2(226, 518), true);
             {
+                GhopToggle(OBFUSCATE("Hide ESP"), &HideESP);
+                ImGui::Separator();
                 GhopToggle(OBFUSCATE("Enemy Line"), &PlayerLine);
                 GhopToggle(OBFUSCATE("Enemy Name"), &PlayerName);
                 GhopToggle(OBFUSCATE("Enemy Skeleton"), &PlayerSkeleton);
@@ -1442,10 +1528,10 @@ if (tab == 1)
         }
 
         // Dynamic Island Tab
-        if (TotalEnemy && ImGui::BeginTabItem(OBFUSCATE("Dynamic Island")))
+        if (ImGui::BeginTabItem(OBFUSCATE("Dynamic Island")))
         {
             ImGui::TextColored(ImVec4(0.000f, 0.898f, 1.000f, 1.0f), OBFUSCATE("Animated Dynamic Island HUD"));
-            ImGui::TextDisabled(OBFUSCATE("Shows Enemy/Bot count, Pose (Walk/Jump/Crouch) & Aim Ammo"));
+            ImGui::TextDisabled(OBFUSCATE("Always-on Menu Trigger + In-Match Threat Counter"));
             ImGui::Separator();
             ImGui::Text(OBFUSCATE("Glow Accent Color "));
             ImGui::SameLine();
@@ -2476,7 +2562,7 @@ ImGui::EndChild();
             }
             ImGui::End();
 
-            ImGui::PopStyleVar(2); // FramePadding & WindowRounding geri döner
+            ImGui::PopStyleVar(3); // FramePadding, WindowRounding & Alpha
         }
     }
 }
