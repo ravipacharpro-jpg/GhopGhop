@@ -1028,7 +1028,7 @@ DrawBorderString(font2, Settings::ESP::Size::TextHealth, Text, Screen.X, (Screen
 
 								for (const auto &rule : kItemRules)
 								{
-									if (*(rule.enabled) && classname == oxorany(rule.name))
+									if (*(rule.enabled) && classname == rule.name)
 									{
 										ImU32 col = ImColor(rule.color[0], rule.color[1], rule.color[2], rule.color[3]);
 										DrawEspPillTag(draw, Screen.X, Screen.Y, rule.icon, classname, distM, col, *(rule.size), false);
@@ -1215,8 +1215,7 @@ DrawBorderString(
 		     		g_PlayerController = localController;
 		     		g_PlayerCharacter = nullptr;
 		     	}
-	          } // end of player esp
-			}
+	          } // end of localController
 			else
 			{
 				g_PlayerController = nullptr;
