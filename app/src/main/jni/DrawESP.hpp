@@ -408,6 +408,7 @@ void RenderGameInformationUI(const GhopGameInfoSnapshot &gi, bool allowRender)
             {
                 ImGui::Text(OBFUSCATE("Not in match."));
                 DistanceTravelled = 0;
+                GameInfovelocity = 0;
             }
         }
         ImGui::End();
@@ -431,56 +432,9 @@ void GameInformationThread()
 }
 void *GameInformation(void *)
 {
-	vector<float> avgVelo;
-	while (true)
-	{
-		int tickMs = (UpdateTickValue >= 16) ? UpdateTickValue : 100;
-		bool slept = false;
-		bool gameInfoAllow = GhopOverlay::g_SurfaceOverlayActive.load(std::memory_order_relaxed) || !HideESP;
-		if (GameInfo && gameInfoAllow)
-		{
-			auto GWorld = GetWorld();
-			if (GWorld)
-			{
-				UNetDriver *NetDriver = GWorld->NetDriver;
-				if (NetDriver)
-				{
-					if (g_PlayerCharacter && Tools::IsPtrValid(g_PlayerCharacter->RootComponent))
-					{
-						auto rootc = g_PlayerCharacter->RootComponent;
-						FVector Pi = rootc->RelativeLocation;
-						Pi.Z = 0;
-						std::this_thread::sleep_for(std::chrono::milliseconds(tickMs));
-						slept = true;
-						if (g_PlayerCharacter && Tools::IsPtrValid(g_PlayerCharacter->RootComponent))
-						{
-							FVector Pf = g_PlayerCharacter->RootComponent->RelativeLocation;
-							Pf.Z = 0;
-
-							float displacement = ((GetDistVec(Pf, Pi)) / 100); // metre
-							float velocity = ((displacement * 1000) / (float)tickMs); // m/s
-							DistanceTravelled += displacement;
-							if (avgVelo.size() < 5)
-							{
-								avgVelo.push_back(velocity);
-							}
-							else
-							{
-								double maxii = *max_element(avgVelo.begin(), avgVelo.end());
-								GameInfovelocity = maxii;
-								avgVelo.clear();
-							}
-							GameInfovelocity = velocity;
-						}
-					}
-				}
-			}
-		}
-		if (!slept)
-		{
-			std::this_thread::sleep_for(std::chrono::milliseconds(tickMs));
-		}
-	}
+	// DistanceTravelled & GameInfovelocity are now computed synchronously inside DrawESP
+	// on the GameThread (or inline render thread) to prevent cross-thread RootComponent UAF.
+	return nullptr;
 }
 
 
@@ -556,6 +510,52 @@ if (CheckAccess && CheckAccess2 == 1)
 			if (localPlayer)
 			{
 				g_IslandLocalPlayer = localPlayer;
+
+				{
+					static bool s_hasLastGamePos = false;
+					static FVector s_lastGamePos{};
+					static ASTExtraPlayerCharacter *s_lastGamePlayer = nullptr;
+					static auto s_lastGameTime = std::chrono::steady_clock::now();
+					if (GameInfo)
+					{
+						auto now = std::chrono::steady_clock::now();
+						FVector curLoc = localPlayer->K2_GetActorLocation();
+						curLoc.Z = 0.0f;
+						if (!s_hasLastGamePos || s_lastGamePlayer != localPlayer)
+						{
+							s_hasLastGamePos = true;
+							s_lastGamePlayer = localPlayer;
+							s_lastGamePos = curLoc;
+							s_lastGameTime = now;
+							GameInfovelocity = 0.0f;
+						}
+						else
+						{
+							float elapsedMs = std::chrono::duration<float, std::milli>(now - s_lastGameTime).count();
+							int tickMs = (UpdateTickValue >= 16) ? UpdateTickValue : 100;
+							if (elapsedMs >= (float)tickMs)
+							{
+								float disp = GetDistVec(curLoc, s_lastGamePos) / 100.0f;
+								if (disp < 250.0f)
+								{
+									DistanceTravelled += disp;
+									GameInfovelocity = (disp * 1000.0f) / elapsedMs;
+								}
+								else
+								{
+									GameInfovelocity = 0.0f;
+								}
+								s_lastGamePos = curLoc;
+								s_lastGameTime = now;
+							}
+						}
+					}
+					else
+					{
+						s_hasLastGamePos = false;
+						s_lastGamePlayer = nullptr;
+					}
+				}
 
 				if (outFrame)
 				{
@@ -1082,7 +1082,7 @@ if (CheckAccess && CheckAccess2 == 1)
 					{
 						auto InGame = (ASTExtraGameStateBase *)Actor;
 						curGameState = InGame;
-						if (GameInformation && localController && localPlayer)
+						if (GameInfo && localController && localPlayer)
 						{
 							int TimeRemind;
 							alivePlayerNum = InGame->AlivePlayerNum;
