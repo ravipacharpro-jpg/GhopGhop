@@ -75,6 +75,15 @@ return Instance->Engine->GameViewport->World;
 return nullptr;
 }
 
+SDK::UEngine *GetEngineSafe() {
+static SDK::UBackendHUD *Instance = nullptr;
+if (!Instance)
+Instance = SDK::UGameBackendHUD::GetInstance();
+if (Instance && Tools::IsPtrValid(Instance->Engine))
+return Instance->Engine;
+return nullptr;
+}
+
 // Fast TBI-aware user-space pointer sanity check without per-actor /dev/random write() syscalls.
 inline bool IsFastPtrSane(const void *p) {
     uintptr_t u = reinterpret_cast<uintptr_t>(p) & 0x00FFFFFFFFFFFFFFULL;
@@ -1829,6 +1838,7 @@ ImGui::EndChild();
                             GhopToggle(OBFUSCATE("Player Size"), &PlayerSize, 1);
                             GhopToggle(OBFUSCATE("No Fog"), &NoFog, 1);
                             GhopToggle(OBFUSCATE("No Grass"), &NoGrass, 1);
+                            GhopToggle(OBFUSCATE("Unlock 120 FPS"), &Unlock120FPS, 1);
                             GhopToggle(OBFUSCATE("X Effect"), &XEffect, 1);
                             GhopToggle(OBFUSCATE("Universal Holo Camo"), &HoloCamo, 1);
                             GhopToggle(OBFUSCATE("Smart Loot"), &SmartLoot, 2);
@@ -4360,6 +4370,82 @@ void RunMemoryFeatures()
             ParachuteComponent->Opened_MaxForwardExtraFallSpeed = 5000;
             ParachuteComponent->AllowMaxDiatanceSqAtServer = 40000;
             ParachuteComponent->MaxZAllowDistance = 40000;
+        }
+    }
+
+    static bool s_120FpsWasOn = false;
+    static bool s_orig120Captured = false;
+    static float s_origGusLimit = 0.0f;
+    static bool s_origGusVsync = false;
+    static unsigned char s_origEngSmooth = 1;
+    static unsigned char s_origEngFixed = 0;
+    static FFloatRange s_origSmoothRange{};
+    static long long s_last120Ms = 0;
+    if ((Unlock120FPS && (nowMs - s_last120Ms >= 500 || !s_120FpsWasOn)) || (!Unlock120FPS && s_120FpsWasOn))
+    {
+        s_last120Ms = nowMs;
+        UGameUserSettings *gus = UGameUserSettings::GetGameUserSettings();
+        UEngine *eng = GetEngineSafe();
+        UWorld *w120 = GetWorld();
+        if (!s_orig120Captured)
+        {
+            s_orig120Captured = true;
+            if (Tools::IsPtrValid(gus))
+            {
+                s_origGusLimit = gus->FrameRateLimit;
+                s_origGusVsync = gus->bUseVSync;
+            }
+            if (Tools::IsPtrValid(eng))
+            {
+                s_origEngSmooth = eng->bSmoothFrameRate;
+                s_origEngFixed = eng->bUseFixedFrameRate;
+                s_origSmoothRange = eng->SmoothedFrameRateRange;
+            }
+        }
+        if (Unlock120FPS)
+        {
+            if (Tools::IsPtrValid(gus))
+            {
+                gus->FrameRateLimit = 120.0f;
+                gus->SetFrameRateLimit(120.0f);
+                gus->SetVSyncEnabled(false);
+            }
+            if (Tools::IsPtrValid(eng))
+            {
+                eng->bSmoothFrameRate = 1;
+                eng->bUseFixedFrameRate = 0;
+                eng->SmoothedFrameRateRange.LowerBound.Value = 30.0f;
+                eng->SmoothedFrameRateRange.UpperBound.Value = 120.0f;
+            }
+            if (!s_120FpsWasOn && !isObjectInvalid(w120))
+            {
+                UKismetSystemLibrary::ExecuteConsoleCommand(w120, FString(L"t.MaxFPS 120"), nullptr);
+                UKismetSystemLibrary::ExecuteConsoleCommand(w120, FString(L"r.PUBGDeviceFPSDef 120"), nullptr);
+                UKismetSystemLibrary::ExecuteConsoleCommand(w120, FString(L"r.PUBGDeviceFPSLow 120"), nullptr);
+                UKismetSystemLibrary::ExecuteConsoleCommand(w120, FString(L"r.PUBGDeviceFPSMid 120"), nullptr);
+                UKismetSystemLibrary::ExecuteConsoleCommand(w120, FString(L"r.PUBGDeviceFPSHigh 120"), nullptr);
+                UKismetSystemLibrary::ExecuteConsoleCommand(w120, FString(L"r.PUBGDeviceFPSHDR 120"), nullptr);
+                UKismetSystemLibrary::ExecuteConsoleCommand(w120, FString(L"r.PUBGDeviceFPSUltralHigh 120"), nullptr);
+            }
+            s_120FpsWasOn = true;
+        }
+        else if (s_120FpsWasOn)
+        {
+            s_120FpsWasOn = false;
+            if (Tools::IsPtrValid(gus))
+            {
+                gus->FrameRateLimit = s_origGusLimit;
+                gus->SetFrameRateLimit(s_origGusLimit);
+                gus->SetVSyncEnabled(s_origGusVsync);
+            }
+            if (Tools::IsPtrValid(eng))
+            {
+                eng->bSmoothFrameRate = s_origEngSmooth;
+                eng->bUseFixedFrameRate = s_origEngFixed;
+                eng->SmoothedFrameRateRange = s_origSmoothRange;
+            }
+            if (!isObjectInvalid(w120))
+                UKismetSystemLibrary::ExecuteConsoleCommand(w120, FString(L"t.MaxFPS 0"), nullptr);
         }
     }
 
