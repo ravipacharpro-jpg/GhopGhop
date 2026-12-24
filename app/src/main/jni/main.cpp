@@ -3641,19 +3641,13 @@ void RunMemoryFeatures()
             int specCount = 0;
             if (PlayerSpectator && !g_PlayerCharacter->bDead)
             {
-                USpectatorComponent *specComp = g_PlayerCharacter->SpectatorComponent;
-                if (!Tools::IsPtrValid(specComp))
-                    specComp = g_PlayerController->SpectatorComponent;
+                USpectatorComponent *specComp = g_PlayerController->SpectatorComponent;
                 if (Tools::IsPtrValid(specComp) && !isObjectInvalid(specComp))
                 {
                     auto observers = specComp->GetOwnerObservers();
                     specCount = std::max(0, std::min(64, observers.Num()));
-                    if (specCount == 0 && (g_PlayerCharacter->IsBeSpectated() || specComp->IsOwnerBeSpectated()))
+                    if (specCount == 0 && specComp->IsOwnerBeSpectated())
                         specCount = 1;
-                }
-                else if (g_PlayerCharacter->IsBeSpectated())
-                {
-                    specCount = 1;
                 }
             }
             GhopOverlay::g_SpectatorCount.store(specCount, std::memory_order_relaxed);
