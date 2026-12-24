@@ -13,6 +13,7 @@
 #include "ImGui/imgui_internal.h"
 #include "ImGui/imgui_impl_android.h"
 #include "ImGui/imgui_impl_opengl3.h"
+#include "AImGui/AImGui.hpp"
 #include "VOIDAdmin/plthook.h"
 #include "VOIDAdmin/obfuscate.h"
 #include "VOIDAdmin/json.hpp"
@@ -845,121 +846,100 @@ static bool GhopToggle(const char *label, bool *v, int safetyLevel = 0)
     return clicked;
 }
 
-EGLBoolean (*orig_eglSwapBuffers)(EGLDisplay dpy, EGLSurface surface);
-EGLBoolean _eglSwapBuffers(EGLDisplay dpy, EGLSurface surface)
+static void GhopApplyImGuiStyleAndFonts()
 {
-    eglQuerySurface(dpy, surface, EGL_WIDTH, &glWidth);
-    eglQuerySurface(dpy, surface, EGL_HEIGHT, &glHeight);
-    if (glWidth <= 0 || glHeight <= 0)
-        return eglSwapBuffers(dpy, surface);
+    ImGuiStyle &style = ImGui::GetStyle();
 
-    if (!g_App)
-        return eglSwapBuffers(dpy, surface);
+    style.ScrollbarSize = 22.0f;
+    style.ScrollbarRounding = 10.0f;
+    style.ScaleAllSizes(1.0f);
+    style.WindowPadding = ImVec2(12, 12);
+    style.WindowRounding = 12.0f;
+    style.WindowBorderSize = 1.0f;
+    style.FramePadding = ImVec2(8, 5);
+    style.ItemSpacing = ImVec2(8, 7);
+    style.DisplayWindowPadding = ImVec2(22, 22);
+    style.DisplaySafeAreaPadding = ImVec2(4, 4);
+    style.AntiAliasedLines = true;
+    style.WindowTitleAlign = ImVec2(0.5f, 0.5f);
+    style.ButtonTextAlign = ImVec2(0.5f, 0.5f);
+    style.ChildBorderSize = 1.0f;
+    style.ChildRounding = 10.0f;
+    style.FrameRounding = 6.0f;
+    style.GrabRounding = 6.0f;
+    style.GrabMinSize = 14.0f;
+    style.PopupRounding = 8.0f;
 
-    screenWidth = ANativeWindow_getWidth(g_App->window);
-    screenHeight = ANativeWindow_getHeight(g_App->window);
-    density = AConfiguration_getDensity(g_App->config);
-    if (!initImGui)
-    {
+    // 2027 Slate-Glass + Crimson/Cyan Theme
+    style.Colors[ImGuiCol_WindowBg] = ImVec4(0.043f, 0.055f, 0.078f, 0.92f);
+    style.Colors[ImGuiCol_ChildBg] = ImVec4(0.075f, 0.098f, 0.141f, 0.92f);
+    style.Colors[ImGuiCol_PopupBg] = ImVec4(0.065f, 0.085f, 0.125f, 0.96f);
+    style.Colors[ImGuiCol_ScrollbarBg] = ImVec4(0.055f, 0.075f, 0.110f, 0.72f);
+    style.Colors[ImGuiCol_ScrollbarGrab] = ImVec4(0.000f, 0.720f, 0.880f, 0.75f);
+    style.Colors[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.000f, 0.898f, 1.000f, 0.92f);
+    style.Colors[ImGuiCol_ScrollbarGrabActive] = ImVec4(1.000f, 0.180f, 0.329f, 1.00f);
+    style.Colors[ImGuiCol_Border] = ImVec4(0.149f, 0.196f, 0.282f, 0.90f);
+    style.Colors[ImGuiCol_Separator] = ImVec4(0.137f, 0.184f, 0.267f, 0.85f);
 
-        ImGui::CreateContext();
-        ImGuiStyle &style = ImGui::GetStyle();
+    style.Colors[ImGuiCol_TitleBg] = ImVec4(0.055f, 0.070f, 0.102f, 1.00f);
+    style.Colors[ImGuiCol_TitleBgActive] = ImVec4(0.055f, 0.070f, 0.102f, 1.00f);
 
-        style.ScrollbarSize = 22.0f;
-        style.ScrollbarRounding = 10.0f;
-        style.ScaleAllSizes(1.0f);
-        style.WindowPadding = ImVec2(12, 12);
-        style.WindowRounding = 12.0f;
-        style.WindowBorderSize = 1.0f;
-        style.FramePadding = ImVec2(8, 5);
-        style.ItemSpacing = ImVec2(8, 7);
-        style.DisplayWindowPadding = ImVec2(22, 22);
-        style.DisplaySafeAreaPadding = ImVec2(4, 4);
-        style.AntiAliasedLines = true;
-        style.WindowTitleAlign = ImVec2(0.5f, 0.5f);
-        style.ButtonTextAlign = ImVec2(0.5f, 0.5f);
-        style.ChildBorderSize = 1.0f;
-        style.ChildRounding = 10.0f;
-        style.FrameRounding = 6.0f;
-        style.GrabRounding = 6.0f;
-        style.GrabMinSize = 14.0f;
-        style.PopupRounding = 8.0f;
+    style.Colors[ImGuiCol_Text] = ImVec4(0.929f, 0.949f, 0.969f, 1.00f);
+    style.Colors[ImGuiCol_TextDisabled] = ImVec4(0.424f, 0.478f, 0.576f, 1.00f);
 
-        // 2027 Slate-Glass + Crimson/Cyan Theme
-        style.Colors[ImGuiCol_WindowBg] = ImVec4(0.043f, 0.055f, 0.078f, 0.92f);
-        style.Colors[ImGuiCol_ChildBg] = ImVec4(0.075f, 0.098f, 0.141f, 0.92f);
-        style.Colors[ImGuiCol_PopupBg] = ImVec4(0.065f, 0.085f, 0.125f, 0.96f);
-        style.Colors[ImGuiCol_ScrollbarBg] = ImVec4(0.055f, 0.075f, 0.110f, 0.72f);
-        style.Colors[ImGuiCol_ScrollbarGrab] = ImVec4(0.000f, 0.720f, 0.880f, 0.75f);
-        style.Colors[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.000f, 0.898f, 1.000f, 0.92f);
-        style.Colors[ImGuiCol_ScrollbarGrabActive] = ImVec4(1.000f, 0.180f, 0.329f, 1.00f);
-        style.Colors[ImGuiCol_Border] = ImVec4(0.149f, 0.196f, 0.282f, 0.90f);
-        style.Colors[ImGuiCol_Separator] = ImVec4(0.137f, 0.184f, 0.267f, 0.85f);
+    style.Colors[ImGuiCol_CheckMark] = ImVec4(0.000f, 0.898f, 1.000f, 1.00f);
+    style.Colors[ImGuiCol_SliderGrab] = ImVec4(0.000f, 0.898f, 1.000f, 0.90f);
+    style.Colors[ImGuiCol_SliderGrabActive] = ImVec4(0.220f, 0.933f, 1.000f, 1.00f);
 
-        style.Colors[ImGuiCol_TitleBg] = ImVec4(0.055f, 0.070f, 0.102f, 1.00f);
-        style.Colors[ImGuiCol_TitleBgActive] = ImVec4(0.055f, 0.070f, 0.102f, 1.00f);
+    style.Colors[ImGuiCol_Button] = ImVec4(0.094f, 0.129f, 0.188f, 1.00f);
+    style.Colors[ImGuiCol_ButtonHovered] = ImVec4(0.137f, 0.188f, 0.275f, 1.00f);
+    style.Colors[ImGuiCol_ButtonActive] = ImVec4(1.000f, 0.180f, 0.329f, 1.00f);
 
-        style.Colors[ImGuiCol_Text] = ImVec4(0.929f, 0.949f, 0.969f, 1.00f);
-        style.Colors[ImGuiCol_TextDisabled] = ImVec4(0.424f, 0.478f, 0.576f, 1.00f);
+    style.Colors[ImGuiCol_Header] = ImVec4(0.106f, 0.149f, 0.220f, 0.95f);
+    style.Colors[ImGuiCol_HeaderHovered] = ImVec4(0.141f, 0.200f, 0.294f, 1.00f);
+    style.Colors[ImGuiCol_HeaderActive] = ImVec4(0.180f, 0.250f, 0.360f, 1.00f);
 
-        style.Colors[ImGuiCol_CheckMark] = ImVec4(0.000f, 0.898f, 1.000f, 1.00f);
-        style.Colors[ImGuiCol_SliderGrab] = ImVec4(0.000f, 0.898f, 1.000f, 0.90f);
-        style.Colors[ImGuiCol_SliderGrabActive] = ImVec4(0.220f, 0.933f, 1.000f, 1.00f);
+    style.Colors[ImGuiCol_FrameBg] = ImVec4(0.098f, 0.133f, 0.192f, 1.00f);
+    style.Colors[ImGuiCol_FrameBgHovered] = ImVec4(0.133f, 0.180f, 0.259f, 1.00f);
+    style.Colors[ImGuiCol_FrameBgActive] = ImVec4(0.157f, 0.216f, 0.306f, 1.00f);
 
-        style.Colors[ImGuiCol_Button] = ImVec4(0.094f, 0.129f, 0.188f, 1.00f);
-        style.Colors[ImGuiCol_ButtonHovered] = ImVec4(0.137f, 0.188f, 0.275f, 1.00f);
-        style.Colors[ImGuiCol_ButtonActive] = ImVec4(1.000f, 0.180f, 0.329f, 1.00f);
-
-        style.Colors[ImGuiCol_Header] = ImVec4(0.106f, 0.149f, 0.220f, 0.95f);
-        style.Colors[ImGuiCol_HeaderHovered] = ImVec4(0.141f, 0.200f, 0.294f, 1.00f);
-        style.Colors[ImGuiCol_HeaderActive] = ImVec4(0.180f, 0.250f, 0.360f, 1.00f);
-
-        style.Colors[ImGuiCol_FrameBg] = ImVec4(0.098f, 0.133f, 0.192f, 1.00f);
-        style.Colors[ImGuiCol_FrameBgHovered] = ImVec4(0.133f, 0.180f, 0.259f, 1.00f);
-        style.Colors[ImGuiCol_FrameBgActive] = ImVec4(0.157f, 0.216f, 0.306f, 1.00f);
-
-        style.Colors[ImGuiCol_Tab] = ImVec4(0.086f, 0.118f, 0.173f, 0.85f);
-        style.Colors[ImGuiCol_TabHovered] = ImVec4(0.850f, 0.145f, 0.275f, 0.85f);
-        style.Colors[ImGuiCol_TabActive] = ImVec4(1.000f, 0.180f, 0.329f, 0.95f);
-        style.Colors[ImGuiCol_TabUnfocused] = ImVec4(0.086f, 0.118f, 0.173f, 0.70f);
-        style.Colors[ImGuiCol_TabUnfocusedActive] = ImVec4(1.000f, 0.180f, 0.329f, 0.85f);
-
-        ImGui_ImplAndroid_Init();
-        ImGuiIO &io = ImGui::GetIO();
-
-        ImGui_ImplOpenGL3_Init(OBFUSCATE("#version 300 es"));
-        static const ImWchar icons_ranges[] = {ICON_MIN_FA, ICON_MAX_FA, 0};
-
-        ImFontConfig font_cfg;
-        ImFontConfig icons_config;
-        icons_config.MergeMode = true;
-        icons_config.PixelSnapH = true;
-        icons_config.OversampleH = 2.5;
-        icons_config.OversampleV = 2.5;
-
-        io.Fonts->AddFontFromMemoryTTF((void *)Custom_data, Custom_size, 20.0f, NULL, io.Fonts->GetGlyphRangesDefault());
-        io.Fonts->AddFontFromMemoryTTF((void *)fontAwesome, sizeof(fontAwesome), 18.0f, &icons_config, icons_ranges);
-
-        font2 = io.Fonts->AddFontFromMemoryTTF((void *)voidespfont, sizeof(voidespfont), 10.0f, &font_cfg);
-
-        ImFontConfig cfg;
-        cfg.SizePixels = ((float)density / 20.0f);
-        io.Fonts->AddFontDefault(&cfg);
-        initImGui = true;
-    }
+    style.Colors[ImGuiCol_Tab] = ImVec4(0.086f, 0.118f, 0.173f, 0.85f);
+    style.Colors[ImGuiCol_TabHovered] = ImVec4(0.850f, 0.145f, 0.275f, 0.85f);
+    style.Colors[ImGuiCol_TabActive] = ImVec4(1.000f, 0.180f, 0.329f, 0.95f);
+    style.Colors[ImGuiCol_TabUnfocused] = ImVec4(0.086f, 0.118f, 0.173f, 0.70f);
+    style.Colors[ImGuiCol_TabUnfocusedActive] = ImVec4(1.000f, 0.180f, 0.329f, 0.85f);
 
     ImGuiIO &io = ImGui::GetIO();
+    static const ImWchar icons_ranges[] = {ICON_MIN_FA, ICON_MAX_FA, 0};
 
-    ImGui_ImplOpenGL3_NewFrame();
-    ImGui_ImplAndroid_NewFrame(glWidth, glHeight);
-    ImGui::NewFrame();
-   
-    DrawESP(ImGui::GetBackgroundDrawList(), glWidth, glHeight);
+    ImFontConfig font_cfg;
+    ImFontConfig icons_config;
+    icons_config.MergeMode = true;
+    icons_config.PixelSnapH = true;
+    icons_config.OversampleH = 2.5f;
+    icons_config.OversampleV = 2.5f;
+
+    io.Fonts->AddFontFromMemoryTTF((void *)Custom_data, Custom_size, 20.0f, NULL, io.Fonts->GetGlyphRangesDefault());
+    io.Fonts->AddFontFromMemoryTTF((void *)fontAwesome, sizeof(fontAwesome), 18.0f, &icons_config, icons_ranges);
+
+    font2 = io.Fonts->AddFontFromMemoryTTF((void *)voidespfont, sizeof(voidespfont), 10.0f, &font_cfg);
+
+    ImFontConfig cfg;
+    float effDensity = (density > 0) ? (float)density : 420.0f;
+    cfg.SizePixels = std::max(13.0f, effDensity / 20.0f);
+    io.Fonts->AddFontDefault(&cfg);
+}
+
+static void GhopRenderMenuAndHUD(int viewW, int viewH, const GhopIslandSnapshot &islandSnap,
+                                 const GhopGameInfoSnapshot &giSnap, bool streamMode,
+                                 float invScaleX, float invScaleY)
+{
+    RenderGameInformationUI(giSnap, streamMode || !HideESP);
 
     ImGuiIO &Io = ImGui::GetIO();
     if (!Io.MouseDown[0] && !Io.MouseReleased[0])
         g_TouchDidDragScroll = false;
-  
+
     if (DrawMenu)
 {
     if (!gayonan)
@@ -1067,16 +1047,16 @@ if (ImGui::Button(OBFUSCATE("Login"), {206.f, 31.f}))
             : menuEase;
 
         ImDrawList *fgDraw = ImGui::GetForegroundDrawList();
-        ASTExtraPlayerCharacter *islandPlayer = (!HideESP && !isObjectInvalid(g_IslandLocalPlayer)) ? g_IslandLocalPlayer : nullptr;
         DynamicIslandRect islandGeo = DrawDynamicIslandCounter(
             fgDraw,
-            glWidth,
-            islandPlayer,
-            g_IslandEnemies,
-            g_IslandBots,
+            viewW,
+            islandSnap,
             ShowMenu || (s_menuAnim > 0.01f),
             TotalEnemy,
-            HideESP);
+            HideESP,
+            streamMode,
+            invScaleX,
+            invScaleY);
 
         if (islandGeo.width > 0.0f && islandGeo.height > 0.0f)
         {
@@ -1125,16 +1105,16 @@ if (ImGui::Button(OBFUSCATE("Login"), {206.f, 31.f}))
         {
             float startW = (islandGeo.width > 0.0f) ? islandGeo.width : 200.0f;
             float startH = (islandGeo.height > 0.0f) ? islandGeo.height : 32.0f;
-            float startX = (islandGeo.width > 0.0f) ? (islandGeo.center.x - startW * 0.5f) : (glWidth * 0.5f - 100.0f);
+            float startX = (islandGeo.width > 0.0f) ? (islandGeo.center.x - startW * 0.5f) : (viewW * 0.5f - 100.0f);
             float startY = (islandGeo.height > 0.0f) ? (islandGeo.center.y - startH * 0.5f) : 26.0f;
             float islandClearY = (islandGeo.bottomY > 0.0f) ? (islandGeo.bottomY + 10.0f) : 68.0f;
 
-            float targetW = 860.0f;
-            float targetH = 620.0f;
-            float targetX = glWidth * 0.5f - targetW * 0.5f;
-            float targetY = std::max(islandClearY, (glHeight - targetH) * 0.5f);
-            if (targetY + targetH > (float)glHeight - 6.0f)
-                targetY = std::max(islandClearY, (float)glHeight - targetH - 6.0f);
+            float targetW = std::min(860.0f, (float)viewW * 0.92f);
+            float targetH = std::min(620.0f, std::max(360.0f, (float)viewH - islandClearY - 6.0f));
+            float targetX = viewW * 0.5f - targetW * 0.5f;
+            float targetY = std::max(islandClearY, (viewH - targetH) * 0.5f);
+            if (targetY + targetH > (float)viewH - 6.0f)
+                targetY = std::max(islandClearY, (float)viewH - targetH - 6.0f);
 
             float curMenuW = std::max(startW, startW + (targetW - startW) * menuSpring);
             float curMenuH = std::max(startH, startH + (targetH - startH) * menuSpring);
@@ -1350,7 +1330,7 @@ if (tab == 1)
             ImGui::BeginChild(OBFUSCATE("###Esp"), ImVec2(226, 518), true);
             {
                 GhopApplyTouchScroll();
-                GhopToggle(OBFUSCATE("Hide ESP"), &HideESP);
+                GhopToggle(OBFUSCATE("Hide ESP (Stream Mode)"), &HideESP);
                 ImGui::Separator();
                 GhopToggle(OBFUSCATE("Enemy Line"), &PlayerLine);
                 GhopToggle(OBFUSCATE("Enemy Name"), &PlayerName);
@@ -2505,7 +2485,13 @@ ImGui::EndChild();
                                 else
                                     ImGui::TextColored(ImVec4(0.25f, 1.0f, 0.25f, 1.0f), OBFUSCATE("HEALTHY"));
 
-                                ImGui::Text(OBFUSCATE("Render FPS / Resolution: %.1f FPS | %dx%d"), io.Framerate, glWidth, glHeight);
+                                ImGui::Text(OBFUSCATE("Render FPS / Resolution: %.1f FPS | Game:%dx%d Overlay:%dx%d"),
+                                            io.Framerate, glWidth, glHeight,
+                                            GhopOverlay::g_OverlayW.load(), GhopOverlay::g_OverlayH.load());
+                                DrawStatusBadge(OBFUSCATE("Stream Overlay"),
+                                                GhopOverlay::g_SurfaceOverlayActive.load(),
+                                                GhopOverlay::g_SkipScreenshotActive.load() ? OBFUSCATE("SKIP_SCREENSHOT ACTIVE (0x40)") : OBFUSCATE("SURFACE_CONTROL READY"),
+                                                OBFUSCATE("INLINE FALLBACK"));
 
                                 ImGui::Spacing();
                                 ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f), OBFUSCATE("[BanFix & Native Hooks]"));
@@ -2656,11 +2642,156 @@ ImGui::EndChild();
         }
     }
 }
-    
+}
 
-ImGui::Render();
-ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-return orig_eglSwapBuffers(dpy, surface);
+static bool g_InlineFallbackInit = false;
+
+void *OverlayThread(void *)
+{
+    while (!g_App || !g_App->activity)
+        usleep(100000);
+
+    if (density <= 0 && g_App->config)
+        density = AConfiguration_getDensity(g_App->config);
+    if (density <= 0)
+        density = 420;
+
+    android::AImGui::Options options;
+    options.activity       = g_App->activity;
+    options.skipScreenshot = HideESP;
+    android::AImGui overlay(options);
+
+    uint64_t lastGen = 0;
+    bool loggedReady = false;
+
+    while (true)
+    {
+        overlay.SetSecureMode(HideESP);
+        overlay.BeginFrame();
+
+        if (!bool(overlay))
+        {
+            if (overlay.HasPermanentlyFailed())
+            {
+                GhopOverlay::g_SurfaceOverlayActive.store(false, std::memory_order_release);
+                GhopOverlay::g_UseInlineFallback.store(true, std::memory_order_release);
+                GhopDebug::log(2, "OverlayThread: SurfaceControl unavailable -> fallback inline");
+                break;
+            }
+            usleep(50000);
+            continue;
+        }
+
+        GhopOverlay::g_SurfaceOverlayActive.store(true, std::memory_order_release);
+        GhopOverlay::g_UseInlineFallback.store(false, std::memory_order_release);
+        GhopOverlay::g_SkipScreenshotActive.store(overlay.IsSkipScreenshotActive(), std::memory_order_release);
+
+        if (!loggedReady)
+        {
+            loggedReady = true;
+            GhopDebug::log(1, "OverlayThread: SurfaceControl ready %dx%d (HideESP=%d skip=%d)",
+                           overlay.GetScreenWidth(), overlay.GetScreenHeight(),
+                           HideESP ? 1 : 0, overlay.IsSkipScreenshotActive() ? 1 : 0);
+        }
+
+        uint64_t curGen = overlay.GetContextGeneration();
+        if (curGen != 0 && curGen != lastGen)
+        {
+            lastGen = curGen;
+            GhopApplyImGuiStyleAndFonts();
+            initImGui = true;
+            GhopDebug::log(1, "OverlayThread: context gen=%llu StreamMode=%s",
+                           (unsigned long long)curGen, HideESP ? "ON" : "OFF");
+        }
+
+        int ovW = overlay.GetScreenWidth();
+        int ovH = overlay.GetScreenHeight();
+        GhopOverlay::g_OverlayW.store(ovW, std::memory_order_relaxed);
+        GhopOverlay::g_OverlayH.store(ovH, std::memory_order_relaxed);
+
+        GhopEspFrame frame;
+        {
+            std::lock_guard<std::mutex> lock(GhopOverlay::g_FrameMutex);
+            frame = GhopOverlay::g_PublishedFrame;
+        }
+
+        float sx = (frame.srcW > 0 && ovW > 0) ? ((float)ovW / (float)frame.srcW) : 1.0f;
+        float sy = (frame.srcH > 0 && ovH > 0) ? ((float)ovH / (float)frame.srcH) : 1.0f;
+        float invSx = (sx > 0.0f) ? (1.0f / sx) : 1.0f;
+        float invSy = (sy > 0.0f) ? (1.0f / sy) : 1.0f;
+
+        if (!frame.drawList.cmds.empty())
+        {
+            frame.drawList.Replay(ImGui::GetBackgroundDrawList(), ImGui::GetFont(), font2, sx, sy);
+        }
+
+        GhopRenderMenuAndHUD(ovW, ovH, frame.island, frame.gameInfo, true, invSx, invSy);
+
+        overlay.EndFrame();
+    }
+    return nullptr;
+}
+
+EGLBoolean (*orig_eglSwapBuffers)(EGLDisplay dpy, EGLSurface surface);
+EGLBoolean _eglSwapBuffers(EGLDisplay dpy, EGLSurface surface)
+{
+    eglQuerySurface(dpy, surface, EGL_WIDTH, &glWidth);
+    eglQuerySurface(dpy, surface, EGL_HEIGHT, &glHeight);
+    if (glWidth <= 0 || glHeight <= 0)
+        return orig_eglSwapBuffers ? orig_eglSwapBuffers(dpy, surface) : eglSwapBuffers(dpy, surface);
+
+    if (!g_App)
+        return orig_eglSwapBuffers ? orig_eglSwapBuffers(dpy, surface) : eglSwapBuffers(dpy, surface);
+
+    screenWidth = ANativeWindow_getWidth(g_App->window);
+    screenHeight = ANativeWindow_getHeight(g_App->window);
+    density = AConfiguration_getDensity(g_App->config);
+
+    static double s_lastSwapTime = 0.0;
+    double nowSec = GhopOverlay::GetMonotonicSeconds();
+    float dt = (s_lastSwapTime > 0.0) ? (float)std::max(0.001, std::min(0.05, nowSec - s_lastSwapTime)) : 0.016f;
+    s_lastSwapTime = nowSec;
+
+    if (!GhopOverlay::g_UseInlineFallback.load(std::memory_order_acquire))
+    {
+        static GhopEspFrame s_workFrame;
+        s_workFrame.drawList.Clear();
+        s_workFrame.srcW = glWidth;
+        s_workFrame.srcH = glHeight;
+        DrawESP(&s_workFrame.drawList, glWidth, glHeight, &s_workFrame, dt);
+        {
+            std::lock_guard<std::mutex> lock(GhopOverlay::g_FrameMutex);
+            std::swap(GhopOverlay::g_PublishedFrame, s_workFrame);
+        }
+        return orig_eglSwapBuffers(dpy, surface);
+    }
+
+    if (!g_InlineFallbackInit)
+    {
+        ImGui::CreateContext();
+        GhopApplyImGuiStyleAndFonts();
+        ImGui_ImplAndroid_Init();
+        ImGui_ImplOpenGL3_Init(OBFUSCATE("#version 300 es"));
+        g_InlineFallbackInit = true;
+        initImGui = true;
+    }
+
+    ImGui_ImplOpenGL3_NewFrame();
+    ImGui_ImplAndroid_NewFrame(glWidth, glHeight);
+    ImGui::NewFrame();
+
+    GhopEspFrame inlineFrame;
+    inlineFrame.srcW = glWidth;
+    inlineFrame.srcH = glHeight;
+    DrawESP(&inlineFrame.drawList, glWidth, glHeight, &inlineFrame, dt);
+    if (!inlineFrame.drawList.cmds.empty())
+        inlineFrame.drawList.Replay(ImGui::GetBackgroundDrawList(), ImGui::GetFont(), font2, 1.0f, 1.0f);
+
+    GhopRenderMenuAndHUD(glWidth, glHeight, inlineFrame.island, inlineFrame.gameInfo, false, 1.0f, 1.0f);
+
+    ImGui::Render();
+    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+    return orig_eglSwapBuffers(dpy, surface);
 }
 
 
@@ -2668,9 +2799,75 @@ int (*orig_AInputQueue_getEvent)(AInputQueue *queue, AInputEvent **outEvent);
 int hooked_AInputQueue_getEvent(AInputQueue *queue, AInputEvent **outEvent)
 {
     int result = orig_AInputQueue_getEvent(queue, outEvent);
-    if (result >= 0 && *outEvent != nullptr && initImGui)
+    if (result >= 0 && *outEvent != nullptr)
     {
-        ImGui_ImplAndroid_HandleInputEvent(*outEvent, {(float)screenWidth / (float)glWidth, (float)screenHeight / (float)glHeight});
+        if (GhopOverlay::g_SurfaceOverlayActive.load(std::memory_order_relaxed))
+        {
+            AInputEvent *ev = *outEvent;
+            int32_t evType = AInputEvent_getType(ev);
+            if (evType == AINPUT_EVENT_TYPE_MOTION)
+            {
+                int32_t action = AMotionEvent_getAction(ev);
+                int32_t ptrIdx = (action & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT;
+                int32_t toolType = AMotionEvent_getToolType(ev, ptrIdx);
+                if (toolType == AMOTION_EVENT_TOOL_TYPE_FINGER || toolType == AMOTION_EVENT_TOOL_TYPE_UNKNOWN)
+                {
+                    float rawX = AMotionEvent_getRawX(ev, ptrIdx);
+                    float rawY = AMotionEvent_getRawY(ev, ptrIdx);
+                    int ovW = GhopOverlay::g_OverlayW.load(std::memory_order_relaxed);
+                    int ovH = GhopOverlay::g_OverlayH.load(std::memory_order_relaxed);
+                    float tx = (screenWidth > 0 && ovW > 0) ? (rawX * (float)ovW / (float)screenWidth) : rawX;
+                    float ty = (screenHeight > 0 && ovH > 0) ? (rawY * (float)ovH / (float)screenHeight) : rawY;
+                    ImGui_SetTouchEvent(action, tx, ty);
+                }
+            }
+            else if (evType == AINPUT_EVENT_TYPE_KEY)
+            {
+                int32_t keyCode = AKeyEvent_getKeyCode(ev);
+                int32_t keyAction = AKeyEvent_getAction(ev);
+                int32_t meta = AKeyEvent_getMetaState(ev);
+                if (keyAction == AKEY_EVENT_ACTION_DOWN || keyAction == AKEY_EVENT_ACTION_UP)
+                {
+                    unsigned int c = 0;
+                    if (keyAction == AKEY_EVENT_ACTION_DOWN)
+                    {
+                        bool shift = ((meta & AMETA_SHIFT_ON) != 0);
+                        if (keyCode >= AKEYCODE_A && keyCode <= AKEYCODE_Z)
+                            c = shift ? ('A' + (keyCode - AKEYCODE_A)) : ('a' + (keyCode - AKEYCODE_A));
+                        else if (keyCode >= AKEYCODE_0 && keyCode <= AKEYCODE_9)
+                            c = '0' + (keyCode - AKEYCODE_0);
+                        else
+                        {
+                            switch (keyCode)
+                            {
+                                case AKEYCODE_SPACE: c = ' '; break;
+                                case AKEYCODE_PERIOD: c = '.'; break;
+                                case AKEYCODE_COMMA: c = ','; break;
+                                case AKEYCODE_MINUS: c = shift ? '_' : '-'; break;
+                                case AKEYCODE_EQUALS: c = shift ? '+' : '='; break;
+                                case AKEYCODE_PLUS: c = '+'; break;
+                                case AKEYCODE_AT: c = '@'; break;
+                                case AKEYCODE_POUND: c = '#'; break;
+                                case AKEYCODE_STAR: c = '*'; break;
+                                case AKEYCODE_SLASH: c = '/'; break;
+                                case AKEYCODE_BACKSLASH: c = '\\'; break;
+                                case AKEYCODE_SEMICOLON: c = shift ? ':' : ';'; break;
+                                case AKEYCODE_APOSTROPHE: c = '\''; break;
+                                case AKEYCODE_GRAVE: c = '`'; break;
+                                case AKEYCODE_LEFT_BRACKET: c = shift ? '{' : '['; break;
+                                case AKEYCODE_RIGHT_BRACKET: c = shift ? '}' : ']'; break;
+                                default: break;
+                            }
+                        }
+                    }
+                    ImGui_QueueKeyEvent(keyCode, keyAction, c);
+                }
+            }
+        }
+        else if (initImGui && GhopOverlay::g_UseInlineFallback.load(std::memory_order_relaxed))
+        {
+            ImGui_ImplAndroid_HandleInputEvent(*outEvent, {(float)screenWidth / (float)glWidth, (float)screenHeight / (float)glHeight});
+        }
     }
     return result;
 }
@@ -3253,6 +3450,19 @@ void RunMemoryFeatures()
                 ? (UHiggsBosonComponent *)g_PlayerCharacter->GetComponentByClass(hbCls) : nullptr;
             if (!isObjectInvalid(hb))
             {
+                // Fix #42: MinUndilatedFrameTime is a server-validated Corona client-data
+                // field (ECoronaClientData enum=4). Flash v1 mutates AWorldSettings+0x0774
+                // up to 0.140 (~170x original) -> Corona mismatch / high-risk evidence.
+                UWorld *cWorld = GetWorld();
+                AWorldSettings *cWS = (Tools::IsPtrValid(cWorld) && Tools::IsPtrValid(cWorld->PersistentLevel))
+                    ? cWorld->PersistentLevel->WorldSettings : nullptr;
+                if (Tools::IsPtrValid(cWS) && cWS->MinUndilatedFrameTime > 0.01f)
+                {
+                    char m[160];
+                    snprintf(m, sizeof(m), "MinUndilatedFrameTime=%.4f > 0.01 (Corona server-validated field)",
+                             (double)cWS->MinUndilatedFrameTime);
+                    ban_catch("AWorldSettings+0x774", m);
+                }
                 uint8_t *base = (uint8_t *)hb;
                 uint32_t *heartBreaks = (uint32_t *)(base + 0x0370);
                 if (Tools::IsPtrValid(heartBreaks) && *heartBreaks != 0)
@@ -3936,9 +4146,12 @@ void *main_thread(void *) {
     pthread_t GameInfo;
     pthread_t Memory;
     pthread_t Message;
+    pthread_t OverlayTid;
     pthread_create(&GameInfo, 0, GameInformation, 0);
     pthread_create(&Message, 0, MessageThread, 0);
     pthread_create(&Memory, 0, FeatureThread, 0);
+    pthread_create(&OverlayTid, 0, OverlayThread, 0);
+    pthread_detach(OverlayTid);
     return 0;
     }
 

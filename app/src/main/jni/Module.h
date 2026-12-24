@@ -23,10 +23,12 @@
 #include <sys/mman.h>
 #include <linux/memfd.h>
 #include <sys/prctl.h>
+#include "AImGui/GhopOverlaySync.hpp"
 #include <linux/filter.h>
 #include <linux/seccomp.h>
 #include <linux/ptrace.h>
 #include <sys/prctl.h>
+#include "AImGui/GhopOverlaySync.hpp"
 #include <linux/filter.h>
 #include <linux/seccomp.h>
 #include <linux/ptrace.h>
@@ -1289,6 +1291,11 @@ D3DMatrix GetMatrix()
 
 void DrawLine(float x1, float y1, float x2, float y2, ImColor Color, float Thickness)
 {
+    if (GhopOverlay::g_ActiveRecorder)
+    {
+        GhopOverlay::g_ActiveRecorder->AddLine(ImVec2(x1, y1), ImVec2(x2, y2), Color, Thickness);
+        return;
+    }
     pImGuiDraw = ImGui::GetBackgroundDrawList();
     pImGuiDraw->AddLine(ImVec2(x1, y1), ImVec2(x2, y2), Color, Thickness);
 }
@@ -1296,12 +1303,22 @@ void DrawLine(float x1, float y1, float x2, float y2, ImColor Color, float Thick
 
 void DrawFilledRectangle(float x, float y, float Width, float Height, ImColor Color)
 {
+    if (GhopOverlay::g_ActiveRecorder)
+    {
+        GhopOverlay::g_ActiveRecorder->AddRectFilled(ImVec2(x, y), ImVec2(x - Width, y - Height), Color);
+        return;
+    }
     pImGuiDraw = ImGui::GetBackgroundDrawList();
     pImGuiDraw->AddRectFilled(ImVec2(x, y), ImVec2(x - Width, y - Height), Color);
 }
 
 void DrawCircleFilledBullet(float X, float Y, float Radius, ImColor Color, float Thickness = 1)
 {
+    if (GhopOverlay::g_ActiveRecorder)
+    {
+        GhopOverlay::g_ActiveRecorder->AddCircleFilled(ImVec2(X, Y), Radius, Color, 0);
+        return;
+    }
     ImGui::GetBackgroundDrawList()->AddCircleFilled(ImVec2(X, Y), Radius, Color, 0);
 }
 
@@ -1402,12 +1419,23 @@ bool WorldToScreen(FVector Position, FVector &Screen, int *Distance, D3DMatrix V
 
 void DrawCircle(float x, float y, float Radius, ImColor Color, float Thickness)
 {
+    if (GhopOverlay::g_ActiveRecorder)
+    {
+        GhopOverlay::g_ActiveRecorder->AddCircle(ImVec2(x, y), Radius, Color, 0, Thickness);
+        return;
+    }
 	pImGuiDraw = ImGui::GetBackgroundDrawList();
 	pImGuiDraw->AddCircle(ImVec2(x, y), Radius, Color, 0, Thickness);
 }
 
 void DrawBorderString(ImFont *pFont, float FontSize, const std::string &Text, float x, float y, ImColor Color, bool Center)
 {
+    if (GhopOverlay::g_ActiveRecorder)
+    {
+        int fontId = (pFont != nullptr && pFont == font2) ? 1 : 0;
+        GhopOverlay::g_ActiveRecorder->AddBorderString(fontId, FontSize, Text, x, y, Color, Center, TextBorder);
+        return;
+    }
     pImGuiDraw = ImGui::GetBackgroundDrawList();
     if (Center)
     {

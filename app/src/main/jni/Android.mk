@@ -65,7 +65,8 @@ LOCAL_SRC_FILES := main.cpp \
         ImGui/imgui_tables.cpp \
         ImGui/imgui_widgets.cpp \
         ImGui/imgui_impl_android.cpp \
-        ImGui/imgui_impl_opengl3.cpp
+        ImGui/imgui_impl_opengl3.cpp \
+        AImGui/AImGui.cpp
 
 LOCAL_CPP_FEATURES := exceptions
 LOCAL_LDLIBS := -llog -landroid -lEGL -lGLESv2 -lGLESv3 -lGLESv1_CM -lz

@@ -1,0 +1,505 @@
+#pragma once
+
+#include "ImGui/imgui.h"
+#include <algorithm>
+#include <atomic>
+#include <cfloat>
+#include <cmath>
+#include <ctime>
+#include <mutex>
+#include <string>
+#include <vector>
+
+struct GhopLootEntrySnap
+{
+    const char *name = nullptr;
+    int         count = 1;
+    ImU32       col = 0;
+};
+
+struct GhopIslandSnapshot
+{
+    bool valid = false;
+    bool isAim = false;
+    bool isJump = false;
+    bool isCrouch = false;
+    bool isWalk = false;
+    int  curAmmo = 0;
+    int  maxAmmo = 0;
+    int  enemies = 0;
+    int  bots = 0;
+};
+
+struct GhopGameInfoSnapshot
+{
+    bool        inMatch = false;
+    int         alivePlayerNum = 0;
+    int         aliveTeamNum = 0;
+    int         onlinePlayer = 0;
+    int         playerPerTeam = 0;
+    int         elapsedTime = 0;
+    std::string matchStatus;
+};
+
+struct GhopDrawCmd
+{
+    enum Type : uint8_t
+    {
+        CMD_LINE = 0,
+        CMD_RECT,
+        CMD_RECT_FILLED,
+        CMD_QUAD_FILLED,
+        CMD_CIRCLE,
+        CMD_CIRCLE_FILLED,
+        CMD_TRIANGLE,
+        CMD_TRIANGLE_FILLED,
+        CMD_ARC,
+        CMD_TEXT,
+        CMD_BORDER_TEXT,
+        CMD_BADGE_PILL,
+        CMD_ESP_PILL_TAG,
+        CMD_LOOT_CARD
+    };
+
+    Type        type = CMD_LINE;
+    ImVec2      p1{};
+    ImVec2      p2{};
+    ImVec2      p3{};
+    ImVec2      p4{};
+    ImU32       col = 0;
+    ImU32       col2 = 0;
+    float       f1 = 0.0f; // thickness / radius / fontSize / rounding
+    float       f2 = 0.0f; // rounding / aMin / rect thickness
+    float       f3 = 0.0f; // aMax
+    int         i1 = 0;    // flags / segs / fontId / distM
+    bool        b1 = false;// center / pulseAnchor / border
+    bool        b2 = false;// textBorder
+    std::string text;
+    std::string icon;
+    std::vector<GhopLootEntrySnap> lootEntries;
+    int         lootHidden = 0;
+};
+
+class GhopDrawList
+{
+public:
+    std::vector<GhopDrawCmd> cmds;
+
+    void Clear() { cmds.clear(); }
+
+    void AddLine(const ImVec2 &a, const ImVec2 &b, ImU32 col, float thickness = 1.0f)
+    {
+        GhopDrawCmd c;
+        c.type = GhopDrawCmd::CMD_LINE;
+        c.p1 = a; c.p2 = b; c.col = col; c.f1 = thickness;
+        cmds.push_back(std::move(c));
+    }
+
+    void AddRect(const ImVec2 &a, const ImVec2 &b, ImU32 col, float rounding = 0.0f, int flags = 0, float thickness = 1.0f)
+    {
+        GhopDrawCmd c;
+        c.type = GhopDrawCmd::CMD_RECT;
+        c.p1 = a; c.p2 = b; c.col = col; c.f1 = rounding; c.i1 = flags; c.f2 = thickness;
+        cmds.push_back(std::move(c));
+    }
+
+    void AddRectFilled(const ImVec2 &a, const ImVec2 &b, ImU32 col, float rounding = 0.0f, int flags = 0)
+    {
+        GhopDrawCmd c;
+        c.type = GhopDrawCmd::CMD_RECT_FILLED;
+        c.p1 = a; c.p2 = b; c.col = col; c.f1 = rounding; c.i1 = flags;
+        cmds.push_back(std::move(c));
+    }
+
+    void AddQuadFilled(const ImVec2 &a, const ImVec2 &b, const ImVec2 &d1, const ImVec2 &d2, ImU32 col)
+    {
+        GhopDrawCmd c;
+        c.type = GhopDrawCmd::CMD_QUAD_FILLED;
+        c.p1 = a; c.p2 = b; c.p3 = d1; c.p4 = d2; c.col = col;
+        cmds.push_back(std::move(c));
+    }
+
+    void AddCircle(const ImVec2 &center, float radius, ImU32 col, int num_segments = 0, float thickness = 1.0f)
+    {
+        GhopDrawCmd c;
+        c.type = GhopDrawCmd::CMD_CIRCLE;
+        c.p1 = center; c.f1 = radius; c.col = col; c.i1 = num_segments; c.f2 = thickness;
+        cmds.push_back(std::move(c));
+    }
+
+    void AddCircleFilled(const ImVec2 &center, float radius, ImU32 col, int num_segments = 0)
+    {
+        GhopDrawCmd c;
+        c.type = GhopDrawCmd::CMD_CIRCLE_FILLED;
+        c.p1 = center; c.f1 = radius; c.col = col; c.i1 = num_segments;
+        cmds.push_back(std::move(c));
+    }
+
+    void AddTriangle(const ImVec2 &a, const ImVec2 &b, const ImVec2 &c2, ImU32 col, float thickness = 1.0f)
+    {
+        GhopDrawCmd c;
+        c.type = GhopDrawCmd::CMD_TRIANGLE;
+        c.p1 = a; c.p2 = b; c.p3 = c2; c.col = col; c.f1 = thickness;
+        cmds.push_back(std::move(c));
+    }
+
+    void AddTriangleFilled(const ImVec2 &a, const ImVec2 &b, const ImVec2 &c2, ImU32 col)
+    {
+        GhopDrawCmd c;
+        c.type = GhopDrawCmd::CMD_TRIANGLE_FILLED;
+        c.p1 = a; c.p2 = b; c.p3 = c2; c.col = col;
+        cmds.push_back(std::move(c));
+    }
+
+    void AddText(const ImVec2 &pos, ImU32 col, const char *text)
+    {
+        if (!text || !text[0]) return;
+        GhopDrawCmd c;
+        c.type = GhopDrawCmd::CMD_TEXT;
+        c.p1 = pos; c.col = col; c.f1 = 0.0f; c.i1 = 0; c.text = text;
+        cmds.push_back(std::move(c));
+    }
+
+    void AddText(int fontId, float fontSize, const ImVec2 &pos, ImU32 col, const char *text)
+    {
+        if (!text || !text[0]) return;
+        GhopDrawCmd c;
+        c.type = GhopDrawCmd::CMD_TEXT;
+        c.p1 = pos; c.col = col; c.f1 = fontSize; c.i1 = fontId; c.text = text;
+        cmds.push_back(std::move(c));
+    }
+
+    void PathClear()
+    {
+        m_hasArc = false;
+    }
+
+    void PathArcTo(const ImVec2 &center, float radius, float aMin, float aMax, int num_segments = 16)
+    {
+        m_arcCenter = center;
+        m_arcRadius = radius;
+        m_arcMin    = aMin;
+        m_arcMax    = aMax;
+        m_arcSegs   = num_segments;
+        m_hasArc    = true;
+    }
+
+    void PathStroke(ImU32 col, int flags = 0, float thickness = 1.0f)
+    {
+        if (!m_hasArc) return;
+        GhopDrawCmd c;
+        c.type = GhopDrawCmd::CMD_ARC;
+        c.p1 = m_arcCenter;
+        c.f1 = m_arcRadius;
+        c.f2 = m_arcMin;
+        c.f3 = m_arcMax;
+        c.p2.x = thickness;
+        c.i1 = m_arcSegs;
+        c.col = col;
+        c.b1 = (flags != 0);
+        cmds.push_back(std::move(c));
+        m_hasArc = false;
+    }
+
+    void AddBorderString(int fontId, float fontSize, const std::string &text, float x, float y, ImU32 col, bool center, bool textBorder)
+    {
+        if (text.empty()) return;
+        GhopDrawCmd c;
+        c.type = GhopDrawCmd::CMD_BORDER_TEXT;
+        c.p1 = ImVec2(x, y);
+        c.f1 = fontSize;
+        c.i1 = fontId;
+        c.col = col;
+        c.b1 = center;
+        c.b2 = textBorder;
+        c.text = text;
+        cmds.push_back(std::move(c));
+    }
+
+    float AddBadgePill(float centerX, float topY, float fontSize, ImU32 stripeCol, ImU32 textCol, const std::string &text)
+    {
+        GhopDrawCmd c;
+        c.type = GhopDrawCmd::CMD_BADGE_PILL;
+        c.p1 = ImVec2(centerX, topY);
+        c.f1 = fontSize;
+        c.col = stripeCol;
+        c.col2 = textCol;
+        c.text = text;
+        cmds.push_back(std::move(c));
+        return topY + fontSize + 8.0f;
+    }
+
+    void AddEspPillTag(float x, float y, const char *icon, const std::string &title, int distM, ImU32 accentCol, float rawSize, bool pulseAnchor)
+    {
+        if (title.empty()) return;
+        GhopDrawCmd c;
+        c.type = GhopDrawCmd::CMD_ESP_PILL_TAG;
+        c.p1 = ImVec2(x, y);
+        c.icon = icon ? icon : "";
+        c.text = title;
+        c.i1 = distM;
+        c.col = accentCol;
+        c.f1 = rawSize;
+        c.b1 = pulseAnchor;
+        cmds.push_back(std::move(c));
+    }
+
+    void AddDeadboxLootCard(float cx, float topY, const GhopLootEntrySnap *entries, int shown, int hiddenCount)
+    {
+        if (!entries || shown <= 0) return;
+        GhopDrawCmd c;
+        c.type = GhopDrawCmd::CMD_LOOT_CARD;
+        c.p1 = ImVec2(cx, topY);
+        c.lootHidden = hiddenCount;
+        c.lootEntries.assign(entries, entries + shown);
+        cmds.push_back(std::move(c));
+    }
+
+    void Replay(ImDrawList *dl, ImFont *mainFont, ImFont *espFont, float sx, float sy) const
+    {
+        if (!dl) return;
+        float sMin = std::min(sx, sy);
+        if (sMin <= 0.0f) sMin = 1.0f;
+        ImFont *fntDefault = mainFont ? mainFont : ImGui::GetFont();
+        ImFont *fntEsp     = espFont ? espFont : fntDefault;
+
+        auto sc = [&](const ImVec2 &v) -> ImVec2 {
+            return ImVec2(v.x * sx, v.y * sy);
+        };
+
+        for (const auto &c : cmds)
+        {
+            switch (c.type)
+            {
+                case GhopDrawCmd::CMD_LINE:
+                    dl->AddLine(sc(c.p1), sc(c.p2), c.col, std::max(0.5f, c.f1 * sMin));
+                    break;
+                case GhopDrawCmd::CMD_RECT:
+                    dl->AddRect(sc(c.p1), sc(c.p2), c.col, c.f1 * sMin, c.i1, std::max(0.5f, c.f2 * sMin));
+                    break;
+                case GhopDrawCmd::CMD_RECT_FILLED:
+                    dl->AddRectFilled(sc(c.p1), sc(c.p2), c.col, c.f1 * sMin, c.i1);
+                    break;
+                case GhopDrawCmd::CMD_QUAD_FILLED:
+                    dl->AddQuadFilled(sc(c.p1), sc(c.p2), sc(c.p3), sc(c.p4), c.col);
+                    break;
+                case GhopDrawCmd::CMD_CIRCLE:
+                    dl->AddCircle(sc(c.p1), c.f1 * sMin, c.col, c.i1, std::max(0.5f, c.f2 * sMin));
+                    break;
+                case GhopDrawCmd::CMD_CIRCLE_FILLED:
+                    dl->AddCircleFilled(sc(c.p1), c.f1 * sMin, c.col, c.i1);
+                    break;
+                case GhopDrawCmd::CMD_TRIANGLE:
+                    dl->AddTriangle(sc(c.p1), sc(c.p2), sc(c.p3), c.col, std::max(0.5f, c.f1 * sMin));
+                    break;
+                case GhopDrawCmd::CMD_TRIANGLE_FILLED:
+                    dl->AddTriangleFilled(sc(c.p1), sc(c.p2), sc(c.p3), c.col);
+                    break;
+                case GhopDrawCmd::CMD_ARC:
+                    dl->PathClear();
+                    dl->PathArcTo(sc(c.p1), c.f1 * sMin, c.f2, c.f3, c.i1 > 0 ? c.i1 : 16);
+                    dl->PathStroke(c.col, c.b1 ? 1 : 0, std::max(0.5f, c.p2.x * sMin));
+                    break;
+                case GhopDrawCmd::CMD_TEXT:
+                {
+                    ImVec2 pos = sc(c.p1);
+                    if (c.f1 > 0.0f)
+                    {
+                        ImFont *f = (c.i1 == 1) ? fntEsp : fntDefault;
+                        dl->AddText(f, c.f1 * sMin, pos, c.col, c.text.c_str());
+                    }
+                    else
+                    {
+                        dl->AddText(pos, c.col, c.text.c_str());
+                    }
+                    break;
+                }
+                case GhopDrawCmd::CMD_BORDER_TEXT:
+                {
+                    ImFont *f = (c.i1 == 1) ? fntEsp : fntDefault;
+                    float sz = c.f1 * sMin;
+                    ImVec2 pos = sc(c.p1);
+                    float drawX = pos.x;
+                    if (c.b1 && f)
+                    {
+                        ImVec2 ts = f->CalcTextSizeA(sz, FLT_MAX, 0.0f, c.text.c_str());
+                        drawX -= ts.x * 0.5f;
+                    }
+                    if (c.b2)
+                    {
+                        dl->AddText(f, sz, ImVec2(drawX + 1.0f, pos.y + 1.0f), IM_COL32(0, 0, 0, 255), c.text.c_str());
+                        dl->AddText(f, sz, ImVec2(drawX - 1.0f, pos.y - 1.0f), IM_COL32(0, 0, 0, 255), c.text.c_str());
+                        dl->AddText(f, sz, ImVec2(drawX + 1.0f, pos.y - 1.0f), IM_COL32(0, 0, 0, 255), c.text.c_str());
+                        dl->AddText(f, sz, ImVec2(drawX - 1.0f, pos.y + 1.0f), IM_COL32(0, 0, 0, 255), c.text.c_str());
+                    }
+                    dl->AddText(f, sz, ImVec2(drawX, pos.y), c.col, c.text.c_str());
+                    break;
+                }
+                case GhopDrawCmd::CMD_BADGE_PILL:
+                {
+                    float bFontSz = c.f1 * sMin;
+                    ImVec2 bTxtSz = fntDefault->CalcTextSizeA(bFontSz, FLT_MAX, 0.0f, c.text.c_str());
+                    float bw = bTxtSz.x + 15.0f * sMin;
+                    float bh = bTxtSz.y + 5.0f * sMin;
+                    ImVec2 base = sc(c.p1);
+                    ImVec2 bMin(base.x - bw * 0.5f, base.y);
+                    ImVec2 bMax(base.x + bw * 0.5f, base.y + bh);
+                    dl->AddRectFilled(bMin, bMax, IM_COL32(10, 13, 19, 195), 5.0f * sMin);
+                    dl->AddRect(bMin, bMax, IM_COL32(42, 54, 76, 180), 5.0f * sMin, 0, 1.0f);
+                    dl->AddRectFilled(bMin, ImVec2(bMin.x + 2.5f * sMin, bMax.y), c.col, 2.5f * sMin);
+                    dl->AddText(fntDefault, bFontSz, ImVec2(bMin.x + 8.5f * sMin, bMin.y + 2.5f * sMin), c.col2, c.text.c_str());
+                    break;
+                }
+                case GhopDrawCmd::CMD_ESP_PILL_TAG:
+                {
+                    float fontSize = std::max(11.5f, std::min(17.5f, c.f1)) * sMin;
+                    std::string label = (c.i1 >= 0) ? (c.text + "  " + std::to_string(c.i1) + "m") : c.text;
+                    ImVec2 iconSz = (!c.icon.empty()) ? fntDefault->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, c.icon.c_str()) : ImVec2(0, 0);
+                    ImVec2 txtSz  = fntDefault->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, label.c_str());
+                    float iconGap = (!c.icon.empty()) ? (5.5f * sMin) : 0.0f;
+                    float padX = 8.0f * sMin;
+                    float padY = 3.5f * sMin;
+                    float pillW = 3.0f * sMin + padX + iconSz.x + iconGap + txtSz.x + padX;
+                    float pillH = std::max(iconSz.y, txtSz.y) + padY * 2.0f;
+                    ImVec2 pos = sc(c.p1);
+                    ImVec2 pMin(pos.x - pillW * 0.5f, pos.y - pillH * 0.5f);
+                    ImVec2 pMax(pos.x + pillW * 0.5f, pos.y + pillH * 0.5f);
+                    dl->AddRectFilled(pMin, pMax, IM_COL32(11, 14, 20, 205), 6.0f * sMin);
+                    dl->AddRect(pMin, pMax, IM_COL32(38, 50, 72, 220), 6.0f * sMin, 0, 1.0f);
+                    dl->AddRectFilled(pMin, ImVec2(pMin.x + 3.0f * sMin, pMax.y), c.col, 3.0f * sMin);
+                    float curX = pMin.x + 3.0f * sMin + padX;
+                    if (!c.icon.empty())
+                    {
+                        dl->AddText(fntDefault, fontSize, ImVec2(curX, pos.y - iconSz.y * 0.5f), c.col, c.icon.c_str());
+                        curX += iconSz.x + iconGap;
+                    }
+                    dl->AddText(fntDefault, fontSize, ImVec2(curX, pos.y - txtSz.y * 0.5f), IM_COL32(238, 244, 250, 255), label.c_str());
+                    if (c.b1)
+                    {
+                        ImVec2 anchor(pos.x, pMax.y + 5.0f * sMin);
+                        dl->AddCircle(anchor, 4.2f * sMin, IM_COL32(8, 10, 14, 190), 14, 1.4f);
+                        dl->AddCircleFilled(anchor, 2.3f * sMin, c.col, 12);
+                    }
+                    break;
+                }
+                case GhopDrawCmd::CMD_LOOT_CARD:
+                {
+                    if (c.lootEntries.empty()) break;
+                    float fontSz = 11.5f * sMin;
+                    float rowH = 16.0f * sMin;
+                    float padX = 8.0f * sMin;
+                    float padY = 5.0f * sMin;
+                    float cardW = 148.0f * sMin;
+                    for (const auto &e : c.lootEntries)
+                    {
+                        if (!e.name) continue;
+                        std::string line = (e.count > 1)
+                            ? (std::string(e.name) + " x" + std::to_string(e.count))
+                            : std::string(e.name);
+                        float w = fntDefault->CalcTextSizeA(fontSz, FLT_MAX, 0.0f, line.c_str()).x + 24.0f * sMin;
+                        if (w > cardW) cardW = w;
+                    }
+                    int totalRows = static_cast<int>(c.lootEntries.size()) + (c.lootHidden > 0 ? 1 : 0);
+                    float cardH = padY * 2.0f + totalRows * rowH;
+                    ImVec2 pos = sc(c.p1);
+                    ImVec2 pMin(pos.x - cardW * 0.5f, pos.y);
+                    ImVec2 pMax(pos.x + cardW * 0.5f, pos.y + cardH);
+                    dl->AddRectFilled(pMin, pMax, IM_COL32(10, 13, 19, 215), 6.0f * sMin);
+                    dl->AddRect(pMin, pMax, IM_COL32(42, 54, 76, 200), 6.0f * sMin, 0, 1.0f);
+                    float ry = pMin.y + padY;
+                    for (const auto &e : c.lootEntries)
+                    {
+                        if (!e.name) continue;
+                        dl->AddCircleFilled(ImVec2(pMin.x + padX + 2.5f * sMin, ry + rowH * 0.5f), 2.5f * sMin, e.col, 8);
+                        dl->AddText(fntDefault, fontSz, ImVec2(pMin.x + padX + 9.0f * sMin, ry + 1.5f * sMin), IM_COL32(236, 242, 248, 255), e.name);
+                        if (e.count > 1)
+                        {
+                            std::string cntStr = "x" + std::to_string(e.count);
+                            ImVec2 cSz = fntDefault->CalcTextSizeA(fontSz, FLT_MAX, 0.0f, cntStr.c_str());
+                            dl->AddText(fntDefault, fontSz, ImVec2(pMax.x - padX - cSz.x, ry + 1.5f * sMin), IM_COL32(56, 210, 240, 235), cntStr.c_str());
+                        }
+                        ry += rowH;
+                    }
+                    if (c.lootHidden > 0)
+                    {
+                        std::string more = "+" + std::to_string(c.lootHidden) + " more";
+                        dl->AddText(fntDefault, 10.5f * sMin, ImVec2(pMin.x + padX + 9.0f * sMin, ry + 1.5f * sMin), IM_COL32(130, 145, 168, 220), more.c_str());
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+private:
+    bool   m_hasArc = false;
+    ImVec2 m_arcCenter{};
+    float  m_arcRadius = 0.0f;
+    float  m_arcMin = 0.0f;
+    float  m_arcMax = 0.0f;
+    int    m_arcSegs = 16;
+};
+
+struct GhopEspFrame
+{
+    int                  srcW = 0;
+    int                  srcH = 0;
+    GhopDrawList         drawList;
+    GhopIslandSnapshot   island;
+    GhopGameInfoSnapshot gameInfo;
+};
+
+namespace GhopOverlay
+{
+    inline std::atomic<bool> g_SurfaceOverlayActive{false};
+    inline std::atomic<bool> g_UseInlineFallback{false};
+    inline std::atomic<bool> g_SkipScreenshotActive{false};
+    inline std::atomic<int>  g_OverlayW{0};
+    inline std::atomic<int>  g_OverlayH{0};
+
+    inline GhopDrawList     *g_ActiveRecorder = nullptr;
+    inline std::mutex        g_FrameMutex;
+    inline GhopEspFrame      g_PublishedFrame;
+
+    inline double GetMonotonicSeconds()
+    {
+        struct timespec ts{};
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        return static_cast<double>(ts.tv_sec) + static_cast<double>(ts.tv_nsec) * 1e-9;
+    }
+
+    inline ImU32 HsvToCol32(float h, float s, float v, int alpha = 255)
+    {
+        float r = 0.0f, g = 0.0f, b = 0.0f;
+        ImGui::ColorConvertHSVtoRGB(h, s, v, r, g, b);
+        return IM_COL32(static_cast<int>(r * 255.0f), static_cast<int>(g * 255.0f), static_cast<int>(b * 255.0f), alpha);
+    }
+
+    inline ImU32 PureHsvToCol32(float h, float s, float v, int alpha = 255)
+    {
+        if (s <= 0.0f)
+        {
+            int c = static_cast<int>(v * 255.0f);
+            return IM_COL32(c, c, c, alpha);
+        }
+        h = std::fmod(h, 1.0f);
+        if (h < 0.0f) h += 1.0f;
+        h *= 6.0f;
+        int i = static_cast<int>(h);
+        float f = h - static_cast<float>(i);
+        float p = v * (1.0f - s);
+        float q = v * (1.0f - s * f);
+        float t = v * (1.0f - s * (1.0f - f));
+        float r = v, g = t, b = p;
+        switch (i % 6)
+        {
+            case 0: r = v; g = t; b = p; break;
+            case 1: r = q; g = v; b = p; break;
+            case 2: r = p; g = v; b = t; break;
+            case 3: r = p; g = q; b = v; break;
+            case 4: r = t; g = p; b = v; break;
+            case 5: r = v; g = p; b = q; break;
+        }
+        return IM_COL32(static_cast<int>(r * 255.0f), static_cast<int>(g * 255.0f), static_cast<int>(b * 255.0f), alpha);
+    }
+} // namespace GhopOverlay
