@@ -723,7 +723,6 @@ if (CheckAccess && CheckAccess2 == 1)
                          PlayerBoxClrCf = ImColor(Settings::ESP::Color::Visible[0], Settings::ESP::Color::Visible[1], Settings::ESP::Color::Visible[2], Settings::ESP::Color::Visible[3]);
                          } 
                          }
-                         }
                          if (Alert360)
                          {
                              // Matte directional compass chevron (non-blinking)
