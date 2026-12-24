@@ -159,7 +159,9 @@ namespace android
             InitEnvironment();
         }
 
-        if (m_options.activity)
+        static uint32_t s_visCheckTick = 0;
+        const bool doVisCheck = ((s_visCheckTick++ % 30u) == 0u);
+        if (m_options.activity && doVisCheck)
         {
             int vis = GetActivityWindowVisibility(m_options.activity);
             if (vis != -1)
@@ -184,7 +186,7 @@ namespace android
         if (!m_state)
             return;
 
-        if (m_options.activity && m_nativeWindow)
+        if (m_options.activity && m_nativeWindow && doVisCheck)
             ANwCreator::EnsureVisible(m_options.activity, m_nativeWindow);
 
         if (m_imguiContext)
@@ -379,7 +381,7 @@ namespace android
                 eglDestroySurface(m_display, m_surface);
                 m_surface = EGL_NO_SURFACE;
             }
-            eglTerminate(m_display);
+            // Do not call eglTerminate(EGL_DEFAULT_DISPLAY): UE4 RenderThread shares it process-wide.
             m_display = EGL_NO_DISPLAY;
         }
 

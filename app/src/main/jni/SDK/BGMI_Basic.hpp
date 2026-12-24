@@ -361,10 +361,17 @@ struct FString : private TArray<unsigned short>
         return output;
     }
 
-    inline const char* ToString() const
+    inline std::string ToString() const
     {
+        if (!Data || Count <= 0 || Count > 512)
+            return std::string();
+        int len = Count;
+        while (len > 0 && Data[len - 1] == u'\0')
+            --len;
+        if (len <= 0)
+            return std::string();
         std::wstring_convert<std::codecvt_utf8_utf16<char16_t>,char16_t> convert;
-        return convert.to_bytes(std::u16string(Data, Data + Count)).c_str();
+        return convert.to_bytes(std::u16string(Data, Data + len));
     }
 };
 

@@ -75,8 +75,14 @@ return Instance->Engine->GameViewport->World;
 return nullptr;
 }
 
+// Fast TBI-aware user-space pointer sanity check without per-actor /dev/random write() syscalls.
+inline bool IsFastPtrSane(const void *p) {
+    uintptr_t u = reinterpret_cast<uintptr_t>(p) & 0x00FFFFFFFFFFFFFFULL;
+    return u >= 0x10000000ULL && u <= 0x0000FFFFFFFFFFFFULL && (u & 3ULL) == 0ULL;
+}
+
 std::vector<SDK::AActor*> GetActors() {
-    // Fix #48: pointer + bounds validation for lobby streaming / cross-thread TArray access.
+    // Fix #48: pointer + bounds validation for lobby streaming / TArray access.
     std::vector<SDK::AActor*> Actors;
     auto World = GetWorld();
     if (!Tools::IsPtrValid(World)) return Actors;
@@ -91,7 +97,7 @@ std::vector<SDK::AActor*> GetActors() {
     Actors.reserve(std::min(num, 4096));
     for (int i = 0; i < num; i++) {
         SDK::AActor *Actor = Data[i];
-        if (Tools::IsPtrValid(Actor)) Actors.push_back(Actor);
+        if (IsFastPtrSane(Actor)) Actors.push_back(Actor);
     }
     return Actors;
 }
@@ -113,12 +119,12 @@ std::vector<sRegion> trapRegions;
 
 bool isObjectInvalid(UObject *obj)
 {
-    if (!Tools::IsPtrValid(obj))
+    if (!IsFastPtrSane(obj))
     {
         return true;
     }
 
-    if (!Tools::IsPtrValid(obj->ClassPrivate))
+    if (!IsFastPtrSane(obj->ClassPrivate))
     {
         return true;
     }
@@ -566,6 +572,7 @@ void hShootBulletInner_VTable(USTExtraShootWeaponComponent *ShootComponent, FVec
 
 
 void RunMemoryFeatures();
+void GhopPublishEspOnGameThread(int ScreenWidth, int ScreenHeight);
 
 void ProcessEventModule(AHUD *HUD, int ScreenWidth, int ScreenHeight)
 {
@@ -657,6 +664,7 @@ void ProcessEventModule(AHUD *HUD, int ScreenWidth, int ScreenHeight)
         g_PlayerController = nullptr;
         g_PlayerCharacter = nullptr;
     }
+    GhopPublishEspOnGameThread(ScreenWidth, ScreenHeight);
 }
 
 
@@ -2682,6 +2690,34 @@ void *OverlayThread(void *)
     return nullptr;
 }
 
+void GhopPublishEspOnGameThread(int ScreenWidth, int ScreenHeight)
+{
+    if (GhopOverlay::g_UseInlineFallback.load(std::memory_order_acquire))
+        return;
+
+    int w = (glWidth > 0) ? glWidth : ((ScreenWidth > 0) ? ScreenWidth : screenWidth);
+    int h = (glHeight > 0) ? glHeight : ((ScreenHeight > 0) ? ScreenHeight : screenHeight);
+    if (w <= 0 || h <= 0)
+        return;
+
+    static double s_lastEspGameTick = 0.0;
+    double nowSec = GhopOverlay::GetMonotonicSeconds();
+    float dt = (s_lastEspGameTick > 0.0)
+                   ? (float)std::max(0.001, std::min(0.05, nowSec - s_lastEspGameTick))
+                   : 0.016f;
+    s_lastEspGameTick = nowSec;
+
+    static GhopEspFrame s_workFrame;
+    s_workFrame.drawList.Clear();
+    s_workFrame.srcW = w;
+    s_workFrame.srcH = h;
+    DrawESP(&s_workFrame.drawList, w, h, &s_workFrame, dt);
+    {
+        std::lock_guard<std::mutex> lock(GhopOverlay::g_FrameMutex);
+        std::swap(GhopOverlay::g_PublishedFrame, s_workFrame);
+    }
+}
+
 EGLBoolean (*orig_eglSwapBuffers)(EGLDisplay dpy, EGLSurface surface);
 EGLBoolean _eglSwapBuffers(EGLDisplay dpy, EGLSurface surface)
 {
@@ -2706,24 +2742,17 @@ EGLBoolean _eglSwapBuffers(EGLDisplay dpy, EGLSurface surface)
     screenHeight = ANativeWindow_getHeight(g_App->window);
     density = (g_App->config) ? (float)AConfiguration_getDensity(g_App->config) : 1.0f;
 
+    if (!GhopOverlay::g_UseInlineFallback.load(std::memory_order_acquire))
+    {
+        // SurfaceControl ESP is published safely from UEGameThread inside ProcessEventModule();
+        // never read UE4 actors/UObjects from RenderThread (_eglSwapBuffers).
+        return orig_eglSwapBuffers ? orig_eglSwapBuffers(dpy, surface) : eglSwapBuffers(dpy, surface);
+    }
+
     static double s_lastSwapTime = 0.0;
     double nowSec = GhopOverlay::GetMonotonicSeconds();
     float dt = (s_lastSwapTime > 0.0) ? (float)std::max(0.001, std::min(0.05, nowSec - s_lastSwapTime)) : 0.016f;
     s_lastSwapTime = nowSec;
-
-    if (!GhopOverlay::g_UseInlineFallback.load(std::memory_order_acquire))
-    {
-        static GhopEspFrame s_workFrame;
-        s_workFrame.drawList.Clear();
-        s_workFrame.srcW = glWidth;
-        s_workFrame.srcH = glHeight;
-        DrawESP(&s_workFrame.drawList, glWidth, glHeight, &s_workFrame, dt);
-        {
-            std::lock_guard<std::mutex> lock(GhopOverlay::g_FrameMutex);
-            std::swap(GhopOverlay::g_PublishedFrame, s_workFrame);
-        }
-        return orig_eglSwapBuffers(dpy, surface);
-    }
 
     if (!g_InlineFallbackInit)
     {

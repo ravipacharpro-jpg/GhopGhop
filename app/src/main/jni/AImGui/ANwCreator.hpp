@@ -997,10 +997,6 @@ namespace android
             if (!jniEnv.IsValid())
                 return;
 
-            anwcreator::detail::framework::SurfaceControl::Transaction transaction(jniEnv);
-            if (!transaction.IsValid())
-                return;
-
             jobject currentParent =
                 anwcreator::detail::framework::SurfaceControl::GetParentSurfaceControl(jniEnv, activity);
 
@@ -1017,16 +1013,20 @@ namespace android
 
             if (needReparent && currentParent)
             {
-                transaction.SetParent(context->surfaceControl->get(), currentParent);
-                context->parentSurfaceControl =
-                    std::make_unique<anwcreator::detail::jni::GlobalRef>(jniEnv, currentParent);
-            }
+                anwcreator::detail::framework::SurfaceControl::Transaction transaction(jniEnv);
+                if (transaction.IsValid())
+                {
+                    transaction.SetParent(context->surfaceControl->get(), currentParent);
+                    context->parentSurfaceControl =
+                        std::make_unique<anwcreator::detail::jni::GlobalRef>(jniEnv, currentParent);
 
-            transaction
-                .SetAlpha(context->surfaceControl->get(), 1.0f)
-                .SetLayer(context->surfaceControl->get(), 0x7FFFFFFE)
-                .Show(context->surfaceControl->get())
-                .Apply();
+                    transaction
+                        .SetAlpha(context->surfaceControl->get(), 1.0f)
+                        .SetLayer(context->surfaceControl->get(), 0x7FFFFFFE)
+                        .Show(context->surfaceControl->get())
+                        .Apply();
+                }
+            }
 
             if (currentParent)
                 jniEnv->DeleteLocalRef(currentParent);
