@@ -111,6 +111,17 @@ std::vector<SDK::AActor*> GetActors() {
     return Actors;
 }
 
+static uint64_t g_FrameActorEpoch = 1;
+const std::vector<SDK::AActor*> &GetFrameActors() {
+    static uint64_t s_cachedEpoch = 0;
+    static std::vector<SDK::AActor*> s_cachedActors;
+    if (s_cachedEpoch != g_FrameActorEpoch) {
+        s_cachedEpoch = g_FrameActorEpoch;
+        s_cachedActors = GetActors();
+    }
+    return s_cachedActors;
+}
+
 SDK::TNameEntryArray * GetGNames() {
 return ((SDK::TNameEntryArray * ( *)())(UE4 + GNames_Offset))();
 }
@@ -585,6 +596,7 @@ void GhopPublishEspOnGameThread(int ScreenWidth, int ScreenHeight);
 
 void ProcessEventModule(AHUD *HUD, int ScreenWidth, int ScreenHeight)
 {
+    g_FrameActorEpoch++;
     auto GWorld = GetWorld();
     if (!isObjectInvalid(GWorld))
     {
@@ -608,16 +620,25 @@ void ProcessEventModule(AHUD *HUD, int ScreenWidth, int ScreenHeight)
         ASTExtraPlayerCharacter *foundCharacter = nullptr;
         if (!isObjectInvalid(g_PlayerController))
         {
-            std::vector<ASTExtraPlayerCharacter *> PlayerCharacter;
-            GetAllActors(PlayerCharacter);
-            for (auto Actor : PlayerCharacter)
+            APawn *ackPawn = g_PlayerController->AcknowledgedPawn;
+            if (!isObjectInvalid(ackPawn) && ackPawn->IsA(ASTExtraPlayerCharacter::StaticClass()) &&
+                ((ASTExtraPlayerCharacter *)ackPawn)->PlayerKey == g_PlayerController->PlayerKey)
             {
-                if (isObjectInvalid(Actor) || !Actor->IsA(ASTExtraPlayerCharacter::StaticClass()))
-                    continue;
-                if (Actor->PlayerKey == g_PlayerController->PlayerKey)
+                foundCharacter = (ASTExtraPlayerCharacter *)ackPawn;
+            }
+            else
+            {
+                std::vector<ASTExtraPlayerCharacter *> PlayerCharacter;
+                GetAllActors(PlayerCharacter);
+                for (auto Actor : PlayerCharacter)
                 {
-                    foundCharacter = Actor;
-                    break;
+                    if (isObjectInvalid(Actor) || !Actor->IsA(ASTExtraPlayerCharacter::StaticClass()))
+                        continue;
+                    if (Actor->PlayerKey == g_PlayerController->PlayerKey)
+                    {
+                        foundCharacter = Actor;
+                        break;
+                    }
                 }
             }
         }
@@ -1838,6 +1859,7 @@ ImGui::EndChild();
                             GhopToggle(OBFUSCATE("Player Size"), &PlayerSize, 1);
                             GhopToggle(OBFUSCATE("No Fog"), &NoFog, 1);
                             GhopToggle(OBFUSCATE("No Grass"), &NoGrass, 1);
+                            GhopToggle(OBFUSCATE("No Smoke"), &NoSmoke, 1);
                             GhopToggle(OBFUSCATE("Unlock 120 FPS"), &Unlock120FPS, 1);
                             GhopToggle(OBFUSCATE("X Effect"), &XEffect, 1);
                             GhopToggle(OBFUSCATE("Universal Holo Camo"), &HoloCamo, 1);
@@ -3773,6 +3795,23 @@ void RunMemoryFeatures()
             else
             {
                 s_stuckSinceSec = 0.0;
+                // Drive-By Stabilizer: dampen roll/pitch wobble while driving or firing from vehicle seats
+                if (speedSq > (90.0f * 90.0f) || g_PlayerCharacter->bIsGunADS || g_PlayerCharacter->bIsWeaponFiring)
+                {
+                    if (fabsf(roll) > 9.0f || fabsf(pitch) > 11.0f)
+                    {
+                        UPrimitiveComponent *VehComp = !isObjectInvalid(CurrentVehicle->Mesh)
+                            ? static_cast<UPrimitiveComponent *>(CurrentVehicle->Mesh)
+                            : static_cast<UPrimitiveComponent *>(CurrentVehicle->K2_GetRootComponent());
+                        if (Tools::IsPtrValid(VehComp))
+                        {
+                            FVector angVel = VehComp->GetPhysicsAngularVelocity(FName());
+                            angVel.X *= 0.62f;
+                            angVel.Y *= 0.62f;
+                            VehComp->SetAllPhysicsAngularVelocity(angVel, false);
+                        }
+                    }
+                }
             }
         }
         else
@@ -3920,7 +3959,7 @@ void RunMemoryFeatures()
             if (vehCls)
             {
                 int vehCount = 0;
-                for (auto Actor : GetActors())
+                for (auto Actor : GetFrameActors())
                 {
                     if (vehCount >= 8) break;
                     if (isObjectInvalid(Actor) || Actor == g_PlayerCharacter->CurrentVehicle || !Actor->IsA(vehCls))
@@ -4145,7 +4184,7 @@ void RunMemoryFeatures()
                     }
                 };
 
-                for (auto Actor : GetActors())
+                for (auto Actor : GetFrameActors())
                 {
                     if (isObjectInvalid(Actor) || !Actor->IsA(wrapCls))
                         continue;
@@ -4264,7 +4303,7 @@ void RunMemoryFeatures()
             UClass *eliteCls = AEliteProjectile::StaticClass();
             UClass *grenCls = ASTExtraGrenadeBase::StaticClass();
             FHitResult dummyHit{};
-            for (auto Actor : GetActors())
+            for (auto Actor : GetFrameActors())
             {
                 if (isObjectInvalid(Actor))
                     continue;
@@ -4518,7 +4557,7 @@ void RunMemoryFeatures()
         {
             s_lastClientDataFixMs = nowMs;
             UClass *bioCls = ABioVehicleBase::StaticClass();
-            for (auto Actor : GetActors())
+            for (auto Actor : GetFrameActors())
             {
                 if (isObjectInvalid(Actor) || !bioCls || !Actor->IsA(bioCls))
                     continue;
@@ -4558,17 +4597,24 @@ void RunMemoryFeatures()
         }
     }
 
-    // Iterate real world actors (throttled every 500ms) instead of casting StaticClass()
+    // Iterate real world actors (throttled) instead of casting StaticClass()
     static bool s_noGrassWasOn = false;
     static bool s_noFogWasOn = false;
-    if (NoGrass || NoFog || s_noGrassWasOn || s_noFogWasOn)
+    static bool s_noSmokeWasOn = false;
+    if (NoGrass || NoFog || NoSmoke || s_noGrassWasOn || s_noFogWasOn || s_noSmokeWasOn)
     {
-        if (nowMs - s_lastSlowScanMs >= 500)
+        long long worldScanInterval = NoSmoke ? 180 : 500;
+        if (nowMs - s_lastSlowScanMs >= worldScanInterval ||
+            (NoSmoke != s_noSmokeWasOn) || (NoGrass != s_noGrassWasOn) || (NoFog != s_noFogWasOn))
         {
             s_lastSlowScanMs = nowMs;
-            auto Actors = GetActors();
+            const auto &Actors = GetFrameActors();
             UClass *landscapeCls = (NoGrass || s_noGrassWasOn) ? ALandscapeProxy::StaticClass() : nullptr;
             UClass *fogCls = NoFog ? AExponentialHeightFog::StaticClass() : nullptr;
+            UClass *smokeRangeCls = (NoSmoke || s_noSmokeWasOn) ? AASTExtraSmokeRangeActor::StaticClass() : nullptr;
+            UClass *emitterCls = (NoSmoke || s_noSmokeWasOn) ? AEmitter::StaticClass() : nullptr;
+            UClass *grenadeCls = (NoSmoke || s_noSmokeWasOn) ? ASTExtraGrenadeBase::StaticClass() : nullptr;
+            UClass *pickupCls = APickUpWrapperActor::StaticClass();
             for (auto Actor : Actors)
             {
                 if (isObjectInvalid(Actor))
@@ -4589,9 +4635,24 @@ void RunMemoryFeatures()
                         FogActor->Component->SetStartDistance(0.0f);
                     }
                 }
+                if ((NoSmoke || s_noSmokeWasOn) && (!pickupCls || !Actor->IsA(pickupCls)))
+                {
+                    bool isSmokeActor = (smokeRangeCls && Actor->IsA(smokeRangeCls));
+                    if (!isSmokeActor && ((emitterCls && Actor->IsA(emitterCls)) || (grenadeCls && Actor->IsA(grenadeCls))))
+                    {
+                        const char *rn = Actor->NamePrivate.GetName();
+                        if (rn && (strstr(rn, "Smoke") != nullptr || strstr(rn, "smoke") != nullptr))
+                            isSmokeActor = true;
+                    }
+                    if (isSmokeActor && Tools::IsPtrValid(Actor->RootComponent))
+                    {
+                        Actor->RootComponent->SetVisibility(!NoSmoke, true);
+                    }
+                }
             }
             s_noGrassWasOn = NoGrass;
             s_noFogWasOn = NoFog;
+            s_noSmokeWasOn = NoSmoke;
         }
     }
 
@@ -5045,6 +5106,35 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
     const char *EngineHUD = ("Function Engine.HUD.ReceiveDrawHUD");
     if (pFunc)
     {
+        // Zero-alloc pre-filter on UFunction::NamePrivate + OuterPrivate before building GetFullName()
+        const char *fnNm = pFunc->NamePrivate.GetName();
+        const char *outNm = (Tools::IsPtrValid(pFunc->OuterPrivate)) ? pFunc->OuterPrivate->NamePrivate.GetName() : "";
+        bool maybeInteresting = (fnNm && (
+            strcmp(fnNm, "ReceiveDrawHUD") == 0 ||
+            strcmp(fnNm, "UpdateVolleyShootParameters") == 0 ||
+            strstr(fnNm, "Helpshift") != nullptr ||
+            strstr(fnNm, "ReportPlayerKillFlow") != nullptr ||
+            strcmp(fnNm, "ImprisonmentTeammate") == 0 ||
+            strstr(fnNm, "AdjustPosition") != nullptr ||
+            strcmp(fnNm, "ClientOnDamageToOther") == 0 ||
+            strstr(fnNm, "EigenArray") != nullptr ||
+            strstr(fnNm, "SendEigeninfo") != nullptr ||
+            strstr(fnNm, "SaveSendEigeninfo") != nullptr ||
+            strstr(fnNm, "SendSkdData") != nullptr ||
+            strcmp(fnNm, "InvokeSDKIoctl") == 0 ||
+            strstr(fnNm, "DeviceFeature") != nullptr ||
+            strstr(fnNm, "UserTag4Lua") != nullptr ||
+            strcmp(fnNm, "OnRecvData_LuaState") == 0 ||
+            (g_flashActiveMinUndilated > 0.0f && (strstr(fnNm, "Integrity") != nullptr || strstr(fnNm, "TickEncrypt") != nullptr || strstr(fnNm, "Corona") != nullptr || strstr(fnNm, "Higgs") != nullptr))
+        )) || (outNm && (
+            strstr(outNm, "TssManager") != nullptr ||
+            strstr(outNm, "Helpshift") != nullptr ||
+            (g_flashActiveMinUndilated > 0.0f && (strstr(outNm, "HiggsBoson") != nullptr || strstr(outNm, "Corona") != nullptr))
+        ));
+
+        if (!maybeInteresting)
+            return oProcessEvent(pObj, pFunc, pArgs);
+
         // Fix #35 (Ghidra + SDK verified): neutralize all Helpshift support UFunctions.
         // Java HSMainActivity.onStart crashes with NPE on background resume
         // (FragmentActivity.onStart -> MainThread-UE4 FATAL EXCEPTION -> lobby kick).
@@ -5121,7 +5211,7 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
             }
         }
 
-        if (pFunc->GetFullName() == EngineHUD)
+        if (hsFull == EngineHUD)
         {
             AHUD *pHUD = (AHUD *)pObj;
             if (pHUD)
@@ -5136,7 +5226,7 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
     
 
     if (!isObjectInvalid(g_PlayerCharacter) && !isObjectInvalid(g_PlayerController) && AimEnable && (AimMode == 1 || AimMode == 3) &&
-        pFunc->GetFullName().find("UpdateVolleyShootParameters") != string::npos)
+        hsFull.find("UpdateVolleyShootParameters") != string::npos)
     {
         auto params = (USTExtraShootWeaponComponent_UpdateVolleyShootParameters_Params *)pArgs;
         ASTExtraPlayerCharacter *Target = Tools::IsPtrValid(params) ? GetBestLineTarget() : nullptr;

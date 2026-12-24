@@ -99,6 +99,7 @@ bool NoRecoil;
 bool FastShoot;
 bool NoFog;
 bool NoGrass;
+bool NoSmoke = false;
 bool BlackSky;
 bool PlayerGodView;
 bool PlayerSize;

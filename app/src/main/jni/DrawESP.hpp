@@ -504,7 +504,7 @@ if (CheckAccess && CheckAccess2 == 1)
 		g_IslandBots = 0;
 		g_IslandLocalPlayer = nullptr;
 
-		auto Actors = GetActors();
+		const auto &Actors = GetFrameActors();
 		
 		int totalEnemies = 0, totalBots = 0;
 

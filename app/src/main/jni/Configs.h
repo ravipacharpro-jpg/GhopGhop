@@ -211,6 +211,7 @@ void SaveConfig()
     ini.SetBoolValue("Memory", "No Spread", NoSpread);
     ini.SetBoolValue("Memory", "No Fog", NoFog);
     ini.SetBoolValue("Memory", "No Grass", NoGrass);
+    ini.SetBoolValue("Memory", "No Smoke", NoSmoke);
     ini.SetBoolValue("Memory", "Unlock 120 FPS", Unlock120FPS);
     ini.SetBoolValue("Memory", "Black Sky", BlackSky);
     ini.SetBoolValue("Memory", "Spin Player", SpinPlayer);
@@ -455,6 +456,7 @@ void LoadConfig()
     BlackSky = ini.GetBoolValue("Memory", "Black Sky", false);
     NoGrass = ini.GetBoolValue("Memory", "No Grass", false);
     NoFog = ini.GetBoolValue("Memory", "No Fog", false);
+    NoSmoke = ini.GetBoolValue("Memory", "No Smoke", false);
     Unlock120FPS = ini.GetBoolValue("Memory", "Unlock 120 FPS", false);
     SpinPlayer = ini.GetBoolValue("Memory", "Spin Player", false);
     SpinPlayerValue = ini.GetDoubleValue("Memory", "Spin Player Value", 25);
@@ -561,6 +563,7 @@ void UnloadConfig()
     BlackSky = false;
     NoGrass = false;
     NoFog = false;
+    NoSmoke = false;
     SlowMotion = false;
     NoRecoil = false;
     FastShoot = false;
