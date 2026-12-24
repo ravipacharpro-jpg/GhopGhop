@@ -924,7 +924,7 @@ if (CheckAccess && CheckAccess2 == 1)
 								continue;
 
 
-								auto DrawBone = [&](const FVector2D &a, const FVector2D &b) {
+								auto DrawBone = [&](const FVector &a, const FVector &b) {
 									draw->AddLine(ImVec2(a.X, a.Y), ImVec2(b.X, b.Y), IM_COL32(8, 10, 14, 175), Settings::ESP::Size::Skeleton + 1.4f);
 									draw->AddLine(ImVec2(a.X, a.Y), ImVec2(b.X, b.Y), (ImU32)PlayerBoxClrCf, Settings::ESP::Size::Skeleton);
 								};
