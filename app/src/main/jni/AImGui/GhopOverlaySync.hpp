@@ -520,6 +520,10 @@ namespace GhopOverlay
     inline std::atomic<double>        g_HitFxTime{0.0};
     inline std::atomic<float>         g_HitFxDmg{0.0f};
     inline std::atomic<bool>          g_HitFxHead{false};
+    inline std::atomic<bool>          g_HitFxHasWorld{false};
+    inline std::atomic<float>         g_HitFxWorldX{0.0f};
+    inline std::atomic<float>         g_HitFxWorldY{0.0f};
+    inline std::atomic<float>         g_HitFxWorldZ{0.0f};
 
     inline int FastStaticHelmLv(int itemId)
     {
@@ -564,10 +568,14 @@ namespace GhopOverlay
         return static_cast<double>(ts.tv_sec) + static_cast<double>(ts.tv_nsec) * 1e-9;
     }
 
-    inline void TriggerHitFx(float dmg, bool isHead)
+    inline void TriggerHitFx(float dmg, bool isHead, bool hasWorld = false, float wx = 0.0f, float wy = 0.0f, float wz = 0.0f)
     {
         g_HitFxDmg.store(dmg, std::memory_order_relaxed);
         g_HitFxHead.store(isHead, std::memory_order_relaxed);
+        g_HitFxHasWorld.store(hasWorld, std::memory_order_relaxed);
+        g_HitFxWorldX.store(wx, std::memory_order_relaxed);
+        g_HitFxWorldY.store(wy, std::memory_order_relaxed);
+        g_HitFxWorldZ.store(wz, std::memory_order_relaxed);
         g_HitFxTime.store(GetMonotonicSeconds(), std::memory_order_release);
     }
 

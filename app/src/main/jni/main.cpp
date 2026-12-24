@@ -2072,7 +2072,8 @@ ImGui::EndChild();
                                     oxorany("Wave RGB"),
                                     oxorany("Fire Flame"),
                                     oxorany("Lightning (Electric)"),
-                                    oxorany("Blood Splatter")
+                                    oxorany("Blood Splatter"),
+                                    oxorany("Brutal Blood Splat")
                                 };
                                 ImGui::Text("Effect Mode:");
                                 ImGui::SameLine();
@@ -5057,7 +5058,18 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
                     HUD->AddHitDamageNumberWithConfig(damage, g_PlayerCharacter, g_PlayerController, 0, 1, 1, 1);
             }
             if (XEffect)
-                GhopOverlay::TriggerHitFx(damage, isHead);
+            {
+                bool hasW = false;
+                FVector hitWp{};
+                ASTExtraPlayerCharacter *hitTgt = GetBestLineTarget();
+                if (!isObjectInvalid(hitTgt) && Tools::IsPtrValid(hitTgt->RootComponent))
+                {
+                    hitWp = hitTgt->K2_GetActorLocation();
+                    hitWp.Z += (isHead ? 62.0f : 32.0f);
+                    hasW = true;
+                }
+                GhopOverlay::TriggerHitFx(damage, isHead, hasW, hitWp.X, hitWp.Y, hitWp.Z);
+            }
         }
     }
 }

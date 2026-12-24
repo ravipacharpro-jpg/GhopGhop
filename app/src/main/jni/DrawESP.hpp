@@ -1808,9 +1808,10 @@ if (CheckAccess && CheckAccess2 == 1)
 				{
 					double hitTime = GhopOverlay::g_HitFxTime.load(std::memory_order_acquire);
 					double hitAge = (hitTime > 0.0) ? (espTime - hitTime) : -1.0;
-					if (hitAge >= 0.0 && hitAge <= 0.60)
+					double maxDur = (XEffectStyle == 4) ? 1.15 : 0.60;
+					if (hitAge >= 0.0 && hitAge <= maxDur)
 					{
-						float p = (float)(hitAge / 0.60);
+						float p = (float)(hitAge / maxDur);
 						float fade = std::max(0.0f, 1.0f - p * p);
 						int alphaMain = std::max(0, std::min(255, (int)(255.0f * fade)));
 						float punch = 1.0f + 0.25f * expf(-p * 9.0f);
@@ -1818,6 +1819,22 @@ if (CheckAccess && CheckAccess2 == 1)
 						float gap = armLen * 0.24f;
 						float cx = (float)screenWidth * 0.5f;
 						float cy = (float)screenHeight * 0.5f;
+						if (XEffectStyle == 4 && GhopOverlay::g_HitFxHasWorld.load(std::memory_order_relaxed))
+						{
+							FVector hw(
+								GhopOverlay::g_HitFxWorldX.load(std::memory_order_relaxed),
+								GhopOverlay::g_HitFxWorldY.load(std::memory_order_relaxed),
+								GhopOverlay::g_HitFxWorldZ.load(std::memory_order_relaxed));
+							FVector hs{};
+							int hdist = 0;
+							if (WorldToScreen(hw, hs, &hdist, ViewMatrix) &&
+								hs.X > 20.0f && hs.X < (float)screenWidth - 20.0f &&
+								hs.Y > 20.0f && hs.Y < (float)screenHeight - 20.0f)
+							{
+								cx = hs.X;
+								cy = hs.Y;
+							}
+						}
 						bool waveRgb = (GhopOverlay::g_HitFxHead.load(std::memory_order_relaxed) ? HeadRandom : BodyRandom) || RgbXEffect;
 						float wavePhase = (float)(espTime * (double)std::max(1.0f, XEffectSpeed) * 0.55);
 
@@ -1927,6 +1944,57 @@ if (CheckAccess && CheckAccess2 == 1)
 								}
 							}
 							dmgCol = IM_COL32(140, 240, 255, alphaMain);
+						}
+						else if (styleMode == 4)
+						{
+							// Style 4: Brutal Blood Splat (realistic organic splash cloud, directional mist, & dripping trails)
+							auto hashF = [&](int idx) -> float {
+								unsigned int x = (unsigned int)(idx * 2654435761u) ^ ((unsigned int)(hitTime * 1000.0) * 19349663u);
+								x = ((x >> 13) ^ x) * 1274126177u;
+								return (float)(x & 1023u) / 1023.0f;
+							};
+
+							// Soft expanding dark arterial mist shockwave
+							draw->AddCircleFilled(ImVec2(cx, cy), armLen * (0.28f + 0.30f * p), IM_COL32(90, 4, 12, (int)(alphaMain * 0.32f)), 24);
+							draw->AddCircle(ImVec2(cx, cy), r1 * 0.95f, IM_COL32(165, 8, 22, (int)(alphaMain * 0.65f)), 36, 2.8f);
+
+							// Heavy organic multi-lobe blood splat clusters around hit impact
+							for (int c = 0; c < 9; ++c)
+							{
+								float ang = hashF(c + 1) * 6.283185f;
+								float rad = armLen * (0.08f + 0.32f * hashF(c + 20)) * (0.7f + 0.4f * std::min(1.0f, p * 3.0f));
+								float blobR = armLen * (0.085f + 0.085f * hashF(c + 40)) * (1.0f - 0.30f * p);
+								ImVec2 bp(cx + cosf(ang) * rad, cy + sinf(ang) * rad + p * p * 14.0f);
+								draw->AddCircleFilled(bp, blobR * 1.25f, IM_COL32(82, 2, 10, (int)(alphaMain * 0.55f)), 14);
+								draw->AddCircleFilled(bp, blobR, IM_COL32(188, 12, 24, (int)(alphaMain * 0.85f)), 14);
+							}
+
+							// Sharp high-velocity directional blood streaks + micro mist spray
+							for (int s = 0; s < 24; ++s)
+							{
+								float ang = (float)s * 0.2618f + (hashF(s + 100) - 0.5f) * 0.28f;
+								float burst = std::min(1.0f, p * 3.5f);
+								float reach = armLen * (0.35f + 0.95f * hashF(s + 140)) * (0.30f + 0.70f * burst);
+								float gravY = p * p * (18.0f + 34.0f * hashF(s + 180));
+								ImVec2 pStart(cx + cosf(ang) * (reach * 0.22f), cy + sinf(ang) * (reach * 0.22f) + gravY * 0.35f);
+								ImVec2 pEnd(cx + cosf(ang) * reach, cy + sinf(ang) * reach + gravY);
+								float w = (1.6f + 2.8f * hashF(s + 220)) * (1.0f - 0.35f * p);
+								ImU32 streakCol = (s % 3 == 0) ? IM_COL32(238, 24, 38, alphaMain) : IM_COL32(162, 10, 22, alphaMain);
+								draw->AddLine(pStart, pEnd, streakCol, w);
+								draw->AddCircleFilled(pEnd, w * 0.85f, IM_COL32(215, 16, 30, alphaMain), 8);
+							}
+
+							// Slow gravity-driven blood drips sliding down vertically
+							for (int d = 0; d < 5; ++d)
+							{
+								float offX = (hashF(d + 300) - 0.5f) * (armLen * 0.95f);
+								float startY = cy + (hashF(d + 320) - 0.4f) * (armLen * 0.45f);
+								float dripLen = armLen * (0.35f + 0.55f * p) * (0.6f + 0.6f * hashF(d + 340));
+								float rTop = std::max(1.5f, 3.4f * (1.0f - 0.4f * p));
+								draw->AddLine(ImVec2(cx + offX, startY), ImVec2(cx + offX, startY + dripLen), IM_COL32(150, 8, 18, (int)(alphaMain * 0.82f)), rTop);
+								draw->AddCircleFilled(ImVec2(cx + offX, startY + dripLen), rTop * 1.15f, IM_COL32(210, 14, 28, alphaMain), 10);
+							}
+							dmgCol = IM_COL32(255, 42, 58, alphaMain);
 						}
 						else if (styleMode == 3)
 						{
