@@ -2486,7 +2486,7 @@ ImGui::EndChild();
                                     ImGui::TextColored(ImVec4(0.25f, 1.0f, 0.25f, 1.0f), OBFUSCATE("HEALTHY"));
 
                                 ImGui::Text(OBFUSCATE("Render FPS / Resolution: %.1f FPS | Game:%dx%d Overlay:%dx%d"),
-                                            io.Framerate, glWidth, glHeight,
+                                            Io.Framerate, glWidth, glHeight,
                                             GhopOverlay::g_OverlayW.load(), GhopOverlay::g_OverlayH.load());
                                 DrawStatusBadge(OBFUSCATE("Stream Overlay"),
                                                 GhopOverlay::g_SurfaceOverlayActive.load(),
@@ -2541,9 +2541,9 @@ ImGui::EndChild();
                                 if (ImGui::Button(OBFUSCATE("Test GhopLog Ping"), ImVec2(200, 32)))
                                 {
                                     __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
-                                        "[Debug] Ping RSS=%.1fMB Avail=%.0fMB FPS=%.1f", s_rssMb, s_memAvailMb, io.Framerate);
+                                        "[Debug] Ping RSS=%.1fMB Avail=%.0fMB FPS=%.1f", s_rssMb, s_memAvailMb, Io.Framerate);
                                     GhopDebug::log(1, "[Debug] Ping RSS=%.1fMB Avail=%.0fMB FPS=%.1f",
-                                                   s_rssMb, s_memAvailMb, io.Framerate);
+                                                   s_rssMb, s_memAvailMb, Io.Framerate);
                                     TlgLogger::push("[Debug] Manual Ping OK");
                                     snprintf(s_snapshotStatus, sizeof(s_snapshotStatus), "Ping emitted to Logcat & Live Logs");
                                 }
@@ -2557,7 +2557,7 @@ ImGui::EndChild();
                                         if (out)
                                         {
                                             fprintf(out, "=== SNAPSHOT RSS=%.1fMB Avail=%.0f/%.0fMB FPS=%.1f UE4=0x%lx ANOGS=0x%lx Fire=%d Catch=%d ===\n",
-                                                    s_rssMb, s_memAvailMb, s_memTotalMb, io.Framerate,
+                                                    s_rssMb, s_memAvailMb, s_memTotalMb, Io.Framerate,
                                                     (unsigned long)(UE4 ? UE4 : GhopDebug::g_ue4_base.load()),
                                                     (unsigned long)GhopDebug::g_anogs_base.load(),
                                                     GhopDebug::g_ban_fire_cnt.load(), GhopDebug::g_ban_catch_cnt.load());
