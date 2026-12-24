@@ -2870,6 +2870,7 @@ int hooked_AInputQueue_getEvent(AInputQueue *queue, AInputEvent **outEvent)
 // Fix #43: shared Flash/Corona state visible to both RunMemoryFeatures() and FlashCoronaGuard.
 static float g_flashOrigMinUndilated = 0.0005f;
 static float g_flashActiveMinUndilated = 0.0f; // 0 = Flash inactive
+static std::atomic<double> g_SpeedSyncCooldownUntil{0.0};
 
 // Runs on UE4 GameThread from ProcessEventModule (ReceiveDrawHUD) so UObjects cannot be GC'd mid-tick
 void RunMemoryFeatures()
@@ -4590,8 +4591,14 @@ void RunMemoryFeatures()
                 for (int i = 0; i < IconList.Num() && i < 4; i++)
                     IconList[i].Offset = XHitEffectSize;
             }
-            AHUD->HitPerform.HitHeadDrawColor = HeadRandom ? rainbowColor : testColor1;
-            AHUD->HitPerform.HitBodyDrawColor = BodyRandom ? rainbowColor : testColor2;
+            AHUD->HitPerform.HitHeadDrawColor = (XEffectStyle == 1) ? FLinearColor(1.0f, 0.65f, 0.12f, 1.0f)
+                : (XEffectStyle == 2) ? FLinearColor(0.28f, 0.88f, 1.0f, 1.0f)
+                : (XEffectStyle == 3 || XEffectStyle == 4) ? FLinearColor(0.95f, 0.12f, 0.18f, 1.0f)
+                : (HeadRandom ? rainbowColor : testColor1);
+            AHUD->HitPerform.HitBodyDrawColor = (XEffectStyle == 1) ? FLinearColor(1.0f, 0.42f, 0.08f, 1.0f)
+                : (XEffectStyle == 2) ? FLinearColor(0.18f, 0.72f, 1.0f, 1.0f)
+                : (XEffectStyle == 3 || XEffectStyle == 4) ? FLinearColor(0.82f, 0.06f, 0.14f, 1.0f)
+                : (BodyRandom ? rainbowColor : testColor2);
         }
 
         if (CrossController)
@@ -4712,6 +4719,7 @@ void RunMemoryFeatures()
     }
 
     static bool s_fastRunWasOn = false;
+    static bool s_speedGuardWasOn = false;
     static USTCharacterMovementComponent *s_lastWalkComp = nullptr;
     static ASTExtraPlayerCharacter *s_lastFastChar = nullptr;
     static float s_origWalkCurveScale = 1.0f;
@@ -4723,12 +4731,35 @@ void RunMemoryFeatures()
     static float s_origMaxSprintSpeed = 600.f;
     static float s_origMaxSprintCrouchSpeed = 400.f;
     static float s_origSpeedRate = 1.0f;
+    static float s_origMaxDecideDelta = 0.0f;
+    static unsigned char s_origTimeSpeedCheck = 1;
+    static bool s_origAdjustWithSpeed = false;
+    static float s_fastRamp = 0.0f;
+    static double s_fastPrevTick = 0.0;
+    static double s_stallCheckTime = 0.0;
+    static FVector s_stallCheckPos{};
+    static bool s_stallSampled = false;
+
+    double nowSpeed = GhopOverlay::GetMonotonicSeconds();
+    float speedDt = (s_fastPrevTick > 0.0) ? std::max(0.001f, std::min(0.05f, (float)(nowSpeed - s_fastPrevTick))) : 0.016f;
+    s_fastPrevTick = nowSpeed;
+
+    bool inVehicle = !isObjectInvalid(g_PlayerCharacter->CurrentVehicle);
+    bool combatPause = (g_PlayerCharacter->bIsGunADS || g_PlayerCharacter->bIsWeaponFiring);
+    bool falling = (Tools::IsPtrValid(g_PlayerCharacter->CharacterMovement) && g_PlayerCharacter->CharacterMovement->IsFalling());
+    bool swimming = (Tools::IsPtrValid(g_PlayerCharacter->CharacterMovement) && g_PlayerCharacter->CharacterMovement->IsSwimming());
+    bool proneOrCrawl = (g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__Prone ||
+                         g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__Crawl);
+
     USTCharacterMovementComponent *STCharMove = g_PlayerCharacter->STCharacterMovement;
     if (Tools::IsPtrValid(STCharMove) && (s_lastWalkComp != STCharMove || s_lastFastChar != g_PlayerCharacter))
     {
         s_lastWalkComp = STCharMove;
         s_lastFastChar = g_PlayerCharacter;
         s_fastRunWasOn = false;
+        s_speedGuardWasOn = false;
+        s_fastRamp = 0.0f;
+        s_stallSampled = false;
         s_origWalkCurveScale = (STCharMove->WalkSpeedCurveScale > 0.1f) ? STCharMove->WalkSpeedCurveScale : 1.0f;
         s_origMaxWalkSpeed = (STCharMove->MaxWalkSpeed > 100.0f) ? STCharMove->MaxWalkSpeed : 480.0f;
         s_origMaxWalkSpeedCrouched = (STCharMove->MaxWalkSpeedCrouched > 50.0f) ? STCharMove->MaxWalkSpeedCrouched : 300.0f;
@@ -4738,38 +4769,106 @@ void RunMemoryFeatures()
         s_origMaxSprintSpeed = (g_PlayerCharacter->MaxSprintSpeed > 100.0f) ? g_PlayerCharacter->MaxSprintSpeed : 600.0f;
         s_origMaxSprintCrouchSpeed = (g_PlayerCharacter->MaxSprintCrouchSpeed > 50.0f) ? g_PlayerCharacter->MaxSprintCrouchSpeed : 400.0f;
         s_origSpeedRate = (g_PlayerCharacter->SpeedRate > 0.1f) ? g_PlayerCharacter->SpeedRate : 1.0f;
+        s_origMaxDecideDelta = STCharMove->MaxDecideClientTimeSpeedDeltaTime;
+        s_origTimeSpeedCheck = STCharMove->bUseTimeSpeedAntiCheatCheck;
+        s_origAdjustWithSpeed = STCharMove->bAdjustAllowablePositionWithSpeed;
     }
-    bool applyFastRun = FastRun && (FastRunMode == 0 || (FastRunMode == 1 && isCrouch));
-    if (applyFastRun && Tools::IsPtrValid(STCharMove) && s_lastWalkComp == STCharMove)
+
+    if (Tools::IsPtrValid(STCharMove) && s_lastWalkComp == STCharMove)
+    {
+        if ((FastRun || FlashV1) && !inVehicle)
+        {
+            s_speedGuardWasOn = true;
+            STCharMove->bUseTimeSpeedAntiCheatCheck = 0;
+            STCharMove->MaxDecideClientTimeSpeedDeltaTime = std::max(s_origMaxDecideDelta, 0.50f);
+            STCharMove->bAdjustAllowablePositionWithSpeed = true;
+
+            // Detect run-in-place / server drag-back stall (velocity active yet XY position frozen)
+            if (!falling && !combatPause)
+            {
+                float vx = STCharMove->Velocity.X, vy = STCharMove->Velocity.Y;
+                float velSq = vx * vx + vy * vy;
+                FVector curPos = g_PlayerCharacter->K2_GetActorLocation();
+                if (velSq > 22500.0f)
+                {
+                    if (!s_stallSampled)
+                    {
+                        s_stallSampled = true;
+                        s_stallCheckTime = nowSpeed;
+                        s_stallCheckPos = curPos;
+                    }
+                    else if ((nowSpeed - s_stallCheckTime) >= 0.18)
+                    {
+                        float dx = curPos.X - s_stallCheckPos.X;
+                        float dy = curPos.Y - s_stallCheckPos.Y;
+                        if ((dx * dx + dy * dy) < 196.0f)
+                            g_SpeedSyncCooldownUntil.store(nowSpeed + 0.50, std::memory_order_relaxed);
+                        s_stallCheckTime = nowSpeed;
+                        s_stallCheckPos = curPos;
+                    }
+                }
+                else
+                {
+                    s_stallSampled = false;
+                }
+            }
+            else
+            {
+                s_stallSampled = false;
+            }
+        }
+        else if (s_speedGuardWasOn)
+        {
+            s_speedGuardWasOn = false;
+            s_stallSampled = false;
+            STCharMove->bUseTimeSpeedAntiCheatCheck = s_origTimeSpeedCheck;
+            STCharMove->MaxDecideClientTimeSpeedDeltaTime = s_origMaxDecideDelta;
+            STCharMove->bAdjustAllowablePositionWithSpeed = s_origAdjustWithSpeed;
+        }
+    }
+
+    bool speedCooling = (nowSpeed < g_SpeedSyncCooldownUntil.load(std::memory_order_relaxed));
+    bool safeMoveWindow = !inVehicle && !falling && !swimming && !proneOrCrawl && !combatPause && !speedCooling;
+    bool applyFastRun = FastRun && safeMoveWindow && (FastRunMode == 0 || (FastRunMode == 1 && isCrouch));
+    // Micro-sync breather prevents ServerMoveBurst rubber-banding at high multipliers (>1.45x)
+    bool fastPulseOn = (FastRunValue <= 1.45f) || (fmod(nowSpeed, 0.305) < 0.240);
+    if (applyFastRun && fastPulseOn && Tools::IsPtrValid(STCharMove) && s_lastWalkComp == STCharMove)
     {
         s_fastRunWasOn = true;
-        float mult = std::max(1.0f, FastRunValue);
+        s_fastRamp = std::min(1.0f, s_fastRamp + speedDt * 6.5f);
+        float mult = 1.0f + (std::max(1.0f, FastRunValue) - 1.0f) * s_fastRamp;
         STCharMove->WalkSpeedCurveScale = s_origWalkCurveScale * mult;
         STCharMove->MaxWalkSpeed = s_origMaxWalkSpeed * mult;
         STCharMove->MaxWalkSpeedCrouched = s_origMaxWalkSpeedCrouched * mult;
-        STCharMove->MaxAcceleration = s_origMaxAccel * mult;
+        STCharMove->MaxAcceleration = s_origMaxAccel * std::min(mult, 2.2f);
         g_PlayerCharacter->HighWalkSpeed = s_origHighWalkSpeed * mult;
         g_PlayerCharacter->MaxCrouchSpeed = s_origMaxCrouchSpeed * mult;
         g_PlayerCharacter->MaxSprintSpeed = s_origMaxSprintSpeed * mult;
         g_PlayerCharacter->MaxSprintCrouchSpeed = s_origMaxSprintCrouchSpeed * mult;
         g_PlayerCharacter->SpeedRate = s_origSpeedRate * mult;
     }
-    else if (s_fastRunWasOn && Tools::IsPtrValid(STCharMove) && s_lastWalkComp == STCharMove)
+    else
     {
-        s_fastRunWasOn = false;
-        STCharMove->WalkSpeedCurveScale = s_origWalkCurveScale;
-        STCharMove->MaxWalkSpeed = s_origMaxWalkSpeed;
-        STCharMove->MaxWalkSpeedCrouched = s_origMaxWalkSpeedCrouched;
-        STCharMove->MaxAcceleration = s_origMaxAccel;
-        g_PlayerCharacter->HighWalkSpeed = s_origHighWalkSpeed;
-        g_PlayerCharacter->MaxCrouchSpeed = s_origMaxCrouchSpeed;
-        g_PlayerCharacter->MaxSprintSpeed = s_origMaxSprintSpeed;
-        g_PlayerCharacter->MaxSprintCrouchSpeed = s_origMaxSprintCrouchSpeed;
-        g_PlayerCharacter->SpeedRate = s_origSpeedRate;
+        if (!applyFastRun)
+            s_fastRamp = 0.0f;
+        if (s_fastRunWasOn && Tools::IsPtrValid(STCharMove) && s_lastWalkComp == STCharMove)
+        {
+            s_fastRunWasOn = false;
+            STCharMove->WalkSpeedCurveScale = s_origWalkCurveScale;
+            STCharMove->MaxWalkSpeed = s_origMaxWalkSpeed;
+            STCharMove->MaxWalkSpeedCrouched = s_origMaxWalkSpeedCrouched;
+            STCharMove->MaxAcceleration = s_origMaxAccel;
+            g_PlayerCharacter->HighWalkSpeed = s_origHighWalkSpeed;
+            g_PlayerCharacter->MaxCrouchSpeed = s_origMaxCrouchSpeed;
+            g_PlayerCharacter->MaxSprintSpeed = s_origMaxSprintSpeed;
+            g_PlayerCharacter->MaxSprintCrouchSpeed = s_origMaxSprintCrouchSpeed;
+            g_PlayerCharacter->SpeedRate = s_origSpeedRate;
+        }
     }
 
     static bool s_flashV1WasOn = false;
     static float s_origMinUndilated = 0.0005f;
+    static float s_origMaxUndilated = 0.400f;
     static bool s_origFrameCaptured = false;
     {
         UWorld *flashWorld = GetWorld();
@@ -4781,16 +4880,17 @@ void RunMemoryFeatures()
             {
                 s_origMinUndilated = (worldSettings->MinUndilatedFrameTime > 0.0f && worldSettings->MinUndilatedFrameTime < 0.02f)
                     ? worldSettings->MinUndilatedFrameTime : 0.0005f;
+                s_origMaxUndilated = (worldSettings->MaxUndilatedFrameTime > 0.05f && worldSettings->MaxUndilatedFrameTime <= 2.0f)
+                    ? worldSettings->MaxUndilatedFrameTime : 0.400f;
                 g_flashOrigMinUndilated = s_origMinUndilated; // Fix #43 shared with Corona guard
                 s_origFrameCaptured = true;
             }
-            bool inVehicle = !isObjectInvalid(g_PlayerCharacter->CurrentVehicle);
-            bool combatPause = (g_PlayerCharacter->bIsGunADS || g_PlayerCharacter->bIsWeaponFiring);
-            bool falling = (Tools::IsPtrValid(g_PlayerCharacter->CharacterMovement) && g_PlayerCharacter->CharacterMovement->IsFalling());
-            if (FlashV1 && !inVehicle && !combatPause && !falling)
+            float flashVal = std::max(0.020f, std::min(0.140f, FlashV1Value));
+            bool flashPulseOn = (flashVal <= 0.042f) || (fmod(nowSpeed, 0.220) < 0.165);
+            if (FlashV1 && safeMoveWindow && flashPulseOn)
             {
                 s_flashV1WasOn = true;
-                float flashVal = std::max(0.020f, std::min(0.140f, FlashV1Value));
+                worldSettings->MaxUndilatedFrameTime = std::max(s_origMaxUndilated, flashVal + 0.01f);
                 worldSettings->MinUndilatedFrameTime = flashVal;
                 g_flashActiveMinUndilated = flashVal; // Fix #43
             }
@@ -4798,6 +4898,7 @@ void RunMemoryFeatures()
             {
                 s_flashV1WasOn = false;
                 worldSettings->MinUndilatedFrameTime = s_origMinUndilated;
+                worldSettings->MaxUndilatedFrameTime = s_origMaxUndilated;
                 g_flashActiveMinUndilated = 0.0f; // Fix #43
             }
         }
@@ -5040,8 +5141,15 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
         return ret;
     }
 
+    if ((FastRun || FlashV1) &&
+        (hsFull.find("ClientAdjustPosition") != std::string::npos ||
+         hsFull.find("ClientVeryShortAdjustPosition") != std::string::npos))
+    {
+        g_SpeedSyncCooldownUntil.store(GhopOverlay::GetMonotonicSeconds() + 0.45, std::memory_order_relaxed);
+    }
+
     if (!isObjectInvalid(g_PlayerCharacter) && !isObjectInvalid(g_PlayerController) && (ShowDamage || XEffect) &&
-        pFunc->GetFullName().find("ClientOnDamageToOther") != std::string::npos)
+        hsFull.find("ClientOnDamageToOther") != std::string::npos)
     {
         ASTExtraPlayerController *localController = (ASTExtraPlayerController *)pObj;
         auto Params = (ASTExtraPlayerController_ClientOnDamageToOther_Params *)pArgs;

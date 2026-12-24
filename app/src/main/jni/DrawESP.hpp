@@ -1806,38 +1806,108 @@ if (CheckAccess && CheckAccess2 == 1)
 
 				if (XEffect && draw)
 				{
-					double hitTime = GhopOverlay::g_HitFxTime.load(std::memory_order_acquire);
-					double hitAge = (hitTime > 0.0) ? (espTime - hitTime) : -1.0;
-					double maxDur = (XEffectStyle == 4) ? 1.15 : 0.60;
-					if (hitAge >= 0.0 && hitAge <= maxDur)
+					double maxDur = (XEffectStyle == 4) ? 1.15 : (XEffectStyle == 1 ? 0.90 : 0.72);
+					GhopOverlay::GhopHitBurst activeBursts[6]{};
+					int activeCount = 0;
+					int newestIdx = -1;
+					double newestTime = -1.0;
 					{
-						float p = (float)(hitAge / maxDur);
+						std::lock_guard<std::mutex> lock(GhopOverlay::g_HitBurstMutex);
+						for (int i = 0; i < 6; ++i)
+						{
+							const auto &b = GhopOverlay::g_HitBursts[i];
+							double age = (b.time > 0.0) ? (espTime - b.time) : -1.0;
+							if (age >= 0.0 && age <= maxDur)
+							{
+								activeBursts[activeCount] = b;
+								if (b.time > newestTime)
+								{
+									newestTime = b.time;
+									newestIdx = activeCount;
+								}
+								activeCount++;
+							}
+						}
+					}
+
+					auto burstRand = [](uint32_t seed, int idx) -> float {
+						uint32_t x = seed ^ ((uint32_t)(idx + 1) * 2654435761u);
+						x = ((x >> 13) ^ x) * 1274126177u;
+						return (float)(x & 2047u) / 2047.0f;
+					};
+
+					auto drawTaperQuad = [&](ImVec2 p0, ImVec2 p1, float w0, float w1, ImU32 col) {
+						float dx = p1.x - p0.x;
+						float dy = p1.y - p0.y;
+						float len = sqrtf(dx * dx + dy * dy);
+						if (len < 0.5f) return;
+						float nx = -dy / len;
+						float ny =  dx / len;
+						draw->AddQuadFilled(
+							ImVec2(p0.x + nx * w0, p0.y + ny * w0),
+							ImVec2(p1.x + nx * w1, p1.y + ny * w1),
+							ImVec2(p1.x - nx * w1, p1.y - ny * w1),
+							ImVec2(p0.x - nx * w0, p0.y - ny * w0),
+							col);
+					};
+
+					auto drawTeardrop = [&](ImVec2 tail, ImVec2 head, float headR, ImU32 col) {
+						drawTaperQuad(tail, head, std::max(0.4f, headR * 0.22f), headR, col);
+						draw->AddCircleFilled(head, headR, col, 12);
+					};
+
+					auto drawFlameTongue = [&](ImVec2 base, float ang, float length, float halfW, float bend, ImU32 col) {
+						float ca = cosf(ang), sa = sinf(ang);
+						float nx = -sa, ny = ca;
+						ImVec2 pts[6] = {
+							ImVec2(base.x - nx * (halfW * 0.45f), base.y - ny * (halfW * 0.45f)),
+							ImVec2(base.x + ca * (length * 0.28f) - nx * halfW + nx * (bend * 0.25f),
+								   base.y + sa * (length * 0.28f) - ny * halfW + ny * (bend * 0.25f)),
+							ImVec2(base.x + ca * (length * 0.68f) - nx * (halfW * 0.38f) + nx * (bend * 0.7f),
+								   base.y + sa * (length * 0.68f) - ny * (halfW * 0.38f) + ny * (bend * 0.7f)),
+							ImVec2(base.x + ca * length + nx * bend,
+								   base.y + sa * length + ny * bend),
+							ImVec2(base.x + ca * (length * 0.68f) + nx * (halfW * 0.38f) + nx * (bend * 0.7f),
+								   base.y + sa * (length * 0.68f) + ny * (halfW * 0.38f) + ny * (bend * 0.7f)),
+							ImVec2(base.x + ca * (length * 0.28f) + nx * halfW + nx * (bend * 0.25f),
+								   base.y + sa * (length * 0.28f) + ny * halfW + ny * (bend * 0.25f))
+						};
+						draw->AddPolyFilled(pts, 6, col);
+					};
+
+					int styleMode = XEffectStyle;
+					float speedMul = std::max(1.0f, XEffectSpeed);
+
+					for (int bi = 0; bi < activeCount; ++bi)
+					{
+						const auto &b = activeBursts[bi];
+						double hitAge = espTime - b.time;
+						float p = std::max(0.0f, std::min(1.0f, (float)(hitAge / maxDur)));
+						float fastExpand = 1.0f - powf(1.0f - p, 3.2f);
 						float fade = std::max(0.0f, 1.0f - p * p);
 						int alphaMain = std::max(0, std::min(255, (int)(255.0f * fade)));
-						float punch = 1.0f + 0.25f * expf(-p * 9.0f);
-						float armLen = (24.0f + (float)std::max(1, XEffectSizez) * 0.95f) * punch;
-						float gap = armLen * 0.24f;
+						float punch = 1.0f + 0.28f * expf(-p * 10.0f);
+						float armLen = (26.0f + (float)std::max(1, XEffectSizez) * 0.98f) * punch;
+						float gap = armLen * 0.20f;
+
 						float cx = (float)screenWidth * 0.5f;
 						float cy = (float)screenHeight * 0.5f;
-						if (XEffectStyle == 4 && GhopOverlay::g_HitFxHasWorld.load(std::memory_order_relaxed))
+						if (b.hasWorld)
 						{
-							FVector hw(
-								GhopOverlay::g_HitFxWorldX.load(std::memory_order_relaxed),
-								GhopOverlay::g_HitFxWorldY.load(std::memory_order_relaxed),
-								GhopOverlay::g_HitFxWorldZ.load(std::memory_order_relaxed));
+							FVector hw(b.wx, b.wy, b.wz);
 							FVector hs{};
 							int hdist = 0;
 							if (WorldToScreen(hw, hs, &hdist, ViewMatrix) &&
-								hs.X > 20.0f && hs.X < (float)screenWidth - 20.0f &&
-								hs.Y > 20.0f && hs.Y < (float)screenHeight - 20.0f)
+								hs.X > 16.0f && hs.X < (float)screenWidth - 16.0f &&
+								hs.Y > 16.0f && hs.Y < (float)screenHeight - 16.0f)
 							{
 								cx = hs.X;
 								cy = hs.Y;
 							}
 						}
-						bool waveRgb = (GhopOverlay::g_HitFxHead.load(std::memory_order_relaxed) ? HeadRandom : BodyRandom) || RgbXEffect;
-						float wavePhase = (float)(espTime * (double)std::max(1.0f, XEffectSpeed) * 0.55);
 
+						bool waveRgb = (b.head ? HeadRandom : BodyRandom) || RgbXEffect;
+						float wavePhase = (float)(espTime * (double)speedMul * 0.55);
 						auto pickArmCol = [&](float offset, int alpha) -> ImU32 {
 							if (waveRgb)
 							{
@@ -1845,214 +1915,309 @@ if (CheckAccess && CheckAccess2 == 1)
 								if (h < 0.0f) h += 1.0f;
 								return GhopOverlay::PureHsvToCol32(h, 0.92f, 1.0f, alpha);
 							}
-							const float *c = GhopOverlay::g_HitFxHead.load(std::memory_order_relaxed) ? testfuckencolor : testfuckencolor2;
+							const float *c = b.head ? testfuckencolor : testfuckencolor2;
 							return IM_COL32((int)(c[0] * 255.f), (int)(c[1] * 255.f), (int)(c[2] * 255.f), alpha);
 						};
 
-						// Expanding wave shockwave ripple rings
-						float r1 = armLen * (0.40f + 0.58f * p);
-						float r2 = armLen * (0.68f + 0.72f * p);
-						int ringAlpha1 = std::max(0, std::min(220, (int)(175.0f * fade)));
-						int ringAlpha2 = std::max(0, std::min(180, (int)(110.0f * (1.0f - p))));
-
-						static const float kDirs[4][2] = {
-							{-0.70710678f, -0.70710678f},
-							{ 0.70710678f, -0.70710678f},
-							{-0.70710678f,  0.70710678f},
-							{ 0.70710678f,  0.70710678f}
-						};
-						float coreThick = std::max(2.6f, std::min(5.2f, armLen * 0.045f));
-						int styleMode = XEffectStyle;
-						float speedMul = std::max(1.0f, XEffectSpeed);
 						ImU32 dmgCol = pickArmCol(0.35f, alphaMain);
 
 						if (styleMode == 1)
 						{
-							// Style 1: Fire Flame (molten gold -> orange -> crimson flames + rising embers)
-							ImU32 ringGlow = IM_COL32(255, 110, 20, ringAlpha1);
-							ImU32 ringCore = IM_COL32(255, 210, 70, ringAlpha2);
-							draw->AddCircle(ImVec2(cx, cy), r1, ringGlow, 40, 2.6f);
-							draw->AddCircle(ImVec2(cx, cy), r2, ringCore, 40, 1.5f);
-							const int kSegs = 6;
-							for (int a = 0; a < 4; ++a)
+							// Style 1: Cinema Pyrotechnic Fireball (ignition flash + drifting soot smoke + rising flames + embers)
+							float flashAlpha = std::max(0.0f, 1.0f - p * 4.2f);
+							float flameFade = std::max(0.0f, 1.0f - powf(p, 1.45f));
+							int aFlame = (int)(255.0f * flameFade);
+
+							// Dark charcoal smoke billowing outward and rising upward
+							float smokeLife = (p < 0.12f) ? (p / 0.12f) : std::max(0.0f, 1.0f - (p - 0.12f) / 0.88f);
+							for (int sm = 0; sm < 5; ++sm)
 							{
-								float nx = -kDirs[a][1];
-								float ny =  kDirs[a][0];
-								for (int s = 0; s < kSegs; ++s)
-								{
-									float t0 = (float)s / (float)kSegs;
-									float t1 = (float)(s + 1) / (float)kSegs;
-									float wave0 = sinf((float)(espTime * 16.0 * speedMul * 0.25) + t0 * 5.5f + a * 1.3f) * (armLen * 0.08f) * t0;
-									float wave1 = sinf((float)(espTime * 16.0 * speedMul * 0.25) + t1 * 5.5f + a * 1.3f) * (armLen * 0.08f) * t1;
-									float d0 = gap + armLen * t0;
-									float d1 = gap + armLen * t1;
-									ImVec2 p0(cx + kDirs[a][0] * d0 + nx * wave0, cy + kDirs[a][1] * d0 + ny * wave0 - p * t0 * 10.0f);
-									ImVec2 p1(cx + kDirs[a][0] * d1 + nx * wave1, cy + kDirs[a][1] * d1 + ny * wave1 - p * t1 * 10.0f);
-									int cr = 255;
-									int cg = (int)(225.0f * (1.0f - t0 * 0.78f));
-									int cb = (int)(65.0f * (1.0f - t0));
-									draw->AddLine(p0, p1, IM_COL32(255, 65, 10, (int)(alphaMain * 0.45f)), coreThick * 2.8f);
-									draw->AddLine(p0, p1, IM_COL32(cr, cg, cb, alphaMain), coreThick * (1.25f - 0.45f * t0));
-								}
+								float ang = -1.5708f + (burstRand(b.seed, sm + 10) - 0.5f) * 2.1f;
+								float sReach = armLen * (0.28f + 0.65f * fastExpand) * (0.65f + 0.6f * burstRand(b.seed, sm + 20));
+								float sRad = armLen * (0.28f + 0.24f * p) * (0.75f + 0.45f * burstRand(b.seed, sm + 30));
+								ImVec2 sp(cx + cosf(ang) * sReach * 0.65f, cy + sinf(ang) * sReach - p * armLen * 0.55f);
+								int aSm = (int)(smokeLife * (85.0f + 40.0f * burstRand(b.seed, sm + 40)));
+								draw->AddRadialGlow(sp, sRad, IM_COL32(22, 16, 16, aSm), IM_COL32(18, 12, 12, 0), 18);
 							}
-							// Rising fire embers
-							for (int e = 0; e < 10; ++e)
+
+							// Soft volumetric orange fire aura around impact
+							draw->AddRadialGlow(
+								ImVec2(cx, cy - p * 12.0f),
+								armLen * (0.85f + 0.45f * fastExpand),
+								IM_COL32(255, 95, 18, (int)(aFlame * 0.48f)),
+								IM_COL32(210, 35, 5, 0),
+								24);
+
+							// 8 organic flickering flame tongues licking upward & outward
+							for (int f = 0; f < 8; ++f)
 							{
-								float ang = e * 0.6283f + (float)hitTime * 3.1f;
-								float dist = gap + armLen * (0.35f + 0.75f * p + 0.08f * (e % 3));
-								ImVec2 ep(cx + cosf(ang) * dist, cy + sinf(ang) * dist - p * (18.0f + (e % 4) * 8.0f));
-								draw->AddCircleFilled(ep, 2.2f + (e % 2) * 1.1f, IM_COL32(255, 185 - (e * 12) % 90, 30, alphaMain), 8);
+								float baseAng = -1.5708f + (burstRand(b.seed, f + 60) - 0.5f) * 3.8f;
+								float turb = sinf((float)(espTime * 13.0 * (double)speedMul * 0.25) + f * 1.7f + (float)(b.seed & 255)) * 0.18f;
+								float flLen = armLen * (0.58f + 0.62f * burstRand(b.seed, f + 75)) * (0.55f + 0.55f * fastExpand) * (1.0f - 0.25f * p);
+								float flW = armLen * (0.14f + 0.08f * burstRand(b.seed, f + 90)) * (1.0f - 0.35f * p);
+								ImVec2 fBase(cx + cosf(baseAng) * (armLen * 0.10f), cy + sinf(baseAng) * (armLen * 0.10f) - p * 8.0f);
+								drawFlameTongue(fBase, baseAng + turb, flLen, flW, armLen * turb * 0.65f, IM_COL32(255, 76, 10, (int)(aFlame * 0.78f)));
+								drawFlameTongue(fBase, baseAng + turb * 0.8f, flLen * 0.72f, flW * 0.58f, armLen * turb * 0.4f, IM_COL32(255, 198, 52, (int)(aFlame * 0.92f)));
+								drawFlameTongue(fBase, baseAng + turb * 0.5f, flLen * 0.44f, flW * 0.32f, 0.0f, IM_COL32(255, 248, 195, (int)(aFlame * 0.95f)));
 							}
-							dmgCol = IM_COL32(255, 185, 55, alphaMain);
+
+							// White-hot ignition flash on bullet impact
+							if (flashAlpha > 0.02f)
+							{
+								draw->AddRadialGlow(
+									ImVec2(cx, cy),
+									armLen * (0.45f + 0.35f * (1.0f - flashAlpha)),
+									IM_COL32(255, 255, 232, (int)(245.0f * flashAlpha)),
+									IM_COL32(255, 165, 40, 0),
+									22);
+							}
+
+							// 18 glowing embers & fast sparks with wind curl
+							for (int e = 0; e < 18; ++e)
+							{
+								float ang = burstRand(b.seed, e + 120) * 6.283185f;
+								float spd = 0.42f + 0.85f * burstRand(b.seed, e + 150);
+								float dragReach = armLen * spd * (0.25f + 1.05f * fastExpand);
+								float riseY = -p * armLen * (0.45f + 0.65f * burstRand(b.seed, e + 180));
+								float swirlX = sinf(p * 6.5f + e) * (armLen * 0.09f);
+								ImVec2 ep(cx + cosf(ang) * dragReach + swirlX, cy + sinf(ang) * dragReach * 0.85f + riseY);
+								ImVec2 ePrev(cx + cosf(ang) * (dragReach * 0.82f) + swirlX * 0.7f, cy + sinf(ang) * (dragReach * 0.70f) + riseY * 0.82f);
+								float eSize = (1.6f + 2.0f * burstRand(b.seed, e + 210)) * (1.0f - 0.35f * p);
+								int aEmb = (int)(255.0f * std::max(0.0f, 1.0f - p * 0.92f));
+								draw->AddRadialGlow(ep, eSize * 3.0f, IM_COL32(255, 145, 25, (int)(aEmb * 0.55f)), IM_COL32(255, 65, 5, 0), 10);
+								drawTaperQuad(ePrev, ep, 0.3f, eSize * 0.75f, IM_COL32(255, 225, 110, aEmb));
+							}
+							dmgCol = IM_COL32(255, 195, 68, alphaMain);
 						}
 						else if (styleMode == 2)
 						{
-							// Style 2: Lightning (electric jagged sky-bolt arcs + branches)
-							ImU32 elecAura = IM_COL32(0, 210, 255, ringAlpha1);
-							ImU32 elecCore = IM_COL32(215, 248, 255, ringAlpha2);
-							draw->AddCircle(ImVec2(cx, cy), r1, elecAura, 36, 2.4f);
-							draw->AddCircle(ImVec2(cx, cy), r2, elecCore, 36, 1.3f);
-							unsigned int tickSeed = (unsigned int)(espTime * 28.0 * speedMul);
-							auto hashJ = [&](int idx) -> float {
-								unsigned int x = (unsigned int)(idx * 73856093u) ^ (tickSeed * 19349663u);
-								x = ((x >> 13) ^ x) * 1274126177u;
-								return ((float)(x & 1023u) / 1023.0f) * 2.0f - 1.0f;
-							};
-							const int kSegs = 6;
-							for (int a = 0; a < 4; ++a)
+							// Style 2: High-Voltage Cinema Lightning Discharge (plasma flash + corona glow + erratic forked arcs)
+							float flashAlpha = std::max(0.0f, 1.0f - p * 4.5f);
+							float arcFade = std::max(0.0f, 1.0f - powf(p, 1.35f));
+							int aArc = (int)(255.0f * arcFade);
+
+							// Atmospheric electric violet-cyan corona illumination
+							draw->AddRadialGlow(
+								ImVec2(cx, cy),
+								armLen * (0.95f + 0.45f * fastExpand),
+								IM_COL32(45, 155, 255, (int)(aArc * 0.52f)),
+								IM_COL32(18, 42, 165, 0),
+								24);
+							if (flashAlpha > 0.02f)
 							{
-								float nx = -kDirs[a][1];
-								float ny =  kDirs[a][0];
-								ImVec2 prev(cx + kDirs[a][0] * gap, cy + kDirs[a][1] * gap);
+								draw->AddRadialGlow(
+									ImVec2(cx, cy),
+									armLen * 0.55f,
+									IM_COL32(240, 252, 255, (int)(250.0f * flashAlpha)),
+									IM_COL32(60, 200, 255, 0),
+									20);
+							}
+
+							uint32_t snapTick = (uint32_t)(espTime * 22.0 * (double)speedMul) ^ b.seed;
+							const int numBolts = 7;
+							const int kSegs = 7;
+							for (int a = 0; a < numBolts; ++a)
+							{
+								float baseAng = ((float)a / (float)numBolts) * 6.283185f + (burstRand(b.seed, a + 10) - 0.5f) * 0.65f;
+								float boltReach = armLen * (0.68f + 0.62f * burstRand(b.seed, a + 30)) * (0.45f + 0.55f * fastExpand);
+								float dx = cosf(baseAng), dy = sinf(baseAng);
+								float nx = -dy, ny = dx;
+								ImVec2 prev(cx + dx * (armLen * 0.06f), cy + dy * (armLen * 0.06f));
 								for (int s = 1; s <= kSegs; ++s)
 								{
 									float t = (float)s / (float)kSegs;
-									float d = gap + armLen * t;
-									float jit = (s < kSegs) ? hashJ(a * 17 + s) * (armLen * 0.14f) : 0.0f;
-									ImVec2 cur(cx + kDirs[a][0] * d + nx * jit, cy + kDirs[a][1] * d + ny * jit);
-									draw->AddLine(prev, cur, IM_COL32(20, 175, 255, (int)(alphaMain * 0.48f)), coreThick * 2.8f);
-									draw->AddLine(prev, cur, IM_COL32(225, 250, 255, alphaMain), coreThick * 0.92f);
-									// Forked secondary mini spark bolt
-									if (s == 3 || s == 5)
+									float d = armLen * 0.06f + boltReach * t;
+									float amp = (s < kSegs) ? ((burstRand(snapTick, a * 19 + s) - 0.5f) * 2.0f * (armLen * 0.19f) * sinf(t * 3.14159f)) : 0.0f;
+									ImVec2 cur(cx + dx * d + nx * amp, cy + dy * d + ny * amp);
+
+									float segW = std::max(0.8f, armLen * 0.026f) * (1.15f - 0.65f * t);
+									drawTaperQuad(prev, cur, segW * 3.2f, segW * 2.6f, IM_COL32(25, 135, 255, (int)(aArc * 0.28f)));
+									drawTaperQuad(prev, cur, segW * 1.45f, segW * 1.15f, IM_COL32(95, 222, 255, (int)(aArc * 0.78f)));
+									drawTaperQuad(prev, cur, segW * 0.55f, segW * 0.42f, IM_COL32(246, 252, 255, aArc));
+
+									// Forked secondary plasma arcs crackling off main discharge
+									if (s == 2 || s == 4 || s == 5)
 									{
-										float side = (s == 3) ? 1.0f : -1.0f;
-										ImVec2 br(cur.x + (kDirs[a][0] * 0.4f + nx * side * 0.85f) * (armLen * 0.24f),
-												  cur.y + (kDirs[a][1] * 0.4f + ny * side * 0.85f) * (armLen * 0.24f));
-										draw->AddLine(cur, br, IM_COL32(80, 225, 255, (int)(alphaMain * 0.85f)), coreThick * 0.65f);
+										float side = (burstRand(snapTick, a * 31 + s) > 0.5f) ? 1.0f : -1.0f;
+										float brAng = baseAng + side * (0.45f + 0.50f * burstRand(snapTick, a * 41 + s));
+										float brLen = boltReach * (0.22f + 0.20f * burstRand(snapTick, a * 53 + s));
+										ImVec2 mid(cur.x + cosf(brAng + side * 0.2f) * (brLen * 0.5f),
+												   cur.y + sinf(brAng + side * 0.2f) * (brLen * 0.5f));
+										ImVec2 tip(cur.x + cosf(brAng) * brLen, cur.y + sinf(brAng) * brLen);
+										drawTaperQuad(cur, mid, segW * 0.9f, segW * 0.55f, IM_COL32(60, 200, 255, (int)(aArc * 0.75f)));
+										drawTaperQuad(mid, tip, segW * 0.55f, 0.3f, IM_COL32(235, 250, 255, (int)(aArc * 0.92f)));
+										draw->AddRadialGlow(tip, segW * 3.2f, IM_COL32(180, 245, 255, (int)(aArc * 0.6f)), IM_COL32(30, 140, 255, 0), 10);
 									}
 									prev = cur;
 								}
+								draw->AddRadialGlow(prev, armLen * 0.09f, IM_COL32(220, 250, 255, (int)(aArc * 0.8f)), IM_COL32(35, 155, 255, 0), 10);
+							}
+
+							// Static jumping ion crackle sparks
+							for (int k = 0; k < 12; ++k)
+							{
+								float ang = burstRand(snapTick, k + 200) * 6.283185f;
+								float rad = armLen * (0.18f + 0.82f * burstRand(snapTick, k + 230));
+								ImVec2 sp(cx + cosf(ang) * rad, cy + sinf(ang) * rad);
+								draw->AddCircleFilled(sp, 1.4f + burstRand(snapTick, k + 250) * 1.4f, IM_COL32(235, 252, 255, aArc), 8);
 							}
 							dmgCol = IM_COL32(140, 240, 255, alphaMain);
 						}
 						else if (styleMode == 4)
 						{
-							// Style 4: Brutal Blood Splat (realistic organic splash cloud, directional mist, & dripping trails)
-							auto hashF = [&](int idx) -> float {
-								unsigned int x = (unsigned int)(idx * 2654435761u) ^ ((unsigned int)(hitTime * 1000.0) * 19349663u);
-								x = ((x >> 13) ^ x) * 1274126177u;
-								return (float)(x & 1023u) / 1023.0f;
-							};
+							// Style 4: Brutal Blood Splat (heavy cinema impact mist + irregular organic clots + directional exit spray + glossy drips)
+							float mistFade = (p < 0.14f) ? (p / 0.14f) : std::max(0.0f, 1.0f - (p - 0.14f) / 0.86f);
+							float coneAngle = burstRand(b.seed, 1) * 6.283185f;
 
-							// Soft expanding dark arterial mist shockwave
-							draw->AddCircleFilled(ImVec2(cx, cy), armLen * (0.28f + 0.30f * p), IM_COL32(90, 4, 12, (int)(alphaMain * 0.32f)), 24);
-							draw->AddCircle(ImVec2(cx, cy), r1 * 0.95f, IM_COL32(165, 8, 22, (int)(alphaMain * 0.65f)), 36, 2.8f);
+							// Volumetric arterial crimson vapor clouds (soft 0-alpha falloff)
+							draw->AddRadialGlow(
+								ImVec2(cx + cosf(coneAngle) * armLen * 0.14f, cy + sinf(coneAngle) * armLen * 0.14f),
+								armLen * (0.52f + 0.58f * fastExpand),
+								IM_COL32(82, 3, 12, (int)(mistFade * 175.0f)),
+								IM_COL32(55, 0, 8, 0),
+								24);
+							draw->AddRadialGlow(
+								ImVec2(cx, cy),
+								armLen * (0.35f + 0.42f * fastExpand),
+								IM_COL32(185, 14, 24, (int)(alphaMain * 0.62f)),
+								IM_COL32(125, 4, 14, 0),
+								20);
 
-							// Heavy organic multi-lobe blood splat clusters around hit impact
-							for (int c = 0; c < 9; ++c)
+							// 8 organic multi-vertex irregular blood blotches (stretched splats, not plain circles)
+							for (int c = 0; c < 8; ++c)
 							{
-								float ang = hashF(c + 1) * 6.283185f;
-								float rad = armLen * (0.08f + 0.32f * hashF(c + 20)) * (0.7f + 0.4f * std::min(1.0f, p * 3.0f));
-								float blobR = armLen * (0.085f + 0.085f * hashF(c + 40)) * (1.0f - 0.30f * p);
-								ImVec2 bp(cx + cosf(ang) * rad, cy + sinf(ang) * rad + p * p * 14.0f);
-								draw->AddCircleFilled(bp, blobR * 1.25f, IM_COL32(82, 2, 10, (int)(alphaMain * 0.55f)), 14);
-								draw->AddCircleFilled(bp, blobR, IM_COL32(188, 12, 24, (int)(alphaMain * 0.85f)), 14);
+								float ang = coneAngle + (burstRand(b.seed, c + 10) - 0.5f) * 3.2f;
+								float rad = armLen * (0.06f + 0.30f * burstRand(b.seed, c + 25)) * (0.55f + 0.45f * fastExpand);
+								float blobR = armLen * (0.08f + 0.085f * burstRand(b.seed, c + 40)) * (1.0f - 0.25f * p);
+								ImVec2 bp(cx + cosf(ang) * rad, cy + sinf(ang) * rad + p * p * 12.0f);
+								ImVec2 pts[7];
+								for (int v = 0; v < 7; ++v)
+								{
+									float va = (float)v * 0.897598f + ang * 0.5f;
+									float vr = blobR * (0.58f + 0.72f * burstRand(b.seed, c * 13 + v + 60));
+									pts[v] = ImVec2(bp.x + cosf(va) * vr, bp.y + sinf(va) * vr);
+								}
+								draw->AddPolyFilled(pts, 7, IM_COL32(95, 4, 12, (int)(alphaMain * 0.82f)));
+								draw->AddCircleFilled(bp, blobR * 0.46f, IM_COL32(198, 16, 28, (int)(alphaMain * 0.88f)), 10);
 							}
 
-							// Sharp high-velocity directional blood streaks + micro mist spray
-							for (int s = 0; s < 24; ++s)
+							// 22 directional tapered teardrop exit-spray streaks + aerosol droplets
+							for (int s = 0; s < 22; ++s)
 							{
-								float ang = (float)s * 0.2618f + (hashF(s + 100) - 0.5f) * 0.28f;
-								float burst = std::min(1.0f, p * 3.5f);
-								float reach = armLen * (0.35f + 0.95f * hashF(s + 140)) * (0.30f + 0.70f * burst);
-								float gravY = p * p * (18.0f + 34.0f * hashF(s + 180));
-								ImVec2 pStart(cx + cosf(ang) * (reach * 0.22f), cy + sinf(ang) * (reach * 0.22f) + gravY * 0.35f);
-								ImVec2 pEnd(cx + cosf(ang) * reach, cy + sinf(ang) * reach + gravY);
-								float w = (1.6f + 2.8f * hashF(s + 220)) * (1.0f - 0.35f * p);
-								ImU32 streakCol = (s % 3 == 0) ? IM_COL32(238, 24, 38, alphaMain) : IM_COL32(162, 10, 22, alphaMain);
-								draw->AddLine(pStart, pEnd, streakCol, w);
-								draw->AddCircleFilled(pEnd, w * 0.85f, IM_COL32(215, 16, 30, alphaMain), 8);
+								bool mainCone = (s < 15);
+								float ang = mainCone
+									? (coneAngle + (burstRand(b.seed, s + 120) - 0.5f) * 1.45f)
+									: (burstRand(b.seed, s + 120) * 6.283185f);
+								float spd = (mainCone ? 0.55f : 0.35f) + 0.95f * burstRand(b.seed, s + 160);
+								float reach = armLen * spd * (0.28f + 0.85f * fastExpand);
+								float gravY = p * p * (20.0f + 36.0f * burstRand(b.seed, s + 200));
+								ImVec2 tail(cx + cosf(ang) * (reach * 0.24f), cy + sinf(ang) * (reach * 0.24f) + gravY * 0.32f);
+								ImVec2 head(cx + cosf(ang) * reach, cy + sinf(ang) * reach + gravY);
+								float headR = (1.6f + 2.5f * burstRand(b.seed, s + 240)) * (1.0f - 0.32f * p);
+								ImU32 dropCol = (s % 4 == 0) ? IM_COL32(225, 22, 34, alphaMain) : IM_COL32(142, 8, 18, alphaMain);
+								drawTeardrop(tail, head, headR, dropCol);
+								if (s % 2 == 0)
+								{
+									ImVec2 mist(head.x + cosf(ang) * (headR * 3.2f), head.y + sinf(ang) * (headR * 3.2f) + gravY * 0.2f);
+									draw->AddCircleFilled(mist, headR * 0.45f, IM_COL32(195, 16, 28, (int)(alphaMain * 0.78f)), 6);
+								}
 							}
 
-							// Slow gravity-driven blood drips sliding down vertically
-							for (int d = 0; d < 5; ++d)
+							// 6 heavy viscous gravity drips with wet highlight
+							for (int d = 0; d < 6; ++d)
 							{
-								float offX = (hashF(d + 300) - 0.5f) * (armLen * 0.95f);
-								float startY = cy + (hashF(d + 320) - 0.4f) * (armLen * 0.45f);
-								float dripLen = armLen * (0.35f + 0.55f * p) * (0.6f + 0.6f * hashF(d + 340));
-								float rTop = std::max(1.5f, 3.4f * (1.0f - 0.4f * p));
-								draw->AddLine(ImVec2(cx + offX, startY), ImVec2(cx + offX, startY + dripLen), IM_COL32(150, 8, 18, (int)(alphaMain * 0.82f)), rTop);
-								draw->AddCircleFilled(ImVec2(cx + offX, startY + dripLen), rTop * 1.15f, IM_COL32(210, 14, 28, alphaMain), 10);
+								float offX = (burstRand(b.seed, d + 300) - 0.5f) * (armLen * 0.85f);
+								float startY = cy + (burstRand(b.seed, d + 320) - 0.4f) * (armLen * 0.40f);
+								float dripLen = armLen * (0.28f + 0.62f * p) * (0.6f + 0.6f * burstRand(b.seed, d + 340));
+								float dropR = std::max(1.5f, (2.4f + 1.4f * burstRand(b.seed, d + 360)) * (1.0f - 0.3f * p));
+								ImVec2 top(cx + offX, startY);
+								ImVec2 bot(cx + offX, startY + dripLen);
+								drawTeardrop(top, bot, dropR, IM_COL32(138, 6, 16, (int)(alphaMain * 0.90f)));
+								draw->AddCircleFilled(ImVec2(bot.x - dropR * 0.25f, bot.y - dropR * 0.25f), dropR * 0.28f, IM_COL32(255, 115, 125, (int)(alphaMain * 0.55f)), 6);
 							}
 							dmgCol = IM_COL32(255, 42, 58, alphaMain);
 						}
 						else if (styleMode == 3)
 						{
-							// Style 3: Blood Splatter (deep crimson hit cross + spraying blood droplets)
-							ImU32 bloodRing = IM_COL32(185, 12, 24, ringAlpha1);
-							draw->AddCircle(ImVec2(cx, cy), r1, bloodRing, 36, 2.4f);
-							for (int a = 0; a < 4; ++a)
+							// Style 3: Tactical Cinema Blood Splatter (soft crimson mist + tapered cone teardrops, no dummy X-cross)
+							float coneAngle = burstRand(b.seed, 2) * 6.283185f;
+							draw->AddRadialGlow(
+								ImVec2(cx, cy),
+								armLen * (0.48f + 0.45f * fastExpand),
+								IM_COL32(165, 10, 22, (int)(alphaMain * 0.65f)),
+								IM_COL32(95, 2, 10, 0),
+								20);
+							for (int s = 0; s < 16; ++s)
 							{
-								ImVec2 p0(cx + kDirs[a][0] * gap, cy + kDirs[a][1] * gap);
-								ImVec2 p1(cx + kDirs[a][0] * (gap + armLen * 0.92f), cy + kDirs[a][1] * (gap + armLen * 0.92f));
-								draw->AddLine(p0, p1, IM_COL32(120, 0, 12, (int)(alphaMain * 0.55f)), coreThick * 2.5f);
-								draw->AddLine(p0, p1, IM_COL32(235, 22, 38, alphaMain), coreThick * 1.1f);
-							}
-							for (int b = 0; b < 14; ++b)
-							{
-								float baseAng = (float)b * 0.4488f + fmodf((float)hitTime * 7.3f, 6.283f);
-								float spd = 0.45f + 0.75f * ((float)((b * 37) % 10) / 10.0f);
-								float dist = gap * 0.8f + armLen * spd * (0.35f + 0.85f * p);
-								float dropR = (2.2f + (float)(b % 3) * 1.4f) * (1.0f - 0.35f * p);
-								ImVec2 bp(cx + cosf(baseAng) * dist, cy + sinf(baseAng) * dist + p * p * 16.0f);
-								ImVec2 tail(cx + cosf(baseAng) * (dist * 0.78f), cy + sinf(baseAng) * (dist * 0.78f) + p * p * 10.0f);
-								draw->AddLine(tail, bp, IM_COL32(190, 14, 28, (int)(alphaMain * 0.75f)), dropR * 1.1f);
-								draw->AddCircleFilled(bp, dropR, IM_COL32(225, 18, 34, alphaMain), 10);
+								float ang = (s < 10)
+									? (coneAngle + (burstRand(b.seed, s + 40) - 0.5f) * 1.65f)
+									: (burstRand(b.seed, s + 40) * 6.283185f);
+								float spd = 0.45f + 0.85f * burstRand(b.seed, s + 80);
+								float dist = armLen * spd * (0.25f + 0.90f * fastExpand);
+								float gravY = p * p * (14.0f + 22.0f * burstRand(b.seed, s + 110));
+								ImVec2 tail(cx + cosf(ang) * (dist * 0.30f), cy + sinf(ang) * (dist * 0.30f) + gravY * 0.3f);
+								ImVec2 head(cx + cosf(ang) * dist, cy + sinf(ang) * dist + gravY);
+								float dropR = (1.5f + 2.1f * burstRand(b.seed, s + 140)) * (1.0f - 0.32f * p);
+								drawTeardrop(tail, head, dropR, (s % 3 == 0) ? IM_COL32(232, 24, 38, alphaMain) : IM_COL32(168, 12, 24, alphaMain));
 							}
 							dmgCol = IM_COL32(255, 52, 68, alphaMain);
 						}
 						else
 						{
-							// Style 0: Wave RGB
-							draw->AddCircle(ImVec2(cx, cy), r1, pickArmCol(0.15f, ringAlpha1), 40, 2.2f);
-							draw->AddCircle(ImVec2(cx, cy), r2, pickArmCol(0.55f, ringAlpha2), 40, 1.4f);
-							const int kSegs = 5;
+							// Style 0: AAA E-Sports Wave RGB (prismatic radial flash + razor tapered diamond blades)
+							float flashAlpha = std::max(0.0f, 1.0f - p * 4.0f);
+							draw->AddRadialGlow(
+								ImVec2(cx, cy),
+								armLen * (0.55f + 0.45f * fastExpand),
+								pickArmCol(0.25f, (int)(alphaMain * 0.52f)),
+								pickArmCol(0.65f, 0),
+								24);
+							if (flashAlpha > 0.02f)
+							{
+								draw->AddRadialGlow(
+									ImVec2(cx, cy),
+									armLen * 0.35f,
+									IM_COL32(255, 255, 255, (int)(225.0f * flashAlpha)),
+									pickArmCol(0.10f, 0),
+									16);
+							}
+							static const float kDirs[4][2] = {
+								{-0.70710678f, -0.70710678f},
+								{ 0.70710678f, -0.70710678f},
+								{-0.70710678f,  0.70710678f},
+								{ 0.70710678f,  0.70710678f}
+							};
+							float bladeW = std::max(2.2f, armLen * 0.055f);
 							for (int a = 0; a < 4; ++a)
 							{
-								for (int s = 0; s < kSegs; ++s)
-								{
-									float t0 = (float)s / (float)kSegs;
-									float t1 = (float)(s + 1) / (float)kSegs;
-									float d0 = gap + armLen * t0;
-									float d1 = gap + armLen * t1;
-									ImVec2 p0(cx + kDirs[a][0] * d0, cy + kDirs[a][1] * d0);
-									ImVec2 p1(cx + kDirs[a][0] * d1, cy + kDirs[a][1] * d1);
-									float hueOff = (float)a * 0.22f + t0 * 0.28f;
-									draw->AddLine(p0, p1, pickArmCol(hueOff, (int)(alphaMain * 0.38f)), coreThick * 2.4f);
-									draw->AddLine(p0, p1, pickArmCol(hueOff, alphaMain), coreThick);
-								}
+								float d0 = gap * (0.75f + 0.4f * p);
+								float d1 = d0 + armLen * (0.65f + 0.35f * fastExpand);
+								float dMid = d0 + (d1 - d0) * 0.28f;
+								float nx = -kDirs[a][1], ny = kDirs[a][0];
+								ImVec2 pIn(cx + kDirs[a][0] * d0, cy + kDirs[a][1] * d0);
+								ImVec2 pL(cx + kDirs[a][0] * dMid + nx * bladeW, cy + kDirs[a][1] * dMid + ny * bladeW);
+								ImVec2 pOut(cx + kDirs[a][0] * d1, cy + kDirs[a][1] * d1);
+								ImVec2 pR(cx + kDirs[a][0] * dMid - nx * bladeW, cy + kDirs[a][1] * dMid - ny * bladeW);
+								ImVec2 glowPts[4] = {
+									ImVec2(pIn.x - kDirs[a][0] * 3.0f, pIn.y - kDirs[a][1] * 3.0f),
+									ImVec2(pL.x + nx * 2.2f, pL.y + ny * 2.2f),
+									ImVec2(pOut.x + kDirs[a][0] * 4.0f, pOut.y + kDirs[a][1] * 4.0f),
+									ImVec2(pR.x - nx * 2.2f, pR.y - ny * 2.2f)
+								};
+								ImVec2 corePts[4] = {pIn, pL, pOut, pR};
+								float hueOff = (float)a * 0.22f + p * 0.35f;
+								draw->AddPolyFilled(glowPts, 4, pickArmCol(hueOff, (int)(alphaMain * 0.36f)));
+								draw->AddPolyFilled(corePts, 4, pickArmCol(hueOff, alphaMain));
 							}
 						}
 
-						// Floating crisp damage pop
-						float dmgVal = GhopOverlay::g_HitFxDmg.load(std::memory_order_relaxed);
-						if (dmgVal > 0.5f)
+						// Floating crisp damage pop on newest burst (staggers upward on rapid hits)
+						if (bi == newestIdx && b.dmg > 0.5f)
 						{
 							char dmgBuf[32];
-							bool isHead = GhopOverlay::g_HitFxHead.load(std::memory_order_relaxed);
-							snprintf(dmgBuf, sizeof(dmgBuf), isHead ? "-%.0f HEAD" : "-%.0f HIT", dmgVal);
-							float tx = cx + gap + armLen * 0.58f;
-							float ty = cy - gap - armLen * 0.45f - p * 26.0f;
+							snprintf(dmgBuf, sizeof(dmgBuf), b.head ? "-%.0f HEAD" : "-%.0f HIT", b.dmg);
+							float tx = cx + gap + armLen * 0.52f;
+							float ty = cy - gap - armLen * 0.42f - p * 30.0f;
 							float fsz = std::max(14.0f, std::min(22.0f, armLen * 0.20f));
 							draw->AddText(0, fsz, ImVec2(tx + 1.5f, ty + 1.5f), IM_COL32(0, 0, 0, alphaMain), dmgBuf);
 							draw->AddText(0, fsz, ImVec2(tx, ty), dmgCol, dmgBuf);

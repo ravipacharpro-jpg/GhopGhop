@@ -55,6 +55,8 @@ struct GhopDrawCmd
         CMD_CIRCLE_FILLED,
         CMD_TRIANGLE,
         CMD_TRIANGLE_FILLED,
+        CMD_POLY_FILLED,
+        CMD_RADIAL_GLOW,
         CMD_ARC,
         CMD_TEXT,
         CMD_BORDER_TEXT,
@@ -79,6 +81,7 @@ struct GhopDrawCmd
     bool        b2 = false;// textBorder
     std::string text;
     std::string icon;
+    std::vector<ImVec2> polyPts;
     std::vector<GhopLootEntrySnap> lootEntries;
     int         lootHidden = 0;
 };
@@ -151,6 +154,29 @@ public:
         GhopDrawCmd c;
         c.type = GhopDrawCmd::CMD_TRIANGLE_FILLED;
         c.p1 = a; c.p2 = b; c.p3 = c2; c.col = col;
+        cmds.push_back(std::move(c));
+    }
+
+    void AddPolyFilled(const ImVec2 *pts, int count, ImU32 col)
+    {
+        if (!pts || count < 3) return;
+        GhopDrawCmd c;
+        c.type = GhopDrawCmd::CMD_POLY_FILLED;
+        c.col = col;
+        c.polyPts.assign(pts, pts + count);
+        cmds.push_back(std::move(c));
+    }
+
+    void AddRadialGlow(const ImVec2 &center, float radius, ImU32 colCenter, ImU32 colEdge, int num_segments = 24)
+    {
+        if (radius <= 0.1f) return;
+        GhopDrawCmd c;
+        c.type = GhopDrawCmd::CMD_RADIAL_GLOW;
+        c.p1 = center;
+        c.f1 = radius;
+        c.col = colCenter;
+        c.col2 = colEdge;
+        c.i1 = (num_segments >= 8) ? num_segments : 24;
         cmds.push_back(std::move(c));
     }
 
@@ -309,6 +335,45 @@ public:
                 case GhopDrawCmd::CMD_TRIANGLE_FILLED:
                     dl->AddTriangleFilled(sc(c.p1), sc(c.p2), sc(c.p3), c.col);
                     break;
+                case GhopDrawCmd::CMD_POLY_FILLED:
+                {
+                    if (c.polyPts.size() >= 3)
+                    {
+                        ImVec2 tmp[32];
+                        int n = (int)std::min<size_t>(c.polyPts.size(), 32);
+                        for (int k = 0; k < n; ++k)
+                            tmp[k] = sc(c.polyPts[k]);
+                        dl->AddConvexPolyFilled(tmp, n, c.col);
+                    }
+                    break;
+                }
+                case GhopDrawCmd::CMD_RADIAL_GLOW:
+                {
+                    int segs = (c.i1 >= 8 && c.i1 <= 48) ? c.i1 : 24;
+                    float rad = c.f1 * sMin;
+                    if (rad > 0.2f)
+                    {
+                        ImVec2 center = sc(c.p1);
+                        ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+                        dl->PrimReserve(segs * 3, segs + 1);
+                        ImDrawIdx baseIdx = (ImDrawIdx)dl->_VtxCurrentIdx;
+                        dl->PrimWriteVtx(center, uv, c.col);
+                        const float step = 6.28318530718f / (float)segs;
+                        for (int k = 0; k < segs; ++k)
+                        {
+                            float a = (float)k * step;
+                            dl->PrimWriteVtx(ImVec2(center.x + cosf(a) * rad, center.y + sinf(a) * rad), uv, c.col2);
+                        }
+                        for (int k = 0; k < segs; ++k)
+                        {
+                            int next = (k + 1 < segs) ? (k + 1) : 0;
+                            dl->PrimWriteIdx(baseIdx);
+                            dl->PrimWriteIdx((ImDrawIdx)(baseIdx + 1 + k));
+                            dl->PrimWriteIdx((ImDrawIdx)(baseIdx + 1 + next));
+                        }
+                    }
+                    break;
+                }
                 case GhopDrawCmd::CMD_ARC:
                     dl->PathClear();
                     dl->PathArcTo(sc(c.p1), c.f1 * sMin, c.f2, c.f3, c.i1 > 0 ? c.i1 : 16);
@@ -525,6 +590,22 @@ namespace GhopOverlay
     inline std::atomic<float>         g_HitFxWorldY{0.0f};
     inline std::atomic<float>         g_HitFxWorldZ{0.0f};
 
+    struct GhopHitBurst
+    {
+        double   time = 0.0;
+        float    dmg = 0.0f;
+        bool     head = false;
+        bool     hasWorld = false;
+        float    wx = 0.0f;
+        float    wy = 0.0f;
+        float    wz = 0.0f;
+        uint32_t seed = 0;
+    };
+    inline std::mutex   g_HitBurstMutex;
+    inline GhopHitBurst g_HitBursts[6]{};
+    inline int          g_HitBurstNext = 0;
+    inline uint32_t     g_HitBurstSeq = 1;
+
     inline int FastStaticHelmLv(int itemId)
     {
         if (itemId == 502001) return 1;
@@ -570,13 +651,26 @@ namespace GhopOverlay
 
     inline void TriggerHitFx(float dmg, bool isHead, bool hasWorld = false, float wx = 0.0f, float wy = 0.0f, float wz = 0.0f)
     {
+        double now = GetMonotonicSeconds();
         g_HitFxDmg.store(dmg, std::memory_order_relaxed);
         g_HitFxHead.store(isHead, std::memory_order_relaxed);
         g_HitFxHasWorld.store(hasWorld, std::memory_order_relaxed);
         g_HitFxWorldX.store(wx, std::memory_order_relaxed);
         g_HitFxWorldY.store(wy, std::memory_order_relaxed);
         g_HitFxWorldZ.store(wz, std::memory_order_relaxed);
-        g_HitFxTime.store(GetMonotonicSeconds(), std::memory_order_release);
+        g_HitFxTime.store(now, std::memory_order_release);
+
+        std::lock_guard<std::mutex> lock(g_HitBurstMutex);
+        GhopHitBurst &slot = g_HitBursts[g_HitBurstNext];
+        slot.time = now;
+        slot.dmg = dmg;
+        slot.head = isHead;
+        slot.hasWorld = hasWorld;
+        slot.wx = wx;
+        slot.wy = wy;
+        slot.wz = wz;
+        slot.seed = (g_HitBurstSeq++ * 2654435761u) ^ static_cast<uint32_t>(now * 1000.0);
+        g_HitBurstNext = (g_HitBurstNext + 1) % 6;
     }
 
     inline ImU32 HsvToCol32(float h, float s, float v, int alpha = 255)
