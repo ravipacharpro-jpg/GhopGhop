@@ -85,6 +85,8 @@ bool FlashCamel;
 bool IpadView = false;
 bool FastSwich;
 bool FastRun = false;
+bool FlashV1 = false;
+float FlashV1Value = 0.085f;
 bool GodView;
 bool NoRecoil;
 bool FastShoot;

@@ -180,6 +180,8 @@ void SaveConfig()
     ini.SetBoolValue("Memory", "Ipad View", IpadView);
     ini.SetBoolValue("Memory", "Fast Swich", FastSwich);
     ini.SetBoolValue("Memory", "Fast Run", FastRun);
+    ini.SetBoolValue("Memory", "Flash V1", FlashV1);
+    ini.SetDoubleValue("Memory", "Flash V1 Value", FlashV1Value);
     ini.SetBoolValue("Memory", "God View", GodView);
     ini.SetBoolValue("Memory", "No Recoil", NoRecoil);
     ini.SetBoolValue("Memory", "Fast Shoot", FastShoot);
@@ -379,7 +381,7 @@ void LoadConfig()
     Settings::ESP::Size::Aimline = ini.GetDoubleValue("ESP", "Aim line size", 1.0f);
     Settings::ESP::Size::EnemyWeapon = ini.GetDoubleValue("ESP", "Weapon size", 14.0f);
     Settings::ESP::Size::PlayerID = ini.GetDoubleValue("ESP", "ID size", 14.0f);
-    Settings::ESP::Size::Box = ini.GetDoubleValue("ESP", "Box size", 0.005f);
+    Settings::ESP::Size::Box = ini.GetDoubleValue("ESP", "Box size", 1.5f);
     Settings::ESP::Size::Aiming = ini.GetDoubleValue("ESP", "Aiming size", 15.0f);
     Settings::ESP::Size::Distance = ini.GetDoubleValue("ESP", "Distance size", 15.0f);
     Settings::ESP::Size::Skeleton = ini.GetDoubleValue("ESP", "Skeleton size", 1.0f);
@@ -395,6 +397,8 @@ void LoadConfig()
     GodView = ini.GetBoolValue("Memory", "God View", false);
     God.GodTouch = ini.GetBoolValue("Memory", "Touch God View", false);
     FastRun = ini.GetBoolValue("Memory", "Fast Run", false);
+    FlashV1 = ini.GetBoolValue("Memory", "Flash V1", false);
+    FlashV1Value = (float)ini.GetDoubleValue("Memory", "Flash V1 Value", 0.085f);
     FastSwich = ini.GetBoolValue("Memory", "Fast Swich", false);
     IpadView = ini.GetBoolValue("Memory", "Ipad View", false);
     PeekGod = ini.GetBoolValue("Memory", "Peek God", false);
@@ -506,6 +510,8 @@ void UnloadConfig()
     IpadView = false;
     FastSwich = false;
     FastRun = false;
+    FlashV1 = false;
+    FlashV1Value = 0.085f;
     GodView = false;
     BlackSky = false;
     NoGrass = false;

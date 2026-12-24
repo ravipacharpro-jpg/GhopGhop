@@ -1890,6 +1890,7 @@ ImGui::EndChild();
                             GhopToggle(OBFUSCATE("iPad View"), &IpadView, 1);
                             GhopToggle(OBFUSCATE("Fast Fire"), &FastShoot, 2);
                             GhopToggle(OBFUSCATE("Fast Run"), &FastRun, 1);
+                            GhopToggle(OBFUSCATE("Flash v1"), &FlashV1, 2);
                             GhopToggle(OBFUSCATE("Fast Parachute"), &FastParachute, 1);
                             GhopToggle(OBFUSCATE("Fast Gun Switch"), &FastSwich, 1);
                             GhopToggle(OBFUSCATE("Fast Scope"), &FastScope, 1);
@@ -2017,6 +2018,17 @@ ImGui::EndChild();
                                     ImGui::Text(OBFUSCATE("Speed:"));
                                     ImGui::SameLine();
                                     ImGui::SliderFloat(OBFUSCATE("##fastrunvalue"), &FastRunValue, 1.00f, 3.50f, "%.2fx");
+                                    ImGui::TreePop();
+                                }
+                            }
+
+                            if (FlashV1)
+                            {
+                                if (ImGui::TreeNode(OBFUSCATE("Flash v1")))
+                                {
+                                    ImGui::Text(OBFUSCATE("Boost:"));
+                                    ImGui::SameLine();
+                                    ImGui::SliderFloat(OBFUSCATE("##flashv1val"), &FlashV1Value, 0.030f, 0.140f, "%.3f");
                                     ImGui::TreePop();
                                 }
                             }
@@ -2899,12 +2911,19 @@ void RunMemoryFeatures()
             {
                 auto ShootWeaponEntityComp = CurrentWeaponReplicated->ShootWeaponEntityComp;
 
+                static bool s_weaponSizeWasOn = false;
                 if (Tools::IsPtrValid(CurrentWeaponReplicated->RootComponent))
                 {
                     if (WeaponSize)
+                    {
+                        s_weaponSizeWasOn = true;
                         CurrentWeaponReplicated->RootComponent->RelativeScale3D = {WeaponSizeValue, WeaponSizeValue, WeaponSizeValue};
-                    else
+                    }
+                    else if (s_weaponSizeWasOn)
+                    {
+                        s_weaponSizeWasOn = false;
                         CurrentWeaponReplicated->RootComponent->RelativeScale3D = {1.f, 1.f, 1.f};
+                    }
                 }
 
                 if (!isObjectInvalid(ShootWeaponEntityComp))
@@ -3102,16 +3121,28 @@ void RunMemoryFeatures()
     }
 
     static bool s_scopeFovWasOn = false;
-    if (ScopeFov)
+    static float s_origScopeFov = 70.0f;
+    static UCameraComponent *s_lastScopeCam = nullptr;
+    UCameraComponent *ScopeCameraComp = g_PlayerCharacter->ScopeCameraComp;
+    if (Tools::IsPtrValid(ScopeCameraComp))
     {
-        s_scopeFovWasOn = true;
-        UCameraComponent *ScopeCameraComp = g_PlayerCharacter->ScopeCameraComp;
-        if (Tools::IsPtrValid(ScopeCameraComp))
-            ScopeCameraComp->SetFieldOfView((float)ScopeFovValue);
-    }
-    else if (s_scopeFovWasOn)
-    {
-        s_scopeFovWasOn = false;
+        if (s_lastScopeCam != ScopeCameraComp)
+        {
+            s_lastScopeCam = ScopeCameraComp;
+            if (ScopeCameraComp->FieldOfView > 1.0f)
+                s_origScopeFov = ScopeCameraComp->FieldOfView;
+        }
+        if (ScopeFov)
+        {
+            s_scopeFovWasOn = true;
+            if (g_PlayerCharacter->bIsGunADS)
+                ScopeCameraComp->SetFieldOfView((float)ScopeFovValue);
+        }
+        else if (s_scopeFovWasOn)
+        {
+            s_scopeFovWasOn = false;
+            ScopeCameraComp->SetFieldOfView(s_origScopeFov);
+        }
     }
 
     static bool s_playerSizeWasOn = false;
@@ -3600,6 +3631,37 @@ void RunMemoryFeatures()
         STCharMove->WalkSpeedCurveScale = s_origWalkCurveScale;
         STCharMove->MaxWalkSpeed = s_origMaxWalkSpeed;
         STCharMove->MaxWalkSpeedCrouched = s_origMaxWalkSpeedCrouched;
+    }
+
+    static bool s_flashV1WasOn = false;
+    static float s_origMinUndilated = 0.0005f;
+    static bool s_origFrameCaptured = false;
+    {
+        UWorld *flashWorld = GetWorld();
+        AWorldSettings *worldSettings = (Tools::IsPtrValid(flashWorld) && Tools::IsPtrValid(flashWorld->PersistentLevel))
+            ? flashWorld->PersistentLevel->WorldSettings : nullptr;
+        if (Tools::IsPtrValid(worldSettings))
+        {
+            if (!s_origFrameCaptured)
+            {
+                s_origMinUndilated = (worldSettings->MinUndilatedFrameTime > 0.0f && worldSettings->MinUndilatedFrameTime < 0.02f)
+                    ? worldSettings->MinUndilatedFrameTime : 0.0005f;
+                s_origFrameCaptured = true;
+            }
+            bool inVehicle = !isObjectInvalid(g_PlayerCharacter->CurrentVehicle);
+            bool combatPause = (g_PlayerCharacter->bIsGunADS || g_PlayerCharacter->bIsWeaponFiring);
+            bool falling = (Tools::IsPtrValid(g_PlayerCharacter->CharacterMovement) && g_PlayerCharacter->CharacterMovement->IsFalling());
+            if (FlashV1 && !inVehicle && !combatPause && !falling)
+            {
+                s_flashV1WasOn = true;
+                worldSettings->MinUndilatedFrameTime = std::max(0.020f, std::min(0.140f, FlashV1Value));
+            }
+            else if (s_flashV1WasOn)
+            {
+                s_flashV1WasOn = false;
+                worldSettings->MinUndilatedFrameTime = s_origMinUndilated;
+            }
+        }
     }
 
     static bool s_slowWasOn = false;

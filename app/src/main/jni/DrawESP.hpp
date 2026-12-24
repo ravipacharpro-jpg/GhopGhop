@@ -625,6 +625,9 @@ if (CheckAccess && CheckAccess2 == 1)
 				}
 				D3DMatrix ViewMatrix = GetMatrix(); // Hoisted once per frame for zero-lag ESP
 				float espTime = (float)ImGui::GetTime();
+				float bestAimWarnDist = FLT_MAX;
+				float bestGrWarnDist = FLT_MAX;
+				std::string bestGrWarnLabel;
 
 				for (int i = 0; i < Actors.size(); i++)
 				{
@@ -652,9 +655,27 @@ if (CheckAccess && CheckAccess2 == 1)
 
 				        auto Player = (ASTExtraPlayerCharacter *)Actor;		
 
-                        long PlayerBoxClrCf;
-                        if (!localController->PlayerCameraManager)
+                        if (!localController->PlayerCameraManager || !Tools::IsPtrValid(Player->RootComponent))
                             continue;
+                        if (Player->PlayerKey == localController->PlayerKey || Player->TeamID == localController->TeamID)
+                            continue;
+                        if (Player->bDead || Player->bHidden)
+                            continue;
+
+                        float Distance = localPlayer->GetDistanceTo(Player) / 100.0f;
+                        if (Distance > 650.0f)
+                            continue;
+
+                        std::string SkipModel = Player->PlayerName.ToString();
+                        if (SkipModel == "ModelTarget")
+                            continue;
+
+                        if (Player->bEnsure)
+                            totalBots++;
+                        else
+                            totalEnemies++;
+
+                        long PlayerBoxClrCf;
 
                          FVector screenPos1 = localController->PlayerCameraManager->GetCameraLocation();
                          screenPos1.Z += 320.0f;
@@ -702,34 +723,7 @@ if (CheckAccess && CheckAccess2 == 1)
                          PlayerBoxClrCf = ImColor(Settings::ESP::Color::Visible[0], Settings::ESP::Color::Visible[1], Settings::ESP::Color::Visible[2], Settings::ESP::Color::Visible[3]);
                          } 
                          }
-              												
-                         float Distance = localPlayer->GetDistanceTo(Player) / 100.0f;
-                         std::string SkipModel = Player->PlayerName.ToString();
-                                                                                               
-                          if (SkipModel == "ModelTarget")
-                          continue;
-                                                
-                          if (Distance > 650.0f)
-                          continue;
-
-                          if (Player->PlayerKey == localController->PlayerKey)
-                          continue;
-
-                          if (Player->TeamID == localController->TeamID)
-                          continue;
-                                             
-                          if (Player->bDead)
-                          continue;
-                                                
-                          if (Player->bHidden)
-                          continue;
-
-                          if (Player->bEnsure)
-                          totalBots++;
-                          else
-                          totalEnemies++;				
-                          
-                          	    
+                         }
                          if (Alert360)
                          {
                              // Matte directional compass chevron (non-blinking)
@@ -784,14 +778,11 @@ if (CheckAccess && CheckAccess2 == 1)
 							continue;
 									
 
-		    			if (EnemyisAimingAtYou)
-			    		{
-							if (playerstatus(Player->CurrentStates) == "Aiming")
-							{
-								DrawEspPillTag(draw, glWidth * 0.5f, glHeight * 0.19f, ICON_FA_EXCLAMATION_TRIANGLE,
-								               "ENEMY AIMING AT YOU", (int)Distance, IM_COL32(235, 58, 78, 255), 16.0f, false);
-							}
-				    	}
+						if (EnemyisAimingAtYou && playerstatus(Player->CurrentStates) == "Aiming")
+						{
+							if (Distance < bestAimWarnDist)
+								bestAimWarnDist = Distance;
+						}
 
 						// Unified frosted VisionOS micro-nameplate ([Team] Name • 45m)
 						float infoNextY = (Screen.Y + Screen.Z) + 6.0f;
@@ -1397,12 +1388,14 @@ DrawBorderString(
 								}
 							}
 
-							// Close-range danger pill banner
+							// Close-range danger pill tracking (drawn once for closest threat)
 							if (Distance <= 10.0f && (classname == oxorany("Frag") || classname == oxorany("Burn")))
 							{
-								std::string warnLbl = (classname == "Frag") ? "DANGER: FRAG NEARBY" : "DANGER: MOLOTOV NEARBY";
-								DrawEspPillTag(draw, glWidth * 0.5f, glHeight * 0.25f, ICON_FA_EXCLAMATION_TRIANGLE,
-								               warnLbl, (int)Distance, IM_COL32(235, 58, 78, 255), 15.0f, false);
+								if (Distance < bestGrWarnDist)
+								{
+									bestGrWarnDist = Distance;
+									bestGrWarnLabel = (classname == "Frag") ? "DANGER: FRAG NEARBY" : "DANGER: MOLOTOV NEARBY";
+								}
 							}
 
 							if (!WorldToScreen(PosV, Screen, &distanceX, ViewMatrix))
@@ -1464,6 +1457,17 @@ DrawBorderString(
 					}
 					
 				} // Actor Finish
+
+			if (bestAimWarnDist < FLT_MAX)
+			{
+				DrawEspPillTag(draw, glWidth * 0.5f, glHeight * 0.19f, ICON_FA_EXCLAMATION_TRIANGLE,
+				               "ENEMY AIMING AT YOU", (int)bestAimWarnDist, IM_COL32(235, 58, 78, 255), 16.0f, false);
+			}
+			if (bestGrWarnDist < FLT_MAX)
+			{
+				DrawEspPillTag(draw, glWidth * 0.5f, glHeight * 0.26f, ICON_FA_EXCLAMATION_TRIANGLE,
+				               bestGrWarnLabel, (int)bestGrWarnDist, IM_COL32(235, 58, 78, 255), 15.0f, false);
+			}
 
 			if (MethodAimLine)
 			{
