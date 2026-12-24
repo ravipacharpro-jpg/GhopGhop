@@ -825,8 +825,14 @@ namespace android
             return result;
         }
 
+        static ANativeWindow *Create(ANativeActivity *activity)
+        {
+            CreateOptions options;
+            return Create(activity, options);
+        }
+
         static ANativeWindow *Create(ANativeActivity *activity,
-                                     const CreateOptions &options = CreateOptions())
+                                     const CreateOptions &options)
         {
             if (!activity || !activity->vm || !activity->clazz)
                 return nullptr;
