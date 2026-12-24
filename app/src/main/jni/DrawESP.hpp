@@ -588,6 +588,7 @@ if (CheckAccess && CheckAccess2 == 1)
 				float bestAimWarnDist = FLT_MAX;
 				float bestGrWarnDist = FLT_MAX;
 				std::string bestGrWarnLabel;
+				ASTExtraGameStateBase *curGameState = nullptr;
 
 				for (int i = 0; i < Actors.size(); i++)
 				{
@@ -754,7 +755,7 @@ if (CheckAccess && CheckAccess2 == 1)
 								badgeStr += Player->bEnsure ? "Bot" : Player->PlayerName.ToString();
 							if (PlayerDistance)
 							{
-								if (!badgeStr.empty()) badgeStr += " • ";
+								if (!badgeStr.empty()) badgeStr += " | ";
 								badgeStr += std::to_string((int)Distance) + "m";
 							}
 
@@ -1015,29 +1016,29 @@ if (CheckAccess && CheckAccess2 == 1)
                       }
 			
 					
-					if (GameInformation && localController && localPlayer)
-					{			
 					if (Actor->IsA(ASTExtraGameStateBase::StaticClass()))
 					{
 						auto InGame = (ASTExtraGameStateBase *)Actor;
-                   
-						int TimeRemind;
-						alivePlayerNum = InGame->AlivePlayerNum;
-						TimeRemind = InGame->ElapsedTime;
-						aliveTeamNum = InGame->AliveTeamNum;
-						OnlinePlayer = InGame->PlayerNum;
-						playerPerTeam = InGame->PlayerNumPerTeam;
-				
-						if (alivePlayerNum <= 4 && aliveTeamNum == 1)
+						curGameState = InGame;
+						if (GameInformation && localController && localPlayer)
 						{
-							isMatchFinish = oxorany("Connected to lobby, please exit.");
+							int TimeRemind;
+							alivePlayerNum = InGame->AlivePlayerNum;
+							TimeRemind = InGame->ElapsedTime;
+							aliveTeamNum = InGame->AliveTeamNum;
+							OnlinePlayer = InGame->PlayerNum;
+							playerPerTeam = InGame->PlayerNumPerTeam;
+
+							if (alivePlayerNum <= 4 && aliveTeamNum == 1)
+							{
+								isMatchFinish = oxorany("Connected to lobby, please exit.");
+							}
+							else
+							{
+								isMatchFinish = oxorany(" In match (") + std::to_string(TimeRemind) + oxorany(" seconds)");
+							}
 						}
-						else
-						{
-							isMatchFinish = oxorany(" In match (") + std::to_string(TimeRemind) + oxorany(" seconds)");
-			    			}
-				    	}
-				    	}
+					}
 					
 
 
@@ -1056,30 +1057,26 @@ if (CheckAccess && CheckAccess2 == 1)
 							float Distance = Actor->GetDistanceTo(localPlayer) / 100.f;
 							if (!Actor->RootComponent)
 								continue;
-								
+
+							if (RedzoneESP && (classname == oxorany("-") || classname == oxorany("Bomb")))
+							{
+								if (Distance <= 600.0f && WorldToScreen(PosV, Screen, &distanceX, ViewMatrix))
+								{
+									const char *rzLbl = (classname == oxorany("Bomb")) ? "Red Zone" : "Air Bomb";
+									DrawEspPillTag(draw, Screen.X, Screen.Y, ICON_FA_BOMB, rzLbl, (int)Distance, IM_COL32(255, 52, 74, 255), 14.0f, true);
+									if (Distance <= 120.0f)
+										Draw3DGroundRing(draw, PosV, 450.0f, IM_COL32(255, 52, 74, 175), 1.5f, ViewMatrix);
+								}
+								continue;
+							}
+
 							if (Distance > 80)
-                                continue;
+								continue;
 
 							if (!WorldToScreen(PosV, Screen, &distanceX, ViewMatrix))
 								continue;
 
 							Text = classname + " " + "(" + to_string((int)Distance) + "m)";
-
-							if (RedzoneESP)
-							{
-								if (classname == oxorany("-"))
-								{
-									Text = "Air Bomb";
-									Text += " (";
-									Text += to_string((int)Distance);
-									Text += "m)";
-									DrawBorderString(font2, 19, Text, Screen.X, Screen.Y + 10, IM_COL32(255,255,255,255), true);
-									ImVec2 p1 = ImVec2(Screen.X, Screen.Y + 5);		  // Bottom point of the triangle (below the base)
-									ImVec2 p2 = ImVec2(Screen.X + 7, Screen.Y - 5);	  // Top right point of the triangle
-									ImVec2 p3 = ImVec2(Screen.X - 7, Screen.Y - 5);	  // Top left point of the triangle
-									draw->AddTriangleFilled(p1, p2, p3, IM_COL32(255,255,255,255)); // Red triangle
-								}
-							}
 							int distM = (int)Distance;
 							if (classname == oxorany("Airdrop"))
 							{
@@ -1219,56 +1216,163 @@ if (CheckAccess && CheckAccess2 == 1)
 					}
 					}
 					
-				if (SafezoneESP) {
-    UGameplayStatics* gGameplayStatics = (UGameplayStatics*)UGameplayStatics::StaticClass();
-    std::string classname = Actor->GetName();
-    if (classname.find("BP_radiation") != std::string::npos) {
-        FVector2D SafeZone;
-        float Distance = Actor->GetDistanceTo(localPlayer) / 100.f;
-        if (gGameplayStatics->ProjectWorldToScreen(
-            localController, Actor->K2_GetActorLocation(), false, &SafeZone)) {
-            std::string s = "Safe Zone";
-            s += " [";
-            s += std::to_string((int)Distance);
-            s += "M]";
-
-DrawBorderString(
-    font2,
-    Settings::ESP::ItemSize::FlareAmmo,
-    s,
-    SafeZone.X,
-    SafeZone.Y - 10,
-    IM_COL32(0, 255, 130, 255),
-    true);
-
-        }
-    }
-}
+				if (SafezoneESP)
+				{
+					std::string actorNm = Actor->GetName();
+					if (actorNm.find("BP_radiation") != std::string::npos && Actor->RootComponent)
+					{
+						FVector radLoc = Actor->K2_GetActorLocation();
+						float radDist = Actor->GetDistanceTo(localPlayer) / 100.f;
+						FVector radSc{};
+						if (WorldToScreen(radLoc, radSc, &distanceX, ViewMatrix))
+						{
+							DrawEspPillTag(draw, radSc.X, radSc.Y, ICON_FA_SHIELD_ALT, "Radiation Zone", (int)radDist, IM_COL32(25, 225, 135, 255), 14.0f, true);
+						}
+					}
+				}
 
 
 					if (VehicleESP)
 					{
-						classname = GetVehicleType(Actor->GetName());
-						if (classname.find("Unknown") == std::string::npos)
+						std::string vehLabel;
+						const char *vehIcon = ICON_FA_CAR;
+						bool isVeh = Actor->IsA(ASTExtraVehicleBase::StaticClass());
+						if (isVeh)
+						{
+							auto *veh = (ASTExtraVehicleBase *)Actor;
+							if (localPlayer->CurrentVehicle == veh)
+								continue;
+							switch (veh->VehicleShapeType)
+							{
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_Motorbike:
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_Motorbike_SideCart:
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_ATGMotorCycle:
+									vehLabel = "Motorcycle";
+									vehIcon = ICON_FA_MOTORCYCLE;
+									break;
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_Scooter:
+									vehLabel = "Scooter";
+									vehIcon = ICON_FA_MOTORCYCLE;
+									break;
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_SnowBike:
+									vehLabel = "Snowbike";
+									vehIcon = ICON_FA_MOTORCYCLE;
+									break;
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_SnowMobile:
+									vehLabel = "Snowmobile";
+									vehIcon = ICON_FA_MOTORCYCLE;
+									break;
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_Buggy:
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_HeavyBuggy:
+									vehLabel = "Buggy";
+									vehIcon = ICON_FA_CAR;
+									break;
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_ATV:
+									vehLabel = "ATV";
+									vehIcon = ICON_FA_CAR;
+									break;
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_Dacia:
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_HeavyDacia:
+									vehLabel = "Dacia";
+									vehIcon = ICON_FA_CAR;
+									break;
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_UAZ:
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_UAZ01:
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_UAZ02:
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_UAZ03:
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_UAZ_PS:
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_HeavyUAZ:
+									vehLabel = "UAZ";
+									vehIcon = ICON_FA_CAR;
+									break;
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_Mirado:
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_Mirado01:
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_GoldMirado:
+									vehLabel = "Mirado";
+									vehIcon = ICON_FA_CAR;
+									break;
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_PickUp:
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_PickUp01:
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_HeavyPickup:
+									vehLabel = "PickUp";
+									vehIcon = ICON_FA_CAR;
+									break;
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_MiniBus:
+									vehLabel = "Minibus";
+									vehIcon = ICON_FA_CAR;
+									break;
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_Rony:
+									vehLabel = "Rony";
+									vehIcon = ICON_FA_CAR;
+									break;
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_TukTukTuk:
+									vehLabel = "Tuk";
+									vehIcon = ICON_FA_CAR;
+									break;
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_Amphibious:
+									vehLabel = "BRDM";
+									vehIcon = ICON_FA_CAR;
+									break;
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_LadaNiva:
+									vehLabel = "Lada Niva";
+									vehIcon = ICON_FA_CAR;
+									break;
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_BigFoot:
+									vehLabel = "Bigfoot";
+									vehIcon = ICON_FA_CAR;
+									break;
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_Lamborghini:
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_Lamborghini01:
+									vehLabel = "Coupe";
+									vehIcon = ICON_FA_CAR;
+									break;
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_PG117:
+									vehLabel = "PG117";
+									vehIcon = ICON_FA_SHIP;
+									break;
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_Aquarail:
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_Surfboard:
+									vehLabel = "Aquarail";
+									vehIcon = ICON_FA_SHIP;
+									break;
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_UH60:
+								case ESTExtraVehicleShapeType::ESTExtraVehicleShapeType__VST_HeavyUH60:
+									vehLabel = "UH60";
+									vehIcon = ICON_FA_PLANE;
+									break;
+								default:
+									vehLabel = GetVehicleType(Actor->GetName());
+									if (vehLabel == oxorany("Unknown") && Actor->GetName().find("Plane") == std::string::npos)
+										vehLabel = "Vehicle";
+									if (vehLabel == oxorany("Bike") || vehLabel == oxorany("Scooter") || vehLabel == oxorany("Snowbike") || vehLabel == oxorany("Snowmobile") || vehLabel == oxorany("Motorcycle"))
+										vehIcon = ICON_FA_MOTORCYCLE;
+									else if (vehLabel == oxorany("Boat") || vehLabel == oxorany("Aquarail") || vehLabel == oxorany("PG117"))
+										vehIcon = ICON_FA_SHIP;
+									else if (vehLabel == oxorany("Plane"))
+										vehIcon = ICON_FA_PLANE;
+									break;
+							}
+						}
+						else
+						{
+							vehLabel = GetVehicleType(Actor->GetName());
+							if (vehLabel == oxorany("Plane"))
+								vehIcon = ICON_FA_PLANE;
+							else if (vehLabel == oxorany("Bike") || vehLabel == oxorany("Scooter") || vehLabel == oxorany("Snowbike") || vehLabel == oxorany("Snowmobile") || vehLabel == oxorany("Motorcycle"))
+								vehIcon = ICON_FA_MOTORCYCLE;
+							else if (vehLabel == oxorany("Boat") || vehLabel == oxorany("Aquarail") || vehLabel == oxorany("PG117"))
+								vehIcon = ICON_FA_SHIP;
+						}
+
+						if (!vehLabel.empty() && vehLabel.find("Unknown") == std::string::npos && Actor->RootComponent)
 						{
 							FVector PosV = Actor->K2_GetActorLocation();
 							float Distance = Actor->GetDistanceTo(localPlayer) / 100.f;
-							if (!Actor->RootComponent)
-								continue;
-							if (!WorldToScreen(PosV, Screen, &distanceX, ViewMatrix))
-								continue;
-							const char *vehIcon = ICON_FA_CAR;
-							if (classname == oxorany("Plane"))
-								vehIcon = ICON_FA_PLANE;
-							else if (classname == oxorany("Bike") || classname == oxorany("Scooter") || classname == oxorany("Snowbike") || classname == oxorany("Snowmobile") || classname == oxorany("Buggy") || classname == oxorany("Trike") || classname == oxorany("ATV"))
-								vehIcon = ICON_FA_MOTORCYCLE;
-							else if (classname == oxorany("Boat") || classname == oxorany("Aquarail"))
-								vehIcon = ICON_FA_SHIP;
-
-							ImU32 vehCol = ImColor(Settings::ESP::Color::Vehicle[0], Settings::ESP::Color::Vehicle[1], Settings::ESP::Color::Vehicle[2], Settings::ESP::Color::Vehicle[3]);
-							if (classname == oxorany("Plane") || (Distance > 9 && Distance < 300))
+							if ((vehLabel == oxorany("Plane") || vehLabel == oxorany("UH60") || (Distance > 3.0f && Distance < 400.0f)) &&
+							    WorldToScreen(PosV, Screen, &distanceX, ViewMatrix))
 							{
-								DrawEspPillTag(draw, Screen.X, Screen.Y, vehIcon, classname, (int)Distance, vehCol, Settings::ESP::Size::Vehicle, true);
+								ImU32 vehCol = ImColor(Settings::ESP::Color::Vehicle[0], Settings::ESP::Color::Vehicle[1], Settings::ESP::Color::Vehicle[2], Settings::ESP::Color::Vehicle[3]);
+								DrawEspPillTag(draw, Screen.X, Screen.Y, vehIcon, vehLabel, (int)Distance, vehCol, Settings::ESP::Size::Vehicle, true);
 							}
 						}
 					}
@@ -1355,21 +1459,21 @@ DrawBorderString(
 							snprintf(timeBuf, sizeof(timeBuf), "%.1fs", remSec);
 							ImU32 grCol = IM_COL32(235, 58, 78, 255);
 							const char *grIcon = ICON_FA_BOMB;
-							std::string grTitle = "Frag • ";
+							std::string grTitle = "Frag | ";
 							float grSz = Settings::ESP::ItemSize::Grenade;
 
 							if (classname == oxorany("Frag"))
 							{
 								grCol = ImColor(Settings::ESP::ItemColor::Grenade[0], Settings::ESP::ItemColor::Grenade[1], Settings::ESP::ItemColor::Grenade[2], Settings::ESP::ItemColor::Grenade[3]);
 								grIcon = ICON_FA_BOMB;
-								grTitle = std::string("Frag • ") + timeBuf;
+								grTitle = std::string("Frag | ") + timeBuf;
 								grSz = Settings::ESP::ItemSize::Grenade;
 							}
 							else if (classname == oxorany("Burn"))
 							{
 								grCol = ImColor(Settings::ESP::ItemColor::Molotov[0], Settings::ESP::ItemColor::Molotov[1], Settings::ESP::ItemColor::Molotov[2], Settings::ESP::ItemColor::Molotov[3]);
 								grIcon = ICON_FA_FIRE;
-								grTitle = std::string("Molotov • ") + timeBuf;
+								grTitle = std::string("Molotov | ") + timeBuf;
 								grSz = Settings::ESP::ItemSize::Molotov;
 							}
 							else if (classname == oxorany("Smoke"))
@@ -1406,6 +1510,60 @@ DrawBorderString(
 					}
 					
 				} // Actor Finish
+
+			if (!isObjectInvalid(curGameState) && Tools::IsPtrValid(localPlayer->RootComponent))
+			{
+				FVector myLoc = localPlayer->K2_GetActorLocation();
+				if (SafezoneESP)
+				{
+					FVector whiteCircle = curGameState->WhiteCircle;
+					if (whiteCircle.Z > 100.0f)
+					{
+						float dx = whiteCircle.X - myLoc.X;
+						float dy = whiteCircle.Y - myLoc.Y;
+						float centerDistM = sqrtf(dx * dx + dy * dy) / 100.0f;
+						float radM = whiteCircle.Z / 100.0f;
+						float edgeDistM = centerDistM - radM;
+						FVector safePos(whiteCircle.X, whiteCircle.Y, myLoc.Z);
+						FVector safeSc{};
+						int tmpD = 0;
+						if (WorldToScreen(safePos, safeSc, &tmpD, ViewMatrix))
+						{
+							DrawEspPillTag(draw, safeSc.X, safeSc.Y, ICON_FA_SHIELD_ALT,
+							               "Safe Zone", (int)centerDistM, IM_COL32(25, 225, 135, 255), 14.0f, true);
+						}
+						if (edgeDistM > 0.0f)
+						{
+							DrawEspPillTag(draw, glWidth * 0.5f, glHeight * 0.13f, ICON_FA_SHIELD_ALT,
+							               "OUTSIDE SAFE ZONE", (int)edgeDistM, IM_COL32(25, 225, 135, 255), 14.5f, false);
+						}
+					}
+				}
+				if (RedzoneESP)
+				{
+					FVector airArea = curGameState->AirAttackArea;
+					if (airArea.Z > 100.0f)
+					{
+						float dx = airArea.X - myLoc.X;
+						float dy = airArea.Y - myLoc.Y;
+						float distCm = sqrtf(dx * dx + dy * dy);
+						float distM = distCm / 100.0f;
+						FVector rzPos(airArea.X, airArea.Y, myLoc.Z);
+						FVector rzSc{};
+						int tmpD = 0;
+						if (WorldToScreen(rzPos, rzSc, &tmpD, ViewMatrix))
+						{
+							DrawEspPillTag(draw, rzSc.X, rzSc.Y, ICON_FA_EXCLAMATION_TRIANGLE,
+							               "Red Zone", (int)distM, IM_COL32(255, 52, 74, 255), 14.5f, true);
+						}
+						if (distCm <= airArea.Z)
+						{
+							DrawEspPillTag(draw, glWidth * 0.5f, glHeight * 0.32f, ICON_FA_EXCLAMATION_TRIANGLE,
+							               "INSIDE RED ZONE", (int)distM, IM_COL32(255, 52, 74, 255), 15.0f, false);
+						}
+					}
+				}
+			}
 
 			if (bestAimWarnDist < FLT_MAX)
 			{

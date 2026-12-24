@@ -969,25 +969,27 @@ static const char *GetDeadboxItemName(int itemId, unsigned int &outCol)
 
 string GetVehicleType(string Name)
 {
-    if (Name.find("BRDM") != std::string::npos)
+    if (Name.find("BRDM") != std::string::npos || Name.find("Amphibious") != std::string::npos)
         return "BRDM";
     if (Name.find("Scooter") != std::string::npos)
         return "Scooter";
-    if (Name.find("Snowbike") != std::string::npos)
+    if (Name.find("Snowbike") != std::string::npos || Name.find("SnowBike") != std::string::npos)
         return "Snowbike";
-    if (Name.find("Motorcycle") != std::string::npos)
+    if (Name.find("Motorcycle") != std::string::npos || Name.find("Motorbike") != std::string::npos)
         return "Motorcycle";
-    if (Name.find("Snowmobile") != std::string::npos)
+    if (Name.find("Snowmobile") != std::string::npos || Name.find("SnowMobile") != std::string::npos)
         return "Snowmobile";
+    if (Name.find("MountainBike") != std::string::npos || Name.find("Bicycle") != std::string::npos)
+        return "Bike";
     if (Name.find("Tuk") != std::string::npos)
         return "Tuk";
     if (Name.find("Buggy") != std::string::npos)
         return "Buggy";
     if (Name.find("Mirado") != std::string::npos)
         return "Mirado";
-    if (Name.find("PickUp_07_C") != std::string::npos)
+    if (Name.find("PickUp") != std::string::npos || Name.find("Pickup") != std::string::npos)
         return "PickUp";
-    if (Name.find("Bigfoot") != std::string::npos)
+    if (Name.find("Bigfoot") != std::string::npos || Name.find("BigFoot") != std::string::npos)
         return "Bigfoot";
     if (Name.find("UTV") != std::string::npos)
         return "UTV";
@@ -1001,15 +1003,15 @@ string GetVehicleType(string Name)
         return "Minibus";
     if (Name.find("PG117") != std::string::npos)
         return "PG117";
-    if (Name.find("AquaRail") != std::string::npos)
+    if (Name.find("AquaRail") != std::string::npos || Name.find("Aquarail") != std::string::npos)
         return "Aquarail";
     if (Name.find("Coupe") != std::string::npos)
         return "Coupe";
     if (Name.find("ATV") != std::string::npos)
         return "ATV";
-    if (Name.find("BP_LionDance_C") != std::string::npos)
+    if (Name.find("BP_LionDance_C") != std::string::npos || Name.find("LionDance") != std::string::npos)
         return "LionDance";
-    if (Name.find("BP_AirDropPlane_C") != std::string::npos)
+    if (Name.find("UH60") != std::string::npos || Name.find("BP_AirDropPlane_C") != std::string::npos || Name.find("Motorglider") != std::string::npos)
         return "Plane";
 
     return "Unknown";
