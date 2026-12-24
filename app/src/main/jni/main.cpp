@@ -76,15 +76,24 @@ return nullptr;
 }
 
 std::vector<SDK::AActor*> GetActors() {
-std::vector<SDK::AActor*> Actors;
-if (auto World = GetWorld()) {
-if (!World->PersistentLevel) return Actors;
-auto ActorArray = *(SDK::TArray<SDK::AActor*> *)((uintptr_t)World->PersistentLevel + Actors_Offset);
-for (int i = 0; i < ActorArray.Num(); i++) {
-if (auto Actor = ActorArray[i]) {
-Actors.push_back(Actor);
-}}}
-return Actors;
+    // Fix #48: pointer + bounds validation for lobby streaming / cross-thread TArray access.
+    std::vector<SDK::AActor*> Actors;
+    auto World = GetWorld();
+    if (!Tools::IsPtrValid(World)) return Actors;
+    auto Level = World->PersistentLevel;
+    if (!Tools::IsPtrValid(Level)) return Actors;
+    auto ActorArray = (SDK::TArray<SDK::AActor*> *)((uintptr_t)Level + Actors_Offset);
+    if (!Tools::IsPtrValid(ActorArray)) return Actors;
+    int num = ActorArray->Num();
+    if (num <= 0 || num > 20000) return Actors;   // guard against mid-realloc garbage count
+    auto *Data = &(*ActorArray)[0];
+    if (!Tools::IsPtrValid(Data)) return Actors;
+    Actors.reserve(std::min(num, 4096));
+    for (int i = 0; i < num; i++) {
+        SDK::AActor *Actor = Data[i];
+        if (Tools::IsPtrValid(Actor)) Actors.push_back(Actor);
+    }
+    return Actors;
 }
 
 SDK::TNameEntryArray * GetGNames() {
@@ -155,15 +164,20 @@ std::string getObjectPath(UObject *Object)
 template <class T>
 void GetAllActors(std::vector<T *> &Actors)
 {
-    UGameplayStatics *gGameplayStatics = (UGameplayStatics *)gGameplayStatics->StaticClass();
+    UGameplayStatics *gGameplayStatics = (UGameplayStatics *)UGameplayStatics::StaticClass();
     auto GWorld = GetWorld();
-    if (GWorld)
+    if (!isObjectInvalid(GWorld) && gGameplayStatics)
     {
         TArray<AActor *> Actors2;
         gGameplayStatics->GetAllActorsOfClass((UObject *)GWorld, T::StaticClass(), &Actors2);
-        for (int i = 0; i < Actors2.Num(); i++)
+        int n = Actors2.Num();
+        if (n > 0 && n < 32768 && Tools::IsPtrValid(&Actors2[0]))
         {
-            Actors.push_back((T *)Actors2[i]);
+            for (int i = 0; i < n; i++)
+            {
+                if (!isObjectInvalid(Actors2[i]))
+                    Actors.push_back((T *)Actors2[i]);
+            }
         }
     }
 }
@@ -565,9 +579,12 @@ void ProcessEventModule(AHUD *HUD, int ScreenWidth, int ScreenHeight)
             UNetConnection *ServerConnection = NetDriver->ServerConnection;
             if (Tools::IsPtrValid(ServerConnection))
             {
-                auto pc = (ASTExtraPlayerController *)ServerConnection->PlayerController;
-                if (!isObjectInvalid(pc))
-                    foundController = pc;
+                // Fix #47: verify actual UObject class before casting to ASTExtraPlayerController.
+                // In lobby, ServerConnection->PlayerController can be a different APlayerController
+                // subclass; reading match-only offsets (e.g. SpectatorComponent @0xDC8) crashes MainThread-UE4.
+                UObject *pcObj = ServerConnection->PlayerController;
+                if (!isObjectInvalid(pcObj) && pcObj->IsA(ASTExtraPlayerController::StaticClass()))
+                    foundController = (ASTExtraPlayerController *)pcObj;
             }
         }
         g_PlayerController = foundController;
@@ -579,7 +596,7 @@ void ProcessEventModule(AHUD *HUD, int ScreenWidth, int ScreenHeight)
             GetAllActors(PlayerCharacter);
             for (auto Actor : PlayerCharacter)
             {
-                if (isObjectInvalid(Actor))
+                if (isObjectInvalid(Actor) || !Actor->IsA(ASTExtraPlayerCharacter::StaticClass()))
                     continue;
                 if (Actor->PlayerKey == g_PlayerController->PlayerKey)
                 {
@@ -2676,9 +2693,18 @@ EGLBoolean _eglSwapBuffers(EGLDisplay dpy, EGLSurface surface)
     if (!g_App)
         return orig_eglSwapBuffers ? orig_eglSwapBuffers(dpy, surface) : eglSwapBuffers(dpy, surface);
 
+    // Fix #45: ADB tombstone 18:36:25 proved SIGSEGV fault 0x90 in
+    // ANativeWindow_getWidth(NULL) when g_App->window is torn down in lobby.
+    // Never pass NULL to ANativeWindow_* / AConfiguration_getDensity.
+    if (!g_App->window) {
+        screenWidth = glWidth;
+        screenHeight = glHeight;
+        density = (g_App->config) ? (float)AConfiguration_getDensity(g_App->config) : 1.0f;
+        return orig_eglSwapBuffers ? orig_eglSwapBuffers(dpy, surface) : eglSwapBuffers(dpy, surface);
+    }
     screenWidth = ANativeWindow_getWidth(g_App->window);
     screenHeight = ANativeWindow_getHeight(g_App->window);
-    density = AConfiguration_getDensity(g_App->config);
+    density = (g_App->config) ? (float)AConfiguration_getDensity(g_App->config) : 1.0f;
 
     static double s_lastSwapTime = 0.0;
     double nowSec = GhopOverlay::GetMonotonicSeconds();
@@ -2816,7 +2842,9 @@ void RunMemoryFeatures()
     if (!CheckAccess || CheckAccess2 != 1)
         return;
 
-    if (isObjectInvalid(g_PlayerController) || isObjectInvalid(g_PlayerCharacter))
+    if (isObjectInvalid(g_PlayerController) || isObjectInvalid(g_PlayerCharacter) ||
+        !g_PlayerController->IsA(ASTExtraPlayerController::StaticClass()) ||
+        !g_PlayerCharacter->IsA(ASTExtraPlayerCharacter::StaticClass()))
         return;
 
     static long long s_lastSlowScanMs = 0;
@@ -3642,7 +3670,7 @@ void RunMemoryFeatures()
             if (PlayerSpectator && !g_PlayerCharacter->bDead)
             {
                 USpectatorComponent *specComp = g_PlayerController->SpectatorComponent;
-                if (Tools::IsPtrValid(specComp) && !isObjectInvalid(specComp))
+                if (Tools::IsPtrValid(specComp) && !isObjectInvalid(specComp) && specComp->IsA(USpectatorComponent::StaticClass()))
                 {
                     auto observers = specComp->GetOwnerObservers();
                     specCount = std::max(0, std::min(64, observers.Num()));
@@ -4592,20 +4620,29 @@ void *main_thread(void *) {
     TlgLogger::setVM(g_App->activity->vm);
     }
 
+    // Fix #46: idempotent hook install — double DobbyHook on the same target
+    // corrupts Dobby's internal heap and produces "Invalid ... passed to free"
+    // -> SIGABRT (sig=6) seen in ADB 18:40 / 18:52.
+    static bool s_hookedInput = false, s_hookedEgl = false, s_hookedProcessEvent = false;
     void *libAndroid = dlopen(OBFUSCATE("libandroid.so"), 4);
-    if (libAndroid) {
+    if (libAndroid && !s_hookedInput) {
         void *symEvent = dlsym(libAndroid, OBFUSCATE("AInputQueue_getEvent"));
         if (symEvent) {
             DobbyHook(symEvent, (void *)hooked_AInputQueue_getEvent, (void **)&orig_AInputQueue_getEvent);
+            s_hookedInput = true;
         }
     }
     
     void* eglSwapFunc = dlsym(RTLD_NEXT, "eglSwapBuffers");
-    if (eglSwapFunc) {
-    Tools::Hook((void *)eglSwapFunc, (void *)_eglSwapBuffers, (void **)&orig_eglSwapBuffers);
+    if (eglSwapFunc && !s_hookedEgl) {
+        Tools::Hook((void *)eglSwapFunc, (void *)_eglSwapBuffers, (void **)&orig_eglSwapBuffers);
+        s_hookedEgl = true;
     }
     
-    Tools::Hook((void *)(UE4 + ProcessEvent_Offset), (void *)hkProcessEvent, (void **)&oProcessEvent);
+    if (!s_hookedProcessEvent) {
+        Tools::Hook((void *)(UE4 + ProcessEvent_Offset), (void *)hkProcessEvent, (void **)&oProcessEvent);
+        s_hookedProcessEvent = true;
+    }
     // Fix #30: SIGBUS root cause was the misaligned +0x42 vtable call inside
     // hsub_7E67494 (now pure no-orig 999). Gameplay hooks restored ON.
 #ifndef HOOK_UPDATEVOLLEY
@@ -4618,13 +4655,25 @@ void *main_thread(void *) {
 #define HOOK_GETMUZZLETRANSFORM 1
 #endif
 #if HOOK_UPDATEVOLLEY
-    Tools::Hook((void *)(UE4 + UpdateVolley), (void *)hUpdateVolley, (void **)&oUpdateVolley);
+    static bool s_hookedVolley = false;
+    if (!s_hookedVolley) {
+        Tools::Hook((void *)(UE4 + UpdateVolley), (void *)hUpdateVolley, (void **)&oUpdateVolley);
+        s_hookedVolley = true;
+    }
 #endif
 #if HOOK_SHOOTBULLETINNER
-    Tools::Hook((void *)(UE4 + ShootBulletInner_Offset), (void *)hShootBulletInner, (void **)&oShootBulletInner);
+    static bool s_hookedShootInner = false;
+    if (!s_hookedShootInner) {
+        Tools::Hook((void *)(UE4 + ShootBulletInner_Offset), (void *)hShootBulletInner, (void **)&oShootBulletInner);
+        s_hookedShootInner = true;
+    }
 #endif
 #if HOOK_GETMUZZLETRANSFORM
-    Tools::Hook((void *)(UE4 + GetMuzzleTransform_Offset), (void *)GetMuzzleTransform, (void **)&O_GetMuzzleTransform);
+    static bool s_hookedMuzzle = false;
+    if (!s_hookedMuzzle) {
+        Tools::Hook((void *)(UE4 + GetMuzzleTransform_Offset), (void *)GetMuzzleTransform, (void **)&O_GetMuzzleTransform);
+        s_hookedMuzzle = true;
+    }
 #endif
     GhopCrash::install();
     __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "main_thread: hooks + GhopCrash armed (UE4=0x%lx)", (unsigned long)UE4);

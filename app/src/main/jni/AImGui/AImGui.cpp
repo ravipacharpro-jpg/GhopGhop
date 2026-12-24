@@ -260,8 +260,11 @@ namespace android
         m_skipActive = ANwCreator::IsSkipScreenshotApplied(m_nativeWindow);
 
         auto displayInfo = ANwCreator::GetDisplayInfo(m_options.activity);
-        m_screenWidth    = displayInfo.width > 0 ? displayInfo.width : ANativeWindow_getWidth(m_nativeWindow);
-        m_screenHeight   = displayInfo.height > 0 ? displayInfo.height : ANativeWindow_getHeight(m_nativeWindow);
+        // Fix #45: guard m_nativeWindow before ANativeWindow_getWidth/Height (null -> SIGSEGV)
+        m_screenWidth    = displayInfo.width > 0 ? displayInfo.width
+                         : (m_nativeWindow ? ANativeWindow_getWidth(m_nativeWindow) : 0);
+        m_screenHeight   = displayInfo.height > 0 ? displayInfo.height
+                         : (m_nativeWindow ? ANativeWindow_getHeight(m_nativeWindow) : 0);
         if (m_screenWidth <= 0 || m_screenHeight <= 0)
         {
             UnInitEnvironment();

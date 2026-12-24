@@ -546,8 +546,6 @@ if (CheckAccess && CheckAccess2 == 1)
 
 			if (localPlayer)
 			{
-				g_PlayerController = localController;
-				g_PlayerCharacter = localPlayer;
 				g_IslandLocalPlayer = localPlayer;
 
 				if (outFrame)
@@ -776,7 +774,7 @@ if (CheckAccess && CheckAccess2 == 1)
 						{
 							int helmLv = 0, armorLv = 0;
 							auto *avatarComp = Player->AvatarComponent2;
-							if (!isObjectInvalid(avatarComp))
+							if (!isObjectInvalid(avatarComp) && avatarComp->IsA(UCharacterAvatarComponent2::StaticClass()))
 							{
 								const auto &syncData = avatarComp->NetAvatarData.SlotSyncData;
 								int nSlots = syncData.Num();
