@@ -1,3 +1,129 @@
+// Clean 3D projected ground circle (rewritten safely for BGMI 4.7)
+static void Draw3DGroundRing(ImDrawList *dl, const FVector &origin, float radius,
+                             ImU32 col, float thickness, const D3DMatrix &vm)
+{
+    if (!dl || radius <= 0.0f)
+        return;
+    const int segs = 24;
+    const float twoPi = 6.2831853f;
+    ImVec2 pts[25];
+    bool valid[25];
+    int tmpDist = 0;
+    for (int i = 0; i <= segs; ++i)
+    {
+        float theta = ((float)(i % segs) / (float)segs) * twoPi;
+        FVector wp(origin.X + radius * cosf(theta), origin.Y + radius * sinf(theta), origin.Z);
+        FVector sc{};
+        valid[i] = WorldToScreen(wp, sc, &tmpDist, vm);
+        pts[i] = ImVec2(sc.X, sc.Y);
+    }
+    for (int i = 0; i < segs; ++i)
+    {
+        if (valid[i] && valid[i + 1])
+        {
+            dl->AddLine(pts[i], pts[i + 1], IM_COL32(8, 10, 14, 150), thickness + 1.2f);
+            dl->AddLine(pts[i], pts[i + 1], col, thickness);
+        }
+    }
+}
+
+// Matte VisionOS Slate-Glass Loot Card for Death Box / Airdrop contents
+static void DrawDeadboxLootCard(ImDrawList *dl, float cx, float topY, ASTExtraPlayerCharacter *localPlayer,
+                                APickUpListWrapperActor *pickActor)
+{
+    if (!dl || isObjectInvalid(pickActor))
+        return;
+    UPickUpDataComponent *comp = pickActor->PickUpDataComponent;
+    if (isObjectInvalid(comp))
+        return;
+
+    auto &dataList = comp->PickUpDataList;
+    int n = dataList.Num();
+    if (n <= 0 || n > 60 || !Tools::IsPtrValid(&dataList[0]))
+        return;
+
+    struct LootEntry {
+        const char *name;
+        int count;
+        ImU32 col;
+    };
+    LootEntry entries[7];
+    int shown = 0;
+    int hiddenCount = 0;
+
+    for (int j = 0; j < n; ++j)
+    {
+        int itemId = dataList[j].ID.TypeSpecificID;
+        int cnt = std::max(1, dataList[j].Count);
+        unsigned int col = 0;
+        const char *name = GetDeadboxItemName(itemId, col);
+        if (!name)
+            continue;
+
+        bool merged = false;
+        for (int k = 0; k < shown; ++k)
+        {
+            if (entries[k].name == name)
+            {
+                entries[k].count += cnt;
+                merged = true;
+                break;
+            }
+        }
+        if (!merged)
+        {
+            if (shown < 7)
+                entries[shown++] = {name, cnt, (ImU32)col};
+            else
+                hiddenCount++;
+        }
+    }
+
+    if (shown <= 0)
+        return;
+
+    ImFont *fnt = ImGui::GetFont();
+    float fontSz = 11.5f;
+    float rowH = 16.0f;
+    float padX = 8.0f;
+    float padY = 5.0f;
+    float cardW = 148.0f;
+    for (int k = 0; k < shown; ++k)
+    {
+        std::string line = (entries[k].count > 1)
+            ? (std::string(entries[k].name) + " x" + std::to_string(entries[k].count))
+            : std::string(entries[k].name);
+        float w = fnt->CalcTextSizeA(fontSz, FLT_MAX, 0.0f, line.c_str()).x + 24.0f;
+        if (w > cardW) cardW = w;
+    }
+    int totalRows = shown + (hiddenCount > 0 ? 1 : 0);
+    float cardH = padY * 2.0f + totalRows * rowH;
+
+    ImVec2 pMin(cx - cardW * 0.5f, topY);
+    ImVec2 pMax(cx + cardW * 0.5f, topY + cardH);
+    dl->AddRectFilled(pMin, pMax, IM_COL32(10, 13, 19, 215), 6.0f);
+    dl->AddRect(pMin, pMax, IM_COL32(42, 54, 76, 200), 6.0f, 0, 1.0f);
+
+    float ry = topY + padY;
+    for (int k = 0; k < shown; ++k)
+    {
+        dl->AddCircleFilled(ImVec2(pMin.x + padX + 2.5f, ry + rowH * 0.5f), 2.5f, entries[k].col, 8);
+        dl->AddText(fnt, fontSz, ImVec2(pMin.x + padX + 9.0f, ry + 1.5f), IM_COL32(236, 242, 248, 255), entries[k].name);
+        if (entries[k].count > 1)
+        {
+            std::string cntStr = "x" + std::to_string(entries[k].count);
+            ImVec2 cSz = fnt->CalcTextSizeA(fontSz, FLT_MAX, 0.0f, cntStr.c_str());
+            dl->AddText(fnt, fontSz, ImVec2(pMax.x - padX - cSz.x, ry + 1.5f), IM_COL32(56, 210, 240, 235), cntStr.c_str());
+        }
+        ry += rowH;
+    }
+    if (hiddenCount > 0)
+    {
+        std::string more = "+" + std::to_string(hiddenCount) + " more items";
+        dl->AddText(fnt, 10.5f, ImVec2(pMin.x + padX + 9.0f, ry + 1.5f), IM_COL32(130, 145, 168, 220), more.c_str());
+    }
+}
+
 // Sleek Slate-Glass animated pill badge with FontAwesome icon + distance tag
 static void DrawEspPillTag(ImDrawList *dl, float x, float y, const char *icon,
                            const std::string &title, int distM, ImU32 accentCol,
@@ -975,9 +1101,14 @@ if (CheckAccess && CheckAccess2 == 1)
 					
 
 
-		if (ItemsESP || RedzoneESP || CrateBoxESP || WeaponLine)
+		if (ItemsESP || RedzoneESP || CrateBoxESP || CrateItemsESP || WeaponLine)
 					{
 						classname = GetItemType(Actor->GetName());
+						bool isWrapperList = Actor->IsA(APickUpListWrapperActor::StaticClass());
+						if (classname == "Unknown" && isWrapperList && (CrateBoxESP || CrateItemsESP))
+						{
+							classname = (Actor->GetName().find("AirDrop") != std::string::npos) ? "Airdrop" : "Death Box";
+						}
 						if (classname.find("Unknown") == std::string::npos)
 						{
 							int nearestdis = 9999;
@@ -1014,11 +1145,18 @@ if (CheckAccess && CheckAccess2 == 1)
 							{
 								ImU32 col = ImColor(Settings::ESP::ItemColor::Airdrop[0], Settings::ESP::ItemColor::Airdrop[1], Settings::ESP::ItemColor::Airdrop[2], Settings::ESP::ItemColor::Airdrop[3]);
 								DrawEspPillTag(draw, Screen.X, Screen.Y, ICON_FA_PARACHUTE_BOX, classname, distM, col, Settings::ESP::ItemSize::CrateBox, true);
+								if (CrateItemsESP && isWrapperList && Distance <= 75.0f)
+									DrawDeadboxLootCard(draw, Screen.X, Screen.Y + 18.0f, localPlayer, (APickUpListWrapperActor *)Actor);
 							}
-							else if (CrateBoxESP && classname == oxorany("Death Box"))
+							else if ((CrateBoxESP || CrateItemsESP) && classname == oxorany("Death Box"))
 							{
-								ImU32 col = ImColor(Settings::ESP::ItemColor::CrateBox[0], Settings::ESP::ItemColor::CrateBox[1], Settings::ESP::ItemColor::CrateBox[2], Settings::ESP::ItemColor::CrateBox[3]);
-								DrawEspPillTag(draw, Screen.X, Screen.Y, ICON_FA_BOX, classname, distM, col, Settings::ESP::ItemSize::CrateBox, true);
+								if (CrateBoxESP)
+								{
+									ImU32 col = ImColor(Settings::ESP::ItemColor::CrateBox[0], Settings::ESP::ItemColor::CrateBox[1], Settings::ESP::ItemColor::CrateBox[2], Settings::ESP::ItemColor::CrateBox[3]);
+									DrawEspPillTag(draw, Screen.X, Screen.Y, ICON_FA_BOX, classname, distM, col, Settings::ESP::ItemSize::CrateBox, true);
+								}
+								if (CrateItemsESP && isWrapperList && Distance <= 75.0f)
+									DrawDeadboxLootCard(draw, Screen.X, Screen.Y + (CrateBoxESP ? 18.0f : 4.0f), localPlayer, (APickUpListWrapperActor *)Actor);
 							}
 							else if (ItemsESP)
 							{
@@ -1197,34 +1335,130 @@ DrawBorderString(
 
 					if (GrenadeWarningESP)
 					{
+						bool isGrenadeActor = Actor->IsA(ASTExtraGrenadeBase::StaticClass());
 						classname = GetGrenadeType(Actor->GetName());
+						if (isGrenadeActor && classname == "Unknown")
+							classname = "Frag";
 						if (classname.find("Unknown") == std::string::npos)
 						{
-
+							if (!Actor->RootComponent || Actor->bHidden)
+								continue;
+							if (isGrenadeActor && ((ASTExtraGrenadeBase *)Actor)->IsServerAlreadyExplodedCpp)
+								continue;
 							FVector PosV = Actor->K2_GetActorLocation();
 							float Distance = Actor->GetDistanceTo(localPlayer) / 100.f;
-							Text = classname + " " + "(" + to_string((int)Distance) + "m)";
-							if (!Actor->RootComponent)
-								continue;
-							if (!WorldToScreenPlayer(PosV, Screen, &distanceX, ViewMatrix))
-								continue;
 							if (Distance > 100.0f)
 								continue;
+
+							// Zero-alloc fuse timer tracking
+							struct GrTrack { uintptr_t ptr; float startT; float lastSeenT; };
+							static GrTrack s_grTrack[32] = {};
+							uintptr_t grKey = (uintptr_t)Actor;
+							float nowGrT = espTime;
+							int slotIdx = -1, freeIdx = -1, oldestIdx = 0;
+							for (int g = 0; g < 32; ++g)
+							{
+								if (s_grTrack[g].ptr == grKey && (nowGrT - s_grTrack[g].lastSeenT) < 1.5f)
+								{
+									slotIdx = g;
+									break;
+								}
+								if (freeIdx < 0 && (s_grTrack[g].ptr == 0 || (nowGrT - s_grTrack[g].lastSeenT) > 2.0f))
+									freeIdx = g;
+								if (s_grTrack[g].lastSeenT < s_grTrack[oldestIdx].lastSeenT)
+									oldestIdx = g;
+							}
+							if (slotIdx < 0)
+							{
+								slotIdx = (freeIdx >= 0) ? freeIdx : oldestIdx;
+								s_grTrack[slotIdx] = {grKey, nowGrT, nowGrT};
+							}
+							else
+							{
+								s_grTrack[slotIdx].lastSeenT = nowGrT;
+							}
+
+							float totalFuse = (classname == "Frag") ? 5.5f : 7.0f;
+							float elapsed = std::max(0.0f, nowGrT - s_grTrack[slotIdx].startT);
+							float remSec = std::max(0.0f, totalFuse - elapsed);
+							float fuseFrac = std::max(0.0f, std::min(1.0f, remSec / totalFuse));
+
+							// 3D Ground Blast Radius Circle (Matte Tactical, non-blinking)
+							if (Distance <= 45.0f)
+							{
+								if (classname == oxorany("Frag"))
+								{
+									Draw3DGroundRing(draw, PosV, 480.0f, IM_COL32(235, 58, 78, 175), 1.6f, ViewMatrix);
+									Draw3DGroundRing(draw, PosV, 820.0f, IM_COL32(240, 175, 55, 105), 1.1f, ViewMatrix);
+								}
+								else if (classname == oxorany("Burn"))
+								{
+									Draw3DGroundRing(draw, PosV, 420.0f, IM_COL32(245, 145, 45, 165), 1.5f, ViewMatrix);
+								}
+							}
+
+							// Close-range danger pill banner
+							if (Distance <= 10.0f && (classname == oxorany("Frag") || classname == oxorany("Burn")))
+							{
+								std::string warnLbl = (classname == "Frag") ? "DANGER: FRAG NEARBY" : "DANGER: MOLOTOV NEARBY";
+								DrawEspPillTag(draw, glWidth * 0.5f, glHeight * 0.25f, ICON_FA_EXCLAMATION_TRIANGLE,
+								               warnLbl, (int)Distance, IM_COL32(235, 58, 78, 255), 15.0f, false);
+							}
+
+							if (!WorldToScreen(PosV, Screen, &distanceX, ViewMatrix))
+								continue;
+
 							int grDist = (int)Distance;
+							char timeBuf[16];
+							snprintf(timeBuf, sizeof(timeBuf), "%.1fs", remSec);
+							ImU32 grCol = IM_COL32(235, 58, 78, 255);
+							const char *grIcon = ICON_FA_BOMB;
+							std::string grTitle = "Frag • ";
+							float grSz = Settings::ESP::ItemSize::Grenade;
+
 							if (classname == oxorany("Frag"))
 							{
-								ImU32 grCol = ImColor(Settings::ESP::ItemColor::Grenade[0], Settings::ESP::ItemColor::Grenade[1], Settings::ESP::ItemColor::Grenade[2], Settings::ESP::ItemColor::Grenade[3]);
-								DrawEspPillTag(draw, Screen.X, Screen.Y, ICON_FA_BOMB, "Frag", grDist, grCol, Settings::ESP::ItemSize::Grenade, true);
-							}
-							else if (classname == oxorany("Smoke"))
-							{
-								ImU32 grCol = ImColor(Settings::ESP::ItemColor::Smoke[0], Settings::ESP::ItemColor::Smoke[1], Settings::ESP::ItemColor::Smoke[2], Settings::ESP::ItemColor::Smoke[3]);
-								DrawEspPillTag(draw, Screen.X, Screen.Y, ICON_FA_CLOUD, "Smoke", grDist, grCol, Settings::ESP::ItemSize::Smoke, false);
+								grCol = ImColor(Settings::ESP::ItemColor::Grenade[0], Settings::ESP::ItemColor::Grenade[1], Settings::ESP::ItemColor::Grenade[2], Settings::ESP::ItemColor::Grenade[3]);
+								grIcon = ICON_FA_BOMB;
+								grTitle = std::string("Frag • ") + timeBuf;
+								grSz = Settings::ESP::ItemSize::Grenade;
 							}
 							else if (classname == oxorany("Burn"))
 							{
-								ImU32 grCol = ImColor(Settings::ESP::ItemColor::Molotov[0], Settings::ESP::ItemColor::Molotov[1], Settings::ESP::ItemColor::Molotov[2], Settings::ESP::ItemColor::Molotov[3]);
-								DrawEspPillTag(draw, Screen.X, Screen.Y, ICON_FA_FIRE, "Molotov", grDist, grCol, Settings::ESP::ItemSize::Molotov, true);
+								grCol = ImColor(Settings::ESP::ItemColor::Molotov[0], Settings::ESP::ItemColor::Molotov[1], Settings::ESP::ItemColor::Molotov[2], Settings::ESP::ItemColor::Molotov[3]);
+								grIcon = ICON_FA_FIRE;
+								grTitle = std::string("Molotov • ") + timeBuf;
+								grSz = Settings::ESP::ItemSize::Molotov;
+							}
+							else if (classname == oxorany("Smoke"))
+							{
+								grCol = ImColor(Settings::ESP::ItemColor::Smoke[0], Settings::ESP::ItemColor::Smoke[1], Settings::ESP::ItemColor::Smoke[2], Settings::ESP::ItemColor::Smoke[3]);
+								grIcon = ICON_FA_CLOUD;
+								grTitle = "Smoke";
+								grSz = Settings::ESP::ItemSize::Smoke;
+							}
+							else
+							{
+								grCol = IM_COL32(220, 225, 235, 255);
+								grIcon = ICON_FA_BOLT;
+								grTitle = "Stun";
+							}
+
+							DrawEspPillTag(draw, Screen.X, Screen.Y, grIcon, grTitle, grDist, grCol, grSz, false);
+
+							// Radial Countdown Fuse Arc for lethal throwables
+							if (classname == oxorany("Frag") || classname == oxorany("Burn"))
+							{
+								ImVec2 ringCenter(Screen.X, Screen.Y + 18.0f);
+								float rRad = 8.0f;
+								draw->AddCircleFilled(ringCenter, rRad + 1.5f, IM_COL32(10, 13, 19, 215), 16);
+								draw->AddCircle(ringCenter, rRad, IM_COL32(42, 54, 76, 200), 16, 2.0f);
+								if (fuseFrac > 0.02f)
+								{
+									draw->PathClear();
+									draw->PathArcTo(ringCenter, rRad, -1.570796f, -1.570796f + 6.283185f * fuseFrac, 20);
+									draw->PathStroke(grCol, 0, 2.4f);
+								}
 							}
 						}
 					}

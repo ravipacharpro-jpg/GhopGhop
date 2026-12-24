@@ -1367,6 +1367,8 @@ if (tab == 1)
                 GhopToggle(OBFUSCATE("Bullet Position"), &BulletPosition);
                 GhopToggle(OBFUSCATE("Show Items"), &ItemsESP);
                 GhopToggle(OBFUSCATE("Show Deadbox"), &CrateBoxESP);
+                GhopToggle(OBFUSCATE("Deadbox Loot Items"), &CrateItemsESP);
+                GhopToggle(OBFUSCATE("Show Grenade Warning"), &GrenadeWarningESP);
                 GhopToggle(OBFUSCATE("Show Vehicle"), &VehicleESP);
                 GhopToggle(OBFUSCATE("Show Redzone"), &RedzoneESP);
                 GhopToggle(OBFUSCATE("Show Safe Zone"), &SafezoneESP);

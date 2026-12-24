@@ -815,18 +815,152 @@ string GetItemType(string Name)
 string GetGrenadeType(string Name)
 {
     if (GrenadeWarningESP)
+    {
         if (Name.find("BP_Grenade_Smoke_C") != string::npos)
             return "Smoke";
-    if (GrenadeWarningESP)
         if (Name.find("BP_Grenade_Burn_C") != string::npos)
             return "Burn";
-    if (GrenadeWarningESP)
-        if (Name.find("BP_Grenade_tun_C") != string::npos)
-            return "Flash";
-    if (GrenadeWarningESP)
+        if (Name.find("BP_Grenade_Stun_C") != string::npos || Name.find("BP_Grenade_tun_C") != string::npos)
+            return "Stun";
         if (Name.find("BP_Grenade_Shoulei_C") != string::npos)
             return "Frag";
+    }
     return "Unknown";
+}
+
+// Lookup item name & Matte Slate accent color from BGMI item TypeSpecificID
+static const char *GetDeadboxItemName(int itemId, unsigned int &outCol)
+{
+    const unsigned int COL_SNIPER = 0xFF6C56FF; // Matte crimson (#FF566C)
+    const unsigned int COL_AR     = 0xFF60B8F4; // Matte gold-amber (#F4B860)
+    const unsigned int COL_SMG    = 0xFFE4D0BE; // Matte slate-silver
+    const unsigned int COL_SCOPE  = 0xFFF0D238; // Matte cyan (#38D2F0)
+    const unsigned int COL_ARMOR  = 0xFF7DD232; // Matte emerald (#32D27D)
+    const unsigned int COL_MED    = 0xFFCDED6E; // Matte teal (#6EEDCD)
+    const unsigned int COL_AMMO   = 0xFFC6B2A5; // Muted slate
+
+    switch (itemId)
+    {
+        // Rifles & LMGs
+        case 101001: outCol = COL_AR; return "AKM";
+        case 101002: outCol = COL_AR; return "M16A4";
+        case 101003: outCol = COL_AR; return "SCAR-L";
+        case 101004: outCol = COL_AR; return "M416";
+        case 101005: outCol = COL_SNIPER; return "Groza";
+        case 101006: outCol = COL_SNIPER; return "AUG A3";
+        case 101007: outCol = COL_AR; return "QBZ";
+        case 101008: outCol = COL_AR; return "M762";
+        case 101009: outCol = COL_AR; return "Mk47 Mutant";
+        case 101010: outCol = COL_AR; return "G36C";
+        case 101100: outCol = COL_AR; return "FAMAS";
+        case 105001: outCol = COL_AR; return "M249";
+        case 105002: outCol = COL_AR; return "DP-28";
+        // SMGs
+        case 102001: outCol = COL_SMG; return "UZI";
+        case 102002: outCol = COL_SMG; return "UMP45";
+        case 102003: outCol = COL_SMG; return "Vector";
+        case 102004: outCol = COL_SMG; return "Thompson";
+        case 102005: outCol = COL_SMG; return "PP-19 Bizon";
+        case 102007: outCol = COL_SMG; return "Skorpion";
+        // Snipers & DMRs
+        case 103001: outCol = COL_SNIPER; return "Kar98K";
+        case 103002: outCol = COL_SNIPER; return "M24";
+        case 103003: outCol = COL_SNIPER; return "AWM";
+        case 103004: outCol = COL_SNIPER; return "SKS";
+        case 103005: outCol = COL_SNIPER; return "VSS";
+        case 103006: outCol = COL_SNIPER; return "Mini14";
+        case 103007: outCol = COL_SNIPER; return "Mk14";
+        case 103008: outCol = COL_SNIPER; return "Win94";
+        case 103009: outCol = COL_SNIPER; return "SLR";
+        case 103010: outCol = COL_SNIPER; return "QBU";
+        case 103011: outCol = COL_SNIPER; return "Mosin Nagant";
+        case 103100: outCol = COL_SNIPER; return "Mk12";
+        // Shotguns & Pistols & Melee
+        case 104001: outCol = COL_SMG; return "S686";
+        case 104002: outCol = COL_SMG; return "S1897";
+        case 104003: outCol = COL_SMG; return "S12K";
+        case 104004: outCol = COL_SMG; return "DBS";
+        case 104101: outCol = COL_SMG; return "M1014";
+        case 106006: outCol = COL_SMG; return "Sawed-off";
+        case 106001: outCol = COL_SMG; return "P92";
+        case 106002: outCol = COL_SMG; return "P1911";
+        case 106003: outCol = COL_SMG; return "R1895";
+        case 106004: outCol = COL_SMG; return "P18C";
+        case 106005: outCol = COL_SMG; return "R45";
+        case 106008: outCol = COL_SMG; return "Vz61";
+        case 106010: outCol = COL_SMG; return "Desert Eagle";
+        case 107001: outCol = COL_SMG; return "Crossbow";
+        case 108001: outCol = COL_SMG; return "Machete";
+        case 108002: outCol = COL_SMG; return "Crowbar";
+        case 108003: outCol = COL_SMG; return "Sickle";
+        case 108004: outCol = COL_SMG; return "Pan";
+        // Attachments & Scopes
+        case 201001: outCol = COL_SCOPE; return "Choke";
+        case 201002: outCol = COL_SCOPE; return "Comp (SMG)";
+        case 201003: outCol = COL_SCOPE; return "Comp (SR)";
+        case 201004: outCol = COL_SCOPE; return "Flash Hider (SMG)";
+        case 201005: outCol = COL_SCOPE; return "Flash Hider (SR)";
+        case 201006: outCol = COL_SCOPE; return "Supp (SMG)";
+        case 201007: outCol = COL_SCOPE; return "Supp (SR)";
+        case 201009: outCol = COL_SCOPE; return "Comp (AR)";
+        case 201010: outCol = COL_SCOPE; return "Flash Hider (AR)";
+        case 201011: outCol = COL_SCOPE; return "Supp (AR)";
+        case 201012: outCol = COL_SCOPE; return "Duckbill";
+        case 202001: outCol = COL_SCOPE; return "Angled Grip";
+        case 202002: outCol = COL_SCOPE; return "Vertical Grip";
+        case 202004: outCol = COL_SCOPE; return "Light Grip";
+        case 202005: outCol = COL_SCOPE; return "Half Grip";
+        case 202006: outCol = COL_SCOPE; return "Thumb Grip";
+        case 202007: outCol = COL_SCOPE; return "Laser Sight";
+        case 203001: outCol = COL_SCOPE; return "Red Dot";
+        case 203002: outCol = COL_SCOPE; return "Holo Sight";
+        case 203003: outCol = COL_SCOPE; return "2x Scope";
+        case 203004: outCol = COL_SCOPE; return "4x Scope";
+        case 203005: outCol = COL_SCOPE; return "8x Scope";
+        case 203014: outCol = COL_SCOPE; return "3x Scope";
+        case 203015: outCol = COL_SCOPE; return "6x Scope";
+        case 203018: outCol = COL_SCOPE; return "Canted Sight";
+        case 204014: outCol = COL_SCOPE; return "Bullet Loops";
+        case 205001: outCol = COL_SCOPE; return "Stock (UZI)";
+        case 205002: outCol = COL_SCOPE; return "Tac Stock";
+        case 205003: outCol = COL_SCOPE; return "Cheek Pad";
+        case 205004: outCol = COL_SCOPE; return "Quiver";
+        case 204004: outCol = COL_SCOPE; return "Ext Mag (SMG)";
+        case 204005: outCol = COL_SCOPE; return "QD Mag (SMG)";
+        case 204006: outCol = COL_SCOPE; return "Ext QD (SMG)";
+        case 204007: outCol = COL_SCOPE; return "Ext Mag (SR)";
+        case 204008: outCol = COL_SCOPE; return "QD Mag (SR)";
+        case 204009: outCol = COL_SCOPE; return "Ext QD (SR)";
+        case 204011: outCol = COL_SCOPE; return "Ext Mag (AR)";
+        case 204012: outCol = COL_SCOPE; return "QD Mag (AR)";
+        case 204013: outCol = COL_SCOPE; return "Ext QD (AR)";
+        // Ammo
+        case 301001: outCol = COL_AMMO; return "9mm";
+        case 302001: outCol = COL_AMMO; return "7.62mm";
+        case 303001: outCol = COL_AMMO; return "5.56mm";
+        case 304001: outCol = COL_AMMO; return "12 Gauge";
+        case 305001: outCol = COL_AMMO; return ".45 ACP";
+        case 306001: outCol = COL_SNIPER; return ".300 Magnum";
+        case 307001: outCol = COL_AMMO; return "Bolt";
+        // Gear
+        case 501001: outCol = COL_ARMOR; return "Bag Lv.1";
+        case 501002: outCol = COL_ARMOR; return "Bag Lv.2";
+        case 501006: outCol = COL_SNIPER; return "Bag Lv.3";
+        case 502001: outCol = COL_ARMOR; return "Helmet Lv.1";
+        case 502002: outCol = COL_ARMOR; return "Helmet Lv.2";
+        case 502003: outCol = COL_SNIPER; return "Helmet Lv.3";
+        case 503001: outCol = COL_ARMOR; return "Vest Lv.1";
+        case 503002: outCol = COL_ARMOR; return "Vest Lv.2";
+        case 503003: outCol = COL_SNIPER; return "Vest Lv.3";
+        // Meds
+        case 601001: outCol = COL_MED; return "Energy Drink";
+        case 601002: outCol = COL_MED; return "Adrenaline";
+        case 601003: outCol = COL_MED; return "Painkiller";
+        case 601004: outCol = COL_MED; return "Bandage";
+        case 601005: outCol = COL_MED; return "First Aid";
+        case 601006: outCol = COL_MED; return "Med Kit";
+        default: outCol = COL_AMMO; return nullptr;
+    }
 }
 
 

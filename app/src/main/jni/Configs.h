@@ -23,6 +23,7 @@ void SaveConfig()
     ini.SetBoolValue("ESP", "Text Border", TextBorder);
     ini.SetBoolValue("ESP", "Show redzone", RedzoneESP);
     ini.SetBoolValue("ESP", "Show deadbox", CrateBoxESP);
+    ini.SetBoolValue("ESP", "Show deadbox items", CrateItemsESP);
     ini.SetBoolValue("ESP", "Show safezone", SafezoneESP);
     ini.SetBoolValue("ESP", "Show items", ItemsESP);
     ini.SetBoolValue("ESP", "Show vehicle", VehicleESP);
@@ -248,6 +249,7 @@ void LoadConfig()
     TextBorder = ini.GetBoolValue("ESP", "Text Border", true);
     WeaponLine = ini.GetBoolValue("ESP", "Show Nearest Weapon(AR)", false);
     CrateBoxESP = ini.GetBoolValue("ESP", "Show deadbox", false);
+    CrateItemsESP = ini.GetBoolValue("ESP", "Show deadbox items", false);
     SafezoneESP = ini.GetBoolValue("ESP", "Show safezone", false);
     RedzoneESP = ini.GetBoolValue("ESP", "Show redzone", false);
     ItemsESP = ini.GetBoolValue("ESP", "Show items", false);
@@ -462,6 +464,7 @@ void UnloadConfig()
     Alert360 = true;
     GameInfo = false;
     CrateBoxESP = false;
+    CrateItemsESP = false;
     RedzoneESP = false;
     VehicleESP = false;
     GrenadeWarningESP = false;

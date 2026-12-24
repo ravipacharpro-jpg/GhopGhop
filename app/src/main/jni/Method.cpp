@@ -29,6 +29,7 @@ bool WinMessageBox = true;
 bool RedzoneESP = false;
 bool SafezoneESP = false;
 bool CrateBoxESP = false;
+bool CrateItemsESP = false;
 bool ItemsESP = false;
 bool VehicleESP = false;
 bool WeaponLine = false;
