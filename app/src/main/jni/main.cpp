@@ -739,6 +739,50 @@ void ProcessEventModule(AHUD *HUD, int ScreenWidth, int ScreenHeight)
 
 #include "DrawESP.hpp"
 
+// Modern Slate-Glass toggle switch with optional SAFE (1) / RISK (2) badge
+static bool GhopToggle(const char *label, bool *v, int safetyLevel = 0)
+{
+    ImGui::PushID(label);
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    float h = 18.0f;
+    float w = 34.0f;
+    float r = h * 0.5f;
+
+    bool clicked = ImGui::InvisibleButton("##sw", ImVec2(w, h));
+    if (clicked)
+        *v = !*v;
+
+    ImU32 bgCol = *v ? IM_COL32(0, 229, 255, 255) : IM_COL32(37, 48, 66, 255);
+    ImU32 borderCol = *v ? IM_COL32(56, 238, 255, 255) : IM_COL32(54, 70, 96, 255);
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), bgCol, r);
+    dl->AddRect(p, ImVec2(p.x + w, p.y + h), borderCol, r, 0, 1.0f);
+
+    float kx = *v ? (p.x + w - r) : (p.x + r);
+    dl->AddCircleFilled(ImVec2(kx, p.y + r), r - 2.5f, *v ? IM_COL32(255, 255, 255, 255) : IM_COL32(150, 165, 188, 255));
+
+    ImGui::SameLine(0.0f, 8.0f);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label);
+
+    if (safetyLevel != 0)
+    {
+        float availMaxX = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+        ImU32 dotCol = (safetyLevel == 1) ? IM_COL32(25, 216, 117, 255) : IM_COL32(255, 46, 84, 255);
+        ImU32 txtU32 = (safetyLevel == 1) ? IM_COL32(25, 216, 117, 255) : IM_COL32(255, 62, 98, 255);
+        const char *tag = (safetyLevel == 1) ? "SAFE" : "RISK";
+        float tagW = ImGui::CalcTextSize(tag).x + 14.0f;
+        float tagX = availMaxX - tagW - 2.0f;
+        if (tagX > ImGui::GetItemRectMax().x + 4.0f)
+        {
+            dl->AddCircleFilled(ImVec2(tagX + 4.0f, p.y + r), 3.2f, dotCol);
+            dl->AddText(ImVec2(tagX + 11.0f, p.y + 1.0f), txtU32, tag);
+        }
+    }
+
+    ImGui::PopID();
+    return clicked;
+}
 
 EGLBoolean (*orig_eglSwapBuffers)(EGLDisplay dpy, EGLSurface surface);
 EGLBoolean _eglSwapBuffers(EGLDisplay dpy, EGLSurface surface)
@@ -760,52 +804,60 @@ EGLBoolean _eglSwapBuffers(EGLDisplay dpy, EGLSurface surface)
         ImGui::CreateContext();
         ImGuiStyle &style = ImGui::GetStyle();
 
-        style.ScrollbarSize = 10;
-        style.ScrollbarRounding = 0.0f;
+        style.ScrollbarSize = 8.0f;
+        style.ScrollbarRounding = 6.0f;
         style.ScaleAllSizes(1.0f);
-        style.WindowPadding = ImVec2(8, 8);
-        style.WindowRounding = 3.5f;
-        style.FramePadding = ImVec2(3, 2);
+        style.WindowPadding = ImVec2(12, 12);
+        style.WindowRounding = 12.0f;
+        style.WindowBorderSize = 1.0f;
+        style.FramePadding = ImVec2(8, 5);
+        style.ItemSpacing = ImVec2(8, 7);
         style.DisplayWindowPadding = ImVec2(22, 22);
         style.DisplaySafeAreaPadding = ImVec2(4, 4);
         style.AntiAliasedLines = true;
-        style.WindowTitleAlign = ImVec2(0.5, 0.5);
-        style.ButtonTextAlign = ImVec2(0.5, 0.5);
-        style.ChildBorderSize = 0.600f;
-        style.ChildRounding = 5.0f;
-        style.FrameRounding = 5.0f;
+        style.WindowTitleAlign = ImVec2(0.5f, 0.5f);
+        style.ButtonTextAlign = ImVec2(0.5f, 0.5f);
+        style.ChildBorderSize = 1.0f;
+        style.ChildRounding = 10.0f;
+        style.FrameRounding = 6.0f;
+        style.GrabRounding = 6.0f;
+        style.GrabMinSize = 14.0f;
+        style.PopupRounding = 8.0f;
 
-        style.Colors[ImGuiCol_WindowBg] = ImVec4(0.2f, 0.2f, 0.2f, 0.85f); // menü arka plan color
-        style.Colors[ImGuiCol_ChildBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.70f);  // child icindeki alan color
+        // 2027 Slate-Glass + Crimson/Cyan Theme
+        style.Colors[ImGuiCol_WindowBg] = ImVec4(0.043f, 0.055f, 0.078f, 0.92f);
+        style.Colors[ImGuiCol_ChildBg] = ImVec4(0.075f, 0.098f, 0.141f, 0.92f);
+        style.Colors[ImGuiCol_PopupBg] = ImVec4(0.065f, 0.085f, 0.125f, 0.96f);
+        style.Colors[ImGuiCol_Border] = ImVec4(0.149f, 0.196f, 0.282f, 0.90f);
+        style.Colors[ImGuiCol_Separator] = ImVec4(0.137f, 0.184f, 0.267f, 0.85f);
 
-        style.Colors[ImGuiCol_TitleBg] = ImVec4(0.15f, 0.15f, 0.17f, 1.00f); // menu üst no actif color
-        style.Colors[ImGuiCol_TitleBgActive] = ImVec4(0.15f, 0.15f, 0.17f, 1.00f);
-        // menü üst kisim color
+        style.Colors[ImGuiCol_TitleBg] = ImVec4(0.055f, 0.070f, 0.102f, 1.00f);
+        style.Colors[ImGuiCol_TitleBgActive] = ImVec4(0.055f, 0.070f, 0.102f, 1.00f);
 
-        style.Colors[ImGuiCol_Text] = ImVec4(0.92f, 0.92f, 0.94f, 1.00f);
-        style.Colors[ImGuiCol_TextDisabled] = ImVec4(0.50f, 0.50f, 0.52f, 1.00f);
+        style.Colors[ImGuiCol_Text] = ImVec4(0.929f, 0.949f, 0.969f, 1.00f);
+        style.Colors[ImGuiCol_TextDisabled] = ImVec4(0.424f, 0.478f, 0.576f, 1.00f);
 
-        style.Colors[ImGuiCol_CheckMark] = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
-        style.Colors[ImGuiCol_SliderGrab] = ImVec4(1.00f, 1.00f, 1.00f, 0.50f);
-        style.Colors[ImGuiCol_SliderGrabActive] = ImVec4(1.00f, 1.00f, 1.00f, 0.50f);
+        style.Colors[ImGuiCol_CheckMark] = ImVec4(0.000f, 0.898f, 1.000f, 1.00f);
+        style.Colors[ImGuiCol_SliderGrab] = ImVec4(0.000f, 0.898f, 1.000f, 0.90f);
+        style.Colors[ImGuiCol_SliderGrabActive] = ImVec4(0.220f, 0.933f, 1.000f, 1.00f);
 
-        style.Colors[ImGuiCol_Button] = ImVec4(0.15f, 0.15f, 0.17f, 1.00f);
-        style.Colors[ImGuiCol_ButtonHovered] = ImVec4(1.00f, 0.00f, 0.00f, 1.00f);
-        style.Colors[ImGuiCol_ButtonActive] = ImVec4(1.00f, 0.00f, 0.00f, 1.00f);
+        style.Colors[ImGuiCol_Button] = ImVec4(0.094f, 0.129f, 0.188f, 1.00f);
+        style.Colors[ImGuiCol_ButtonHovered] = ImVec4(0.137f, 0.188f, 0.275f, 1.00f);
+        style.Colors[ImGuiCol_ButtonActive] = ImVec4(1.000f, 0.180f, 0.329f, 1.00f);
 
-        style.Colors[ImGuiCol_Header] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
-        style.Colors[ImGuiCol_HeaderHovered] = ImVec4(0.15f, 0.15f, 0.18f, 0.70f);
-        style.Colors[ImGuiCol_HeaderActive] = ImVec4(0.10f, 0.10f, 0.10f, 0.70f);
+        style.Colors[ImGuiCol_Header] = ImVec4(0.106f, 0.149f, 0.220f, 0.95f);
+        style.Colors[ImGuiCol_HeaderHovered] = ImVec4(0.141f, 0.200f, 0.294f, 1.00f);
+        style.Colors[ImGuiCol_HeaderActive] = ImVec4(0.180f, 0.250f, 0.360f, 1.00f);
 
-        style.Colors[ImGuiCol_FrameBg] = ImVec4(0.15f, 0.15f, 0.17f, 1.00f);
-        style.Colors[ImGuiCol_FrameBgHovered] = ImVec4(0.36f, 0.36f, 0.36f, 1.00f);
-        style.Colors[ImGuiCol_FrameBgActive] = ImVec4(0.30f, 0.30f, 0.34f, 1.00f);
+        style.Colors[ImGuiCol_FrameBg] = ImVec4(0.098f, 0.133f, 0.192f, 1.00f);
+        style.Colors[ImGuiCol_FrameBgHovered] = ImVec4(0.133f, 0.180f, 0.259f, 1.00f);
+        style.Colors[ImGuiCol_FrameBgActive] = ImVec4(0.157f, 0.216f, 0.306f, 1.00f);
 
-        style.Colors[ImGuiCol_Tab] = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
-        style.Colors[ImGuiCol_TabHovered] = ImVec4(0.80f, 0.00f, 0.00f, 1.00f);
-        style.Colors[ImGuiCol_TabActive] = ImVec4(1.00f, 0.00f, 0.00f, 1.00f);
-        style.Colors[ImGuiCol_TabUnfocused] = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
-        style.Colors[ImGuiCol_TabUnfocusedActive] = ImVec4(1.00f, 0.00f, 0.00f, 1.00f);
+        style.Colors[ImGuiCol_Tab] = ImVec4(0.086f, 0.118f, 0.173f, 0.85f);
+        style.Colors[ImGuiCol_TabHovered] = ImVec4(0.850f, 0.145f, 0.275f, 0.85f);
+        style.Colors[ImGuiCol_TabActive] = ImVec4(1.000f, 0.180f, 0.329f, 0.95f);
+        style.Colors[ImGuiCol_TabUnfocused] = ImVec4(0.086f, 0.118f, 0.173f, 0.70f);
+        style.Colors[ImGuiCol_TabUnfocusedActive] = ImVec4(1.000f, 0.180f, 0.329f, 0.85f);
 
         ImGui_ImplAndroid_Init();
         ImGuiIO &io = ImGui::GetIO();
@@ -931,151 +983,133 @@ if (ImGui::Button(OBFUSCATE("Login"), {206.f, 31.f}))
             ShowMenu = false;
         }
 
-        // FramePadding'i değiştirme
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(5, 5));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6, 5));
         static auto Flags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar;
 
-        ImGuiStyle &style = ImGui::GetStyle();
-        style.WindowRounding = 5.0f;
-        ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f);
-        ImGui::SetNextWindowSize({169, 50});
-        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 1.0f));
+        ImGui::SetNextWindowSize({176, 48});
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.043f, 0.055f, 0.078f, 0.92f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12.0f);
 
         if (ImGui::Begin(OBFUSCATE("##OpenButton"), 0, Flags | ImGuiWindowFlags_NoTitleBar))
         {
+            ImGui::SetCursorPos(ImVec2(8, 7));
+            ImVec4 pillActive = ImVec4(1.000f, 0.180f, 0.329f, 1.00f);
+            ImVec4 pillIdle = ImVec4(0.098f, 0.133f, 0.192f, 1.00f);
 
-            ImGui::SetCursorPos(ImVec2(8, 8));
-            static ImVec4 active = to_vec4(0, 0, 0, 180);
-            static ImVec4 inactive = to_vec4(0, 0, 0, 180);
-
-            ImGui::PushStyleColor(ImGuiCol_Button, ShowMenu ? active : inactive);
-            if (ImGui::Button(OBFUSCATE(ICON_FA_PLAY), ImVec2(37, 33)))
-
+            ImGui::PushStyleColor(ImGuiCol_Button, ShowMenu ? pillActive : pillIdle);
+            if (ImGui::Button(OBFUSCATE(ICON_FA_PLAY), ImVec2(36, 32)))
                 ShowMenu = !ShowMenu;
 
-            ImGui::SameLine();
-            ImGui::Text(OBFUSCATE(" Ghop"));
+            ImGui::SameLine(0.0f, 8.0f);
+            ImGui::TextUnformatted(OBFUSCATE("Ghop"));
             ImGui::SameLine(0.0f, 0.0f);
-            ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), (OBFUSCATE("Ghop")));
+            ImGui::TextColored(ImVec4(1.000f, 0.180f, 0.329f, 1.0f), OBFUSCATE("Ghop"));
             ImGui::PopStyleColor();
         }
+        ImGui::End();
+        ImGui::PopStyleVar(2);
         ImGui::PopStyleColor();
-        ImGui::PopStyleVar();
 
         if (ShowMenu)
         {
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(3, 2));
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(7, 4));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12.0f);
 
-            static auto Flags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoTitleBar;
+            static auto MenuFlags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoTitleBar;
 
-            ImGuiStyle &style = ImGui::GetStyle();
+            static ImVec4 active = ImVec4(1.000f, 0.180f, 0.329f, 1.00f);
+            static ImVec4 inactive = ImVec4(0.075f, 0.098f, 0.141f, 0.65f);
+            ImVec4 slateCardBg = ImVec4(0.075f, 0.098f, 0.141f, 0.92f);
 
-            style.WindowRounding = 5.0f;
+            ImGui::SetNextWindowSize({860, 620});
+            ImGui::SetNextWindowPos(ImVec2(glWidth * 0.5f - 430.0f, glHeight * 0.5f - 310.0f), ImGuiCond_Once);
 
-            static ImVec4 active = to_vec4(255, 0, 0, 255);
-            static ImVec4 inactive = to_vec4(0, 0, 0, 0);
-
-            ImGui::SetNextWindowSize({855, 640});
-            ImGui::SetNextWindowPos(ImVec2(glWidth / 2 * 0.5, glHeight / 2 * 0.5 - 150), ImGuiCond_Once);
-
-            if (ImGui::Begin(OBFUSCATE("#####GhopGhopBegin"), &opened, Flags), (io.Framerate), ImGui::GetFrameCount())
+            if (ImGui::Begin(OBFUSCATE("#####GhopGhopBegin"), &opened, MenuFlags))
             {
-
                 if (CheckAccess && CheckAccess2 == 1)
                 {
-
                     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
                     ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.0f);
-                    ImGui::BeginChild(OBFUSCATE("###AllLeft"), ImVec2(170, 0), true);
+                    ImGui::BeginChild(OBFUSCATE("###AllLeft"), ImVec2(162, 0), false);
                     {
-
-                        // Title section - solid black
-                        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.70f));
-                        ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.5f);
-                        ImGui::BeginChild(OBFUSCATE("###Title"), ImVec2(150, 47), true);
+                        // Top Crimson Brand Badge
+                        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(1.000f, 0.180f, 0.329f, 0.95f));
+                        ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.0f);
+                        ImGui::BeginChild(OBFUSCATE("###Title"), ImVec2(158, 46), true);
                         {
-                            ImGui::Spacing();
-                            ImGui::Text(OBFUSCATE("   Ghop"));
-                            ImGui::SameLine(0.0f, 0.0f);
-                            ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), (OBFUSCATE("Ghop")));
+                            ImGui::SetCursorPos(ImVec2(14, 13));
+                            ImGui::TextColored(ImVec4(1.0f, 1.0f, 1.0f, 1.0f), OBFUSCATE(ICON_FA_SKULL "  GhopGhop 4.7"));
+                        }
+                        ImGui::EndChild();
+                        ImGui::PopStyleColor();
+                        ImGui::PopStyleVar();
+
+                        ImGui::Spacing();
+
+                        ImGui::PushStyleColor(ImGuiCol_ChildBg, slateCardBg);
+                        ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
+                        ImGui::BeginChild(OBFUSCATE("###Buttons"), ImVec2(158, 368), true);
+                        {
+                            ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.08f, 0.5f));
+                            ImGui::PushStyleColor(ImGuiCol_Button, tab == 0 ? active : inactive);
+                            if (ImGui::Button(OBFUSCATE(ICON_FA_NEWSPAPER "  Main"), ImVec2(138, 36)))
+                                tab = 0;
+
+                            ImGui::PushStyleColor(ImGuiCol_Button, tab == 1 ? active : inactive);
+                            if (ImGui::Button(OBFUSCATE(ICON_FA_EYE "  Visuals"), ImVec2(138, 36)))
+                                tab = 1;
+
+                            ImGui::PushStyleColor(ImGuiCol_Button, tab == 2 ? active : inactive);
+                            if (ImGui::Button(OBFUSCATE(ICON_FA_CROSSHAIRS "  Aimbot"), ImVec2(138, 36)))
+                                tab = 2;
+
+                            ImGui::PushStyleColor(ImGuiCol_Button, tab == 3 ? active : inactive);
+                            if (ImGui::Button(OBFUSCATE(ICON_FA_SKULL "  Memory"), ImVec2(138, 36)))
+                                tab = 3;
+
+                            ImGui::PushStyleColor(ImGuiCol_Button, tab == 4 ? active : inactive);
+                            if (ImGui::Button(OBFUSCATE(ICON_FA_COG "  Settings"), ImVec2(138, 36)))
+                                tab = 4;
+
+                            ImGui::PushStyleColor(ImGuiCol_Button, tab == 5 ? active : inactive);
+                            if (ImGui::Button(OBFUSCATE(ICON_FA_FILE_CODE "  Configs"), ImVec2(138, 36)))
+                                tab = 5;
+
+                            ImGui::PushStyleColor(ImGuiCol_Button, tab == 6 ? active : inactive);
+                            if (ImGui::Button(OBFUSCATE(ICON_FA_BUG "  Debug"), ImVec2(138, 36)))
+                                tab = 6;
+
+                            ImGui::PopStyleColor(7);
+                            ImGui::PopStyleVar();
                         }
                         ImGui::EndChild();
 
                         ImGui::Spacing();
 
-                        ImGui::BeginChild(OBFUSCATE("###Buttons"), ImVec2(150, 445), true);
+                        ImGui::BeginChild(OBFUSCATE("###KeyInfo"), ImVec2(158, 0), true);
                         {
-                          ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f)); // Sola dayalı, dikeyde ortalanmış
-                            // Main button
-                            ImGui::PushStyleColor(ImGuiCol_Button, tab == 0 ? active : inactive);
-                            if (ImGui::Button(OBFUSCATE(ICON_FA_NEWSPAPER " Main "), ImVec2(128, 35)))
-                                tab = 0;
+                            bool inMatch = (!isObjectInvalid(g_PlayerCharacter) && !isObjectInvalid(g_PlayerController));
+                            ImDrawList *kdl = ImGui::GetWindowDrawList();
+                            ImVec2 kp = ImGui::GetCursorScreenPos();
+                            kdl->AddCircleFilled(ImVec2(kp.x + 6.0f, kp.y + 9.0f), 4.0f,
+                                inMatch ? IM_COL32(25, 216, 117, 255) : IM_COL32(0, 229, 255, 255));
+                            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 14.0f);
+                            ImGui::TextUnformatted(OBFUSCATE("BGMI 4.7"));
+                            ImGui::TextColored(ImVec4(0.424f, 0.478f, 0.576f, 1.0f),
+                                inMatch ? OBFUSCATE("ARM64 | In Match") : OBFUSCATE("ARM64 | Connected"));
 
-                            // Player button
-                            ImGui::PushStyleColor(ImGuiCol_Button, tab == 1 ? active : inactive);
-                            if (ImGui::Button(OBFUSCATE(ICON_FA_EYE " Visuals "), ImVec2(128, 35)))
-                                tab = 1;
-
-                            // Aimbot button
-                            ImGui::PushStyleColor(ImGuiCol_Button, tab == 2 ? active : inactive);
-                            if (ImGui::Button(OBFUSCATE(ICON_FA_CROSSHAIRS " Aimbot "), ImVec2(128, 35)))
-                                tab = 2;
-
-                            // Memory button
-                            ImGui::PushStyleColor(ImGuiCol_Button, tab == 3 ? active : inactive);
-                            if (ImGui::Button(OBFUSCATE(ICON_FA_SKULL " Memory "), ImVec2(128, 35)))
-                                tab = 3;
-
-                            // Settings button
-                            ImGui::PushStyleColor(ImGuiCol_Button, tab == 4 ? active : inactive);
-                            if (ImGui::Button(OBFUSCATE(ICON_FA_COG " Settings "), ImVec2(128, 35)))
-                                tab = 4;
-
-                            // Configs  button
-                            ImGui::PushStyleColor(ImGuiCol_Button, tab == 5 ? active : inactive);
-                            if (ImGui::Button(OBFUSCATE(ICON_FA_FILE_CODE " Configs "), ImVec2(128, 35)))
-                                tab = 5;
-                                
-                                // Debug  button
-                            ImGui::PushStyleColor(ImGuiCol_Button, tab == 6 ? active : inactive);
-                            if (ImGui::Button(OBFUSCATE(ICON_FA_BUG " Debug "), ImVec2(128, 35)))
-                                tab = 6;
-
-                            ImGui::PopStyleColor(7);
-                            ImGui::PopStyleVar();
-
-                        }
-
-                        ImGui::EndChild();
-
-                        ImGui::BeginChild(OBFUSCATE("###KeyInfo"), ImVec2(150, 119), true);
-                        {
-                            static ImVec4 active = ImVec4(1.0f, 0.0f, 0.0f, 1.0f);
-                            static ImVec4 inactive = ImVec4(0.1f, 0.1f, 0.1f, 1.0f);
-
-                            ImGui::Text(OBFUSCATE("Key: Level 4 | F"));
-                            ImGui::Text(OBFUSCATE("Expires In:"));
-                            ImGui::Text(OBFUSCATE("0 D 0 H 0 M")); // Updated to match image
-
-                            // Telegram button
-                            ImGui::PushStyleColor(ImGuiCol_Button, ColorActive ? active : inactive);
-                            if (ImGui::Button(OBFUSCATE("Telegram"), ImVec2(70, 30)) && ColorActive)
-                            {
-                                // Action when active
+                            ImGui::Spacing();
+                            ImVec4 linkBtn = ImVec4(0.098f, 0.133f, 0.192f, 1.0f);
+                            ImGui::PushStyleColor(ImGuiCol_Button, ColorActive ? active : linkBtn);
+                            if (ImGui::Button(OBFUSCATE("Telegram"), ImVec2(72, 26)) && ColorActive)
                                 OpenURL((OBFUSCATE("https://t.me/VoidCommunty")));
-                            }
-                            ImGui::SameLine();
-                            // Admin button
-                            ImGui::PushStyleColor(ImGuiCol_Button, ColorActive ? active : inactive);
-                            if (ImGui::Button(OBFUSCATE("Admin"), ImVec2(55, 30)) && ColorActive)
-                            {
-                                // Action when active
+                            ImGui::SameLine(0.0f, 4.0f);
+                            ImGui::PushStyleColor(ImGuiCol_Button, ColorActive ? active : linkBtn);
+                            if (ImGui::Button(OBFUSCATE("Admin"), ImVec2(60, 26)) && ColorActive)
                                 OpenURL((OBFUSCATE("https://t.me/ByHAXBEY")));
-                            }
                             ImGui::PopStyleColor(2);
                         }
                         ImGui::EndChild();
-
                         ImGui::PopStyleColor();
                         ImGui::PopStyleVar();
                     }
@@ -1083,65 +1117,52 @@ if (ImGui::Button(OBFUSCATE("Login"), {206.f, 31.f}))
                     ImGui::PopStyleColor();
                     ImGui::PopStyleVar();
 
-                    // ImGui::SameLine();
+                    ImGui::SetCursorPos({180, 12});
 
-                    ImGui::SetCursorPos({168, 8});
-
-                    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.70f));
-                    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 0.5f);
+                    ImGui::PushStyleColor(ImGuiCol_ChildBg, slateCardBg);
+                    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
 
                     if (tab == 0)
                     {
-
-                        ImGui::BeginChild(OBFUSCATE("###MainButtons"), ImVec2(0, 47), true);
+                        ImGui::BeginChild(OBFUSCATE("###MainButtons"), ImVec2(668, 46), true);
                         {
-                            static ImVec4 active = ImVec4(1.0f, 0.0f, 0.0f, 1.0f);
-                            static ImVec4 inactive = ImVec4(0.2f, 0.2f, 0.2f, 1.0f);
-                            ImGui::SetCursorPos({150, 7});
+                            ImGui::SetCursorPos({14, 7});
                             ImGui::PushStyleColor(ImGuiCol_Button, Maintab == 0 ? active : inactive);
-                            if (ImGui::Button(OBFUSCATE("News"), ImVec2(180, 32)))
+                            if (ImGui::Button(OBFUSCATE("News & Status"), ImVec2(170, 32)))
                                 Maintab = 0;
                             ImGui::SameLine();
                             ImGui::PushStyleColor(ImGuiCol_Button, Maintab == 1 ? active : inactive);
-                            if (ImGui::Button(OBFUSCATE("About"), ImVec2(180, 32)))
+                            if (ImGui::Button(OBFUSCATE("Build Info"), ImVec2(170, 32)))
                                 Maintab = 1;
                         }
                         ImGui::EndChild();
                         ImGui::PopStyleColor(2);
 
-                        ImGui::SetCursorPos({168, 63});
+                        ImGui::SetCursorPos({180, 66});
 
-                        ImGui::BeginChild(OBFUSCATE("###Main"), ImVec2(0, 0), true);
+                        ImGui::BeginChild(OBFUSCATE("###Main"), ImVec2(668, 542), true);
                         {
                             if (Maintab == 0)
                             {
-                                ImGui::TextColored(ImVec4(255, 255, 0, 1.00f), (OBFUSCATE("Change Logs")));
-                                ImGui::TextColored(ImVec4(255, 255, 255, 1.00f), (OBFUSCATE("  -  Support BGMI 4.7.0 (64-bit)")));
-                                ImGui::TextColored(ImVec4(255, 255, 255, 1.00f), (OBFUSCATE("  -  Added PC Support")));
-                                ImGui::TextColored(ImVec4(255, 255, 255, 1.00f), (OBFUSCATE("  -  Update Bypass")));
-                                ImGui::TextColored(ImVec4(255, 255, 255, 1.00f), (OBFUSCATE("  -  Update Memory functions")));
-                                ImGui::TextColored(ImVec4(255, 255, 255, 1.00f), (OBFUSCATE("  -  Update Menu UI")));
-                                ImGui::TextColored(ImVec4(255, 255, 255, 1.00f), (OBFUSCATE("  -  Fixed All Bugs")));
-                                ImGui::Spacing();
-                                ImGui::Spacing();
+                                ImGui::TextColored(ImVec4(0.000f, 0.898f, 1.000f, 1.0f), OBFUSCATE("Change Logs"));
+                                ImGui::Separator();
+                                ImGui::TextUnformatted(OBFUSCATE("  - Support BGMI 4.7.0 (64-bit ARM64)"));
+                                ImGui::TextUnformatted(OBFUSCATE("  - Slate-Glass 2027 UI & Safe/Risk Badges"));
+                                ImGui::TextUnformatted(OBFUSCATE("  - Verified BanFix & Live Debug Tab"));
+                                ImGui::TextUnformatted(OBFUSCATE("  - Fixed Memory Features (Fast Run, Fly/Fast Car, iPad View, Crosshair)"));
+                                ImGui::TextUnformatted(OBFUSCATE("  - Fixed SafeZone & Nearest AR ESP"));
                                 ImGui::Spacing();
                                 ImGui::Separator();
-                                ImGui::TextColored(ImVec4(255, 255, 0, 1.00f), (OBFUSCATE("note: If you experience any crashes or freezes, \n contact the admin.")));
+                                ImGui::TextColored(ImVec4(1.000f, 0.780f, 0.220f, 1.0f), OBFUSCATE("Note: Avoid high-risk features on main accounts. Check Debug tab for hook status."));
                             }
 
                             if (Maintab == 1)
                             {
-                                ImGui::Text(OBFUSCATE("- Game Version"));
-                                ImGui::SameLine();
-                                ImGui::Text(OBFUSCATE(" BGMI v4.7.0"));
-
-                                ImGui::Text(OBFUSCATE("- Emulator"));
-                                ImGui::SameLine();
-                                ImGui::Text(OBFUSCATE("         Gameloop"));
-
-                                ImGui::Text(OBFUSCATE("- Hack Version"));
-                                ImGui::SameLine();
-                                ImGui::Text(OBFUSCATE("   v1.0.0"));
+                                ImGui::TextColored(ImVec4(0.000f, 0.898f, 1.000f, 1.0f), OBFUSCATE("Target & Build"));
+                                ImGui::Separator();
+                                ImGui::Text(OBFUSCATE("  - Game Version:   BGMI v4.7.0"));
+                                ImGui::Text(OBFUSCATE("  - Architecture:   Android ARM64-v8a"));
+                                ImGui::Text(OBFUSCATE("  - Menu Theme:     Slate-Glass v2.0 (Crimson / Cyan)"));
                             }
 
                             ImGui::EndChild();
@@ -1150,59 +1171,57 @@ if (ImGui::Button(OBFUSCATE("Login"), {206.f, 31.f}))
 
 if (tab == 1)
 {
-    ImGui::BeginChild(OBFUSCATE("###EspButtons"), ImVec2(0, 47), true);
+    ImGui::BeginChild(OBFUSCATE("###EspButtons"), ImVec2(668, 46), true);
     {
-        static ImVec4 active = ImVec4(1.0f, 0.0f, 0.0f, 1.0f);
-        static ImVec4 inactive = ImVec4(0.2f, 0.2f, 0.2f, 1.0f);
-        ImGui::SetCursorPos({64, 7});
+        ImGui::SetCursorPos({14, 7});
         ImGui::PushStyleColor(ImGuiCol_Button, ESPtab == 0 ? active : inactive);
-        if (ImGui::Button(OBFUSCATE("ESP"), ImVec2(180, 32)))
+        if (ImGui::Button(OBFUSCATE("ESP"), ImVec2(150, 32)))
             ESPtab = 0;
         ImGui::SameLine();
         ImGui::PushStyleColor(ImGuiCol_Button, ESPtab == 1 ? active : inactive);
-        if (ImGui::Button(OBFUSCATE("Items"), ImVec2(180, 32)))
+        if (ImGui::Button(OBFUSCATE("Items"), ImVec2(150, 32)))
             ESPtab = 1;
         ImGui::SameLine();
         ImGui::PushStyleColor(ImGuiCol_Button, ESPtab == 2 ? active : inactive);
-        if (ImGui::Button(OBFUSCATE("Vehicles"), ImVec2(180, 32)))
+        if (ImGui::Button(OBFUSCATE("Vehicles"), ImVec2(150, 32)))
             ESPtab = 2;
     }
     ImGui::EndChild();
     ImGui::PopStyleColor(3);
 
-    ImGui::SetCursorPos({168, 63});
+    ImGui::SetCursorPos({180, 66});
 
-    ImGui::BeginChild(OBFUSCATE("###AllEsp"), ImVec2(679, 568), true);
+    ImGui::BeginChild(OBFUSCATE("###AllEsp"), ImVec2(668, 542), true);
     {
         if (ESPtab == 0)
         {
-            ImGui::BeginChild(OBFUSCATE("###Esp"), ImVec2(200, 551), true);
+            ImGui::BeginChild(OBFUSCATE("###Esp"), ImVec2(226, 518), true);
             {
-                ImGui::Checkbox(OBFUSCATE("Draw enemy line"), &PlayerLine);
-                ImGui::Checkbox(OBFUSCATE("Show enemy name"), &PlayerName);
-                ImGui::Checkbox(OBFUSCATE("Show enemy skeleton"), &PlayerSkeleton);
-                ImGui::Checkbox(OBFUSCATE("Show enemy health"), &PlayerHealth);
-                ImGui::Checkbox(OBFUSCATE("Show enemy distance"), &PlayerDistance);
-                ImGui::Checkbox(OBFUSCATE("Show enemy weapon"), &EnemyWeapon);
-                ImGui::Checkbox(OBFUSCATE("Show enemy team"), &PlayerTeamID); 
-                ImGui::Checkbox(OBFUSCATE("Show enemy id"), &PlayerID); 
-                ImGui::Checkbox(OBFUSCATE("Draw enemy box"), &PlayerBox);
-                ImGui::Checkbox(OBFUSCATE("Show enemy aiming"), &EnemyAiming);
-                ImGui::Checkbox(OBFUSCATE("Draw enemy warning"), &EnemyisAimingAtYou);
-                ImGui::Checkbox(OBFUSCATE("Draw enemy alert"), &Alert360);
-                ImGui::Checkbox(OBFUSCATE("Show bullet position"), &BulletPosition);
-                ImGui::Checkbox(OBFUSCATE("Show items"), &ItemsESP);
-                ImGui::Checkbox(OBFUSCATE("Show deadbox"), &CrateBoxESP);
-                ImGui::Checkbox(OBFUSCATE("Show vehicle"), &VehicleESP);
-                ImGui::Checkbox(OBFUSCATE("Show redzone location"), &RedzoneESP);
-                ImGui::Checkbox(OBFUSCATE("Show safeone location"), &SafezoneESP);
-                ImGui::Checkbox(OBFUSCATE("Show enemy count"), &TotalEnemy);
+                GhopToggle(OBFUSCATE("Enemy Line"), &PlayerLine);
+                GhopToggle(OBFUSCATE("Enemy Name"), &PlayerName);
+                GhopToggle(OBFUSCATE("Enemy Skeleton"), &PlayerSkeleton);
+                GhopToggle(OBFUSCATE("Enemy Health"), &PlayerHealth);
+                GhopToggle(OBFUSCATE("Enemy Distance"), &PlayerDistance);
+                GhopToggle(OBFUSCATE("Enemy Weapon"), &EnemyWeapon);
+                GhopToggle(OBFUSCATE("Enemy Team"), &PlayerTeamID); 
+                GhopToggle(OBFUSCATE("Enemy ID"), &PlayerID); 
+                GhopToggle(OBFUSCATE("Enemy Box"), &PlayerBox);
+                GhopToggle(OBFUSCATE("Enemy Aiming"), &EnemyAiming);
+                GhopToggle(OBFUSCATE("Enemy Warning"), &EnemyisAimingAtYou);
+                GhopToggle(OBFUSCATE("Enemy Alert 360"), &Alert360);
+                GhopToggle(OBFUSCATE("Bullet Position"), &BulletPosition);
+                GhopToggle(OBFUSCATE("Show Items"), &ItemsESP);
+                GhopToggle(OBFUSCATE("Show Deadbox"), &CrateBoxESP);
+                GhopToggle(OBFUSCATE("Show Vehicle"), &VehicleESP);
+                GhopToggle(OBFUSCATE("Show Redzone"), &RedzoneESP);
+                GhopToggle(OBFUSCATE("Show Safe Zone"), &SafezoneESP);
+                GhopToggle(OBFUSCATE("Enemy Count"), &TotalEnemy);
             }
             ImGui::EndChild();
 
             ImGui::SameLine();
             
-           ImGui::BeginChild(OBFUSCATE("###Espsettings"), ImVec2(454, 551), true);
+           ImGui::BeginChild(OBFUSCATE("###Espsettings"), ImVec2(410, 518), true);
 {
     if (ImGui::BeginTabBar(OBFUSCATE("###ESP_Tabs")))
     {
@@ -1532,7 +1551,7 @@ ImGui::EndChild();
                                                 AddItem(OBFUSCATE("8X"), &Settings::ESP::Item::Scope8x, &Settings::ESP::ItemSize::Scope8x, (float *)&Settings::ESP::ItemColor::Scope8x);
                                                 AddItem(OBFUSCATE("6X"), &Settings::ESP::Item::Scope6x, &Settings::ESP::ItemSize::Scope6x, (float *)&Settings::ESP::ItemColor::Scope6x);
                                                 AddItem(OBFUSCATE("4X"), &Settings::ESP::Item::Scope4x, &Settings::ESP::ItemSize::Scope4x, (float *)&Settings::ESP::ItemColor::Scope4x);
-                                                AddItem(OBFUSCATE("3X"), &Settings::ESP::Item::Scope6x, &Settings::ESP::ItemSize::Scope6x, (float *)&Settings::ESP::ItemColor::Scope6x);
+                                                AddItem(OBFUSCATE("3X"), &Settings::ESP::Item::Scope3x, &Settings::ESP::ItemSize::Scope3x, (float *)&Settings::ESP::ItemColor::Scope3x);
                                                 AddItem(OBFUSCATE("2X"), &Settings::ESP::Item::Scope2x, &Settings::ESP::ItemSize::Scope2x, (float *)&Settings::ESP::ItemColor::Scope2x);
                                                 AddItem(OBFUSCATE("Holo"), &Settings::ESP::Item::Holo, &Settings::ESP::ItemSize::Holo, (float *)&Settings::ESP::ItemColor::Holo);
                                                 AddItem(OBFUSCATE("Red dot"), &Settings::ESP::Item::RedDot, &Settings::ESP::ItemSize::RedDot, (float *)&Settings::ESP::ItemColor::RedDot);
@@ -1583,7 +1602,7 @@ ImGui::EndChild();
                                            
                             if (ESPtab == 2)
                             {
-                               ImGui::PushItemWidth(581);
+                               ImGui::PushItemWidth(420);
                                 ImGui::Text(OBFUSCATE("Text color: "));
                                 ImGui::SameLine();
                                 ImGui::ColorEdit4(OBFUSCATE("###vehiclecsfsdfsd"), (float *)&Settings::ESP::Color::Vehicle, ImGuiColorEditFlags_NoLabel);
@@ -1599,17 +1618,15 @@ ImGui::EndChild();
 
                     if (tab == 2)
                     {
-                        ImGui::BeginChild(OBFUSCATE("###AimButtons"), ImVec2(0, 47), true);
+                        ImGui::BeginChild(OBFUSCATE("###AimButtons"), ImVec2(668, 46), true);
                         {
-                            static ImVec4 active = ImVec4(1.0f, 0.0f, 0.0f, 1.0f);
-                            static ImVec4 inactive = ImVec4(0.2f, 0.2f, 0.2f, 1.0f);
-                            ImGui::SetCursorPos({64, 7});
+                            ImGui::SetCursorPos({14, 7});
                             ImGui::PushStyleColor(ImGuiCol_Button, Aimtab == 0 ? active : inactive);
-                            if (ImGui::Button(OBFUSCATE("Aimbot"), ImVec2(180, 32)))
+                            if (ImGui::Button(OBFUSCATE("Aimbot"), ImVec2(160, 32)))
                                 Aimtab = 0;
                             ImGui::SameLine();
                             ImGui::PushStyleColor(ImGuiCol_Button, Aimtab == 1 ? active : inactive);
-                            if (ImGui::Button(OBFUSCATE("Macro"), ImVec2(180, 32)))
+                            if (ImGui::Button(OBFUSCATE("Macro"), ImVec2(160, 32)))
                                 Aimtab = 1;
                             ImGui::SameLine();
                             ImGui::PushStyleColor(ImGuiCol_Button, Aimtab == 2 ? active : inactive);
@@ -1619,20 +1636,16 @@ ImGui::EndChild();
                         ImGui::EndChild();
                         ImGui::PopStyleColor(3);
 
-                        ImGui::SetCursorPos({168, 63});
+                        ImGui::SetCursorPos({180, 66});
 
-                        ImGui::BeginChild(OBFUSCATE("####Aim"), ImVec2(0, 0), true);
+                        ImGui::BeginChild(OBFUSCATE("####Aim"), ImVec2(668, 542), true);
                         {
 
                             if (Aimtab == 0)
                             {
                                 ImGui::PushItemWidth(250);
-                                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0, 255, 0, 255));
-                                ImGui::Checkbox(OBFUSCATE("Enable"), &AimEnable);
-                                ImGui::PopStyleColor();
+                                GhopToggle(OBFUSCATE("Enable Aimbot"), &AimEnable, 1);
 
-                                ImGui::Separator();
-                                ImGui::Text(OBFUSCATE(" Press Tab on slider for custom value"));
                                 ImGui::Separator();
 
                                 const char *AimModeCombo[] = {oxorany(" Off"), oxorany(" Silent Aim (Rank)"), oxorany(" Bullet Tracking"), oxorany(" Silent Aim v3"), oxorany(" Aimbot Camera")};
@@ -1643,57 +1656,36 @@ ImGui::EndChild();
                                 }
                                 ImGui::Separator();
 
-                                ImGui::TextColored(ImVec4(255, 255, 0, 1.00f), (OBFUSCATE("Z-Position Control")));
-                                ImGui::Separator();
+                                ImGui::TextColored(ImVec4(0.000f, 0.898f, 1.000f, 1.00f), (OBFUSCATE("Z-Position Control")));
                                 ImGui::SliderInt(OBFUSCATE("Z-Position"), &MethodAimPostitionZ, -20.f, 20.f);
                                 ImGui::Separator();
 
-                                ImGui::TextColored(ImVec4(255, 255, 0, 1.00f), (OBFUSCATE(" Target Selection")));
-                                ImGui::Separator();
-                                ImGui::Checkbox(OBFUSCATE("Skip Bot"), &IgnoreBot);
-                                ImGui::Checkbox(OBFUSCATE("Skip Knock"), &IgnoreKnocked);
-                                ImGui::Checkbox(OBFUSCATE("Skip Invisible"), &VisCheck);
-                                ImGui::Checkbox(OBFUSCATE("Target Training Dummies"), &TargetTrainingDummies);
+                                ImGui::TextColored(ImVec4(0.000f, 0.898f, 1.000f, 1.00f), (OBFUSCATE("Target Selection")));
+                                GhopToggle(OBFUSCATE("Skip Bot"), &IgnoreBot);
+                                GhopToggle(OBFUSCATE("Skip Knock"), &IgnoreKnocked);
+                                GhopToggle(OBFUSCATE("Skip Invisible"), &VisCheck);
+                                GhopToggle(OBFUSCATE("Target Training Dummies"), &TargetTrainingDummies);
                                 ImGui::Separator();
 
-                                ImGui::TextColored(ImVec4(255, 255, 0, 1.00f), (OBFUSCATE(" Aiming Line")));
-                                ImGui::Separator();
-                                ImGui::Checkbox(OBFUSCATE("Show Line To Target   "), &MethodAimLine);
+                                ImGui::TextColored(ImVec4(0.000f, 0.898f, 1.000f, 1.00f), (OBFUSCATE("Aiming Line")));
+                                GhopToggle(OBFUSCATE("Show Line To Target"), &MethodAimLine);
                                 ImGui::SameLine();
                                 ImGui::ColorEdit4(OBFUSCATE("###Aimlinexolor"), (float *)&Settings::ESP::Color::Aimline, ImGuiColorEditFlags_NoLabel | ImGuiColorEditFlags_NoInputs);
                                 ImGui::SameLine();
                                 ImGui::SliderFloat(OBFUSCATE("###Aimlinesize"), &Settings::ESP::Size::Aimline, 1.f, 5.f);
                                 ImGui::SameLine();
                                 ImGui::Checkbox(OBFUSCATE("From Center"), &FromCenterAimLine);
-                                ImGui::Separator();
-                                /*
-                                ImGui::TextColored(ImVec4(255, 255, 0, 1.00f), (OBFUSCATE("Options")));
-                                ImGui::Separator();
-                                ImGui::Checkbox(OBFUSCATE("Distance Limit"), &AimDistance);
-                                ImGui::SameLine();
-                                ImGui::SliderInt(OBFUSCATE("Disance"), &DistanceLimit, 10.f, 600.f);
-                                */
                             }
 
                             if (Aimtab == 1)
                             {
-                                ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(255, 0, 0, 255));
-                                ImGui::Checkbox(OBFUSCATE("Fire Macro"), &AutoFire);
-                                ImGui::SameLine();
-                                ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), (OBFUSCATE("(*)")));
-                                ImGui::PopStyleColor();
+                                GhopToggle(OBFUSCATE("Fire Macro"), &AutoFire, 2);
                             }
 
                             if (Aimtab == 2)
                             {
-                                ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(255, 0, 0, 255));
-                                ImGui::Checkbox(OBFUSCATE("Bypass Tracking Limit (360 Bullet)"), &BypassFovLimit);
-                                ImGui::SameLine();
-                                ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), (OBFUSCATE("(*)")));
-                                ImGui::Checkbox(OBFUSCATE("Bypass Tracking Fake Fix (No Fake Damage)"), &FixFakeDamage);
-                                ImGui::SameLine();
-                                ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), (OBFUSCATE("(*)")));
-                                ImGui::PopStyleColor();
+                                GhopToggle(OBFUSCATE("Bypass Tracking Limit (360 Bullet)"), &BypassFovLimit, 2);
+                                GhopToggle(OBFUSCATE("Bypass Tracking Fake Fix (No Fake Damage)"), &FixFakeDamage, 1);
                             }
 
                             ImGui::EndChild();
@@ -1702,74 +1694,65 @@ ImGui::EndChild();
 
                     if (tab == 3)
                     {
-                        ImVec4 CheckMarkColor = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
-
-                        ImGui::BeginChild(OBFUSCATE("####Memory"), ImVec2(200, 0), true);
+                        // Top bar with sub-label + Safe/Risk legend matching mockup
+                        ImGui::BeginChild(OBFUSCATE("####MemTop"), ImVec2(668, 46), true);
                         {
-                            ImGui::PushStyleColor(ImGuiCol_CheckMark, CheckMarkColor);
-                            ImGui::Checkbox(OBFUSCATE("Magic Bullet"), &MagicBullet);
-                            ImGui::PopStyleColor();
-                            ImGui::SameLine();
-                            ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), (OBFUSCATE("(*)")));
-                            
-                            ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(255, 0, 0, 255));
-                            ImGui::Checkbox(OBFUSCATE("No Recoil"), &NoRecoil);
-                            ImGui::PopStyleColor();
-                            ImGui::SameLine();
-                            ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), (OBFUSCATE("(*)")));
-                            
-                            ImGui::PushStyleColor(ImGuiCol_CheckMark, CheckMarkColor);
-                            ImGui::Checkbox(OBFUSCATE("Instant Hit"), &InstantHit);
-                            ImGui::PopStyleColor();
+                            ImGui::SetCursorPos({14, 13});
+                            ImGui::TextColored(ImVec4(0.000f, 0.898f, 1.000f, 1.0f), OBFUSCATE("Memory Modifications"));
+                            ImGui::SameLine(465.0f);
+                            ImDrawList *mdl = ImGui::GetWindowDrawList();
+                            ImVec2 mp = ImGui::GetCursorScreenPos();
+                            mdl->AddCircleFilled(ImVec2(mp.x, mp.y + 8.0f), 4.0f, IM_COL32(25, 216, 117, 255));
+                            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 10.0f);
+                            ImGui::TextColored(ImVec4(0.10f, 0.85f, 0.46f, 1.0f), OBFUSCATE("SAFE"));
+                            ImGui::SameLine(0.0f, 18.0f);
+                            ImVec2 mp2 = ImGui::GetCursorScreenPos();
+                            mdl->AddCircleFilled(ImVec2(mp2.x, mp2.y + 8.0f), 4.0f, IM_COL32(255, 46, 84, 255));
+                            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 10.0f);
+                            ImGui::TextColored(ImVec4(1.00f, 0.24f, 0.38f, 1.0f), OBFUSCATE("RISK"));
+                        }
+                        ImGui::EndChild();
 
-                            ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(255, 255, 255, 255));
-                            ImGui::Checkbox(OBFUSCATE("No Spread"), &NoSpread);
-                            ImGui::Checkbox(OBFUSCATE("Small Crosshair"), &SmallCrosshair);
-                            ImGui::Checkbox(OBFUSCATE("Crosshair Controller"), &CrossController);
-                            ImGui::PopStyleColor();
+                        ImGui::SetCursorPos({180, 66});
 
-                            ImGui::PushStyleColor(ImGuiCol_CheckMark, CheckMarkColor);
-                            ImGui::Checkbox(OBFUSCATE("God View"), &GodView);
-                            ImGui::Checkbox(OBFUSCATE("iPad View"), &IpadView);
-                            ImGui::Checkbox(OBFUSCATE("Fast Fire"), &FastShoot);
-                            ImGui::Checkbox(OBFUSCATE("Fast Run"), &FastRun);
-                            ImGui::Checkbox(OBFUSCATE("Fast Parachute"), &FastParachute);
-                            ImGui::PopStyleColor();
-
-                            ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(255, 255, 255, 255));
-                            ImGui::Checkbox(OBFUSCATE("Fast Gun Switch"), &FastSwich);
-                            ImGui::Checkbox(OBFUSCATE("Fast Scope"), &FastScope);
-                            ImGui::Checkbox(OBFUSCATE("Fast Car"), &FastCar);
-                            ImGui::PopStyleColor();
-                            
-                            ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(255, 0, 0, 255));
-                            ImGui::Checkbox(OBFUSCATE("Slow Motion"), &SlowMotion);
-                            ImGui::Checkbox(OBFUSCATE("Player Teleport (Local)"), &TeleportBool);
-                            ImGui::PopStyleColor();
-
-                            ImGui::PushStyleColor(ImGuiCol_CheckMark, CheckMarkColor);
-                            ImGui::Checkbox(OBFUSCATE("Fly Car"), &FlyCar);
-                            ImGui::Checkbox(OBFUSCATE("Fly Player"), &FlyPlayer);                            
-                            ImGui::PopStyleColor();
-
-                            ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(255, 255, 255, 255));
-                            ImGui::Checkbox(OBFUSCATE("Spin Player"), &SpinPlayer);
-                            ImGui::Checkbox(OBFUSCATE("Weapon Size"), &WeaponSize);
-                            ImGui::Checkbox(OBFUSCATE("Player Size"), &PlayerSize);
-                            ImGui::Checkbox(OBFUSCATE("No Fog"), &NoFog);
-                            ImGui::Checkbox(OBFUSCATE("No Grass"), &NoGrass);
-                            //ImGui::Checkbox(OBFUSCATE("Black Sky"), &BlackSky);
-                            
-                            ImGui::Checkbox(OBFUSCATE("X Effect"), &XEffect);
-                            ImGui::PopStyleColor();
+                        ImGui::BeginChild(OBFUSCATE("####Memory"), ImVec2(276, 542), true);
+                        {
+                            ImGui::TextColored(ImVec4(0.424f, 0.478f, 0.576f, 1.0f), OBFUSCATE("Modifications"));
+                            ImGui::Separator();
+                            GhopToggle(OBFUSCATE("Magic Bullet"), &MagicBullet, 2);
+                            GhopToggle(OBFUSCATE("No Recoil"), &NoRecoil, 1);
+                            GhopToggle(OBFUSCATE("Instant Hit"), &InstantHit, 2);
+                            GhopToggle(OBFUSCATE("No Spread"), &NoSpread, 1);
+                            GhopToggle(OBFUSCATE("Small Crosshair"), &SmallCrosshair, 1);
+                            GhopToggle(OBFUSCATE("Crosshair Controller"), &CrossController, 1);
+                            GhopToggle(OBFUSCATE("God View"), &GodView, 2);
+                            GhopToggle(OBFUSCATE("iPad View"), &IpadView, 1);
+                            GhopToggle(OBFUSCATE("Fast Fire"), &FastShoot, 2);
+                            GhopToggle(OBFUSCATE("Fast Run"), &FastRun, 1);
+                            GhopToggle(OBFUSCATE("Fast Parachute"), &FastParachute, 1);
+                            GhopToggle(OBFUSCATE("Fast Gun Switch"), &FastSwich, 1);
+                            GhopToggle(OBFUSCATE("Fast Scope"), &FastScope, 1);
+                            GhopToggle(OBFUSCATE("Fast Car"), &FastCar, 2);
+                            GhopToggle(OBFUSCATE("Slow Motion"), &SlowMotion, 2);
+                            GhopToggle(OBFUSCATE("Local Teleport"), &TeleportBool, 2);
+                            GhopToggle(OBFUSCATE("Fly Car"), &FlyCar, 2);
+                            GhopToggle(OBFUSCATE("Fly Player"), &FlyPlayer, 2);
+                            GhopToggle(OBFUSCATE("Spin Player"), &SpinPlayer, 1);
+                            GhopToggle(OBFUSCATE("Weapon Size"), &WeaponSize, 1);
+                            GhopToggle(OBFUSCATE("Player Size"), &PlayerSize, 1);
+                            GhopToggle(OBFUSCATE("No Fog"), &NoFog, 1);
+                            GhopToggle(OBFUSCATE("No Grass"), &NoGrass, 1);
+                            GhopToggle(OBFUSCATE("X Effect"), &XEffect, 1);
                         }
                         ImGui::EndChild();
 
                         ImGui::SameLine();
 
-                        ImGui::BeginChild(OBFUSCATE("####memoeyset"), ImVec2(471, 0), true);
+                        ImGui::BeginChild(OBFUSCATE("####memoeyset"), ImVec2(384, 542), true);
                         {
-                            ImGui::PushItemWidth(320);
+                            ImGui::TextColored(ImVec4(0.424f, 0.478f, 0.576f, 1.0f), OBFUSCATE("Parameters & Fine-Tuning"));
+                            ImGui::Separator();
+                            ImGui::PushItemWidth(235);
                             if (MagicBullet)
                             {
                                 if (ImGui::TreeNode(OBFUSCATE("Magic Bullet")))
@@ -2011,34 +1994,29 @@ ImGui::EndChild();
 
                     if (tab == 4)
                     {
-                        ImGui::BeginChild(OBFUSCATE("###SetButtons"), ImVec2(0, 47), true);
+                        if (Settingstab > 1) Settingstab = 0;
+                        ImGui::BeginChild(OBFUSCATE("###SetButtons"), ImVec2(668, 46), true);
                         {
-                            static ImVec4 active = ImVec4(1.0f, 0.0f, 0.0f, 1.0f);
-                            static ImVec4 inactive = ImVec4(0.2f, 0.2f, 0.2f, 1.0f);
-                            ImGui::SetCursorPos({64, 7});
+                            ImGui::SetCursorPos({14, 7});
                             ImGui::PushStyleColor(ImGuiCol_Button, Settingstab == 0 ? active : inactive);
                             if (ImGui::Button(OBFUSCATE("Main Settings"), ImVec2(180, 32)))
-                            Settingstab = 0;
+                                Settingstab = 0;
                             ImGui::SameLine();
                             ImGui::PushStyleColor(ImGuiCol_Button, Settingstab == 1 ? active : inactive);
                             if (ImGui::Button(OBFUSCATE("Special Features"), ImVec2(180, 32)))
-                            Settingstab = 1;
-                            ImGui::SameLine();
-                            ImGui::PushStyleColor(ImGuiCol_Button, Settingstab == 2 ? active : inactive);
-                            if (ImGui::Button(OBFUSCATE("Global Hotkeys"), ImVec2(180, 32)))
-                            Settingstab = 2;
+                                Settingstab = 1;
                         }
                         ImGui::EndChild();
-                        ImGui::PopStyleColor(3);
+                        ImGui::PopStyleColor(2);
 
-                        ImGui::SetCursorPos({168, 63});
+                        ImGui::SetCursorPos({180, 66});
 
-                        ImGui::BeginChild(OBFUSCATE("####SettingsClass"), ImVec2(0, 0), true);
+                        ImGui::BeginChild(OBFUSCATE("####SettingsClass"), ImVec2(668, 542), true);
                         {
                             if (Settingstab == 0)
                             {
                             ImGui::PushItemWidth(248);
-                            if (ImGui::Button(OBFUSCATE("Unload Hack"), {663, 47.f}))
+                            if (ImGui::Button(OBFUSCATE("Unload Hack"), {644, 42.f}))
                             {
                                 UnloadConfig();
                                 UnloadNotification = true;
@@ -2050,18 +2028,18 @@ ImGui::EndChild();
                             const char *menulanguage[] = {oxorany("English")};
                             ImGui::Combo(OBFUSCATE("Language"), &language, menulanguage, IM_ARRAYSIZE(menulanguage));
                             ImGui::Separator();
-                            ImGui::Checkbox(OBFUSCATE("Outline Text"), &TextBorder);
+                            GhopToggle(OBFUSCATE("Outline Text"), &TextBorder);
                             ImGui::Separator();
-                            ImGui::Checkbox(OBFUSCATE("iPad View"), &IpadView);
-                            ImGui::Text(OBFUSCATE("View:   "));
+                            GhopToggle(OBFUSCATE("iPad View"), &IpadView);
+                            ImGui::Text(OBFUSCATE("TPP FOV:"));
                             ImGui::SameLine();
                             ImGui::SliderInt(OBFUSCATE("##ipadView"), &IpadViewValue, 80, 150);
 
-                            ImGui::Text(OBFUSCATE("View 2:"));
+                            ImGui::Text(OBFUSCATE("FPP FOV:"));
                             ImGui::SameLine();
                             ImGui::SliderInt(OBFUSCATE("##FppView"), &FppViewValue, 80, 150);
 
-                            ImGui::Checkbox(OBFUSCATE("Scope Fov"), &ScopeFov);
+                            GhopToggle(OBFUSCATE("Scope FOV"), &ScopeFov);
                             if (ScopeFov)
                             {
                                 ImGui::Text(OBFUSCATE("Fov:")); 
@@ -2072,20 +2050,12 @@ ImGui::EndChild();
 
                             if (Settingstab == 1)
                             {
-                        ImGui::Checkbox(OBFUSCATE("Show Damage"), &ShowDamage);
-                        ImGui::Checkbox(OBFUSCATE("Show Nearest Weaapon(AR)"), &WeaponLine);
-                        ImGui::Checkbox(OBFUSCATE("Show Game Information"), &GameInfo);      
-                        ImGui::Checkbox(OBFUSCATE("Kill Yourself"), &MyKill);
-                        ImGui::Separator();
-                        ImGui::TextColored(ImVec4(255, 255, 0, 1.00f), (OBFUSCATE("[Flash]")));
-                        ImGui::Separator();
-                        ImGui::Checkbox(OBFUSCATE("Fix Stucks"), &ServerFixStucks);
-                        ImGui::Separator();
-                            }
-
-                            if (Settingstab == 2)
-                            { 
-                                ImGui::Text(OBFUSCATE("Soon...")); 
+                                GhopToggle(OBFUSCATE("Show Damage"), &ShowDamage);
+                                GhopToggle(OBFUSCATE("Show Nearest AR"), &WeaponLine);
+                                GhopToggle(OBFUSCATE("Show Game Information"), &GameInfo);      
+                                GhopToggle(OBFUSCATE("Kill Yourself"), &MyKill);
+                                ImGui::Separator();
+                                GhopToggle(OBFUSCATE("Fix Stucks"), &ServerFixStucks);
                             }
                             
                     }
@@ -2094,12 +2064,13 @@ ImGui::EndChild();
 
                     if (tab == 5)
                     {
-                        ImGui::BeginChild(OBFUSCATE("###CfgButtons"), ImVec2(0, 47), true);
+                        ImGui::BeginChild(OBFUSCATE("###CfgButtons"), ImVec2(668, 46), true);
                         {
-                            ImGui::PushItemWidth(607);
-                            ImGui::InputTextWithHint(OBFUSCATE("##savekey"), (OBFUSCATE(ICON_FA_FILE_CODE"Config Name")), savegey, IM_ARRAYSIZE(savegey));
+                            ImGui::SetCursorPos({10, 7});
+                            ImGui::PushItemWidth(555);
+                            ImGui::InputTextWithHint(OBFUSCATE("##savekey"), (OBFUSCATE(ICON_FA_FILE_CODE " Config Name")), savegey, IM_ARRAYSIZE(savegey));
                             ImGui::SameLine();
-                            if (ImGui::Button(OBFUSCATE(" Save "), {0.f, 30.f}))
+                            if (ImGui::Button(OBFUSCATE(" Save "), {80.f, 30.f}))
                             {
                                 SaveConfig();
                                 SaveNotification = true;
@@ -2107,14 +2078,14 @@ ImGui::EndChild();
                             ImGui::EndChild();
                         }
 
-                        ImGui::SetCursorPos({168, 63});
+                        ImGui::SetCursorPos({180, 66});
 
-                        ImGui::BeginChild(OBFUSCATE("####Configs"), ImVec2(0, 0), true);
+                        ImGui::BeginChild(OBFUSCATE("####Configs"), ImVec2(668, 542), true);
                         {
                             
                             if (load1)
                             {
-                                ImGui::BeginChild(OBFUSCATE("####Load1"), ImVec2(663, 42), true);
+                                ImGui::BeginChild(OBFUSCATE("####Load1"), ImVec2(644, 44), true);
                                 {
                                     if (LoadNotification == true)
                                     {
@@ -2138,7 +2109,7 @@ ImGui::EndChild();
                                     }
 
                                     ImGui::Text(OBFUSCATE(" Load 1 "));
-                                    ImGui::SetCursorPos({350, 6});
+                                    ImGui::SetCursorPos({330, 7});
 
                                     if (ImGui::Button(OBFUSCATE("Save"), {50.f, 28.f}))
                                     {
@@ -2180,7 +2151,7 @@ ImGui::EndChild();
                                           }
                                     }
 
-                                    ImGui::SetCursorPos({622, 5});
+                                    ImGui::SetCursorPos({604, 6});
                                     if (ImGui::Button(OBFUSCATE("x"), {30.f, 28.f}))
                                     {
                                         load1 = false;
@@ -2287,11 +2258,9 @@ ImGui::EndChild();
                     
                     if (tab == 6)
                     {
-                        ImGui::BeginChild(OBFUSCATE("###DebugButtons"), ImVec2(0, 47), true);
+                        ImGui::BeginChild(OBFUSCATE("###DebugButtons"), ImVec2(668, 46), true);
                         {
-                            static ImVec4 active = ImVec4(1.0f, 0.0f, 0.0f, 1.0f);
-                            static ImVec4 inactive = ImVec4(0.2f, 0.2f, 0.2f, 1.0f);
-                            ImGui::SetCursorPos({150, 7});
+                            ImGui::SetCursorPos({14, 7});
                             ImGui::PushStyleColor(ImGuiCol_Button, Debugtab == 0 ? active : inactive);
                             if (ImGui::Button(OBFUSCATE("Status & RAM"), ImVec2(180, 32)))
                                 Debugtab = 0;
@@ -2303,9 +2272,9 @@ ImGui::EndChild();
                         ImGui::EndChild();
                         ImGui::PopStyleColor(2);
 
-                        ImGui::SetCursorPos({168, 63});
+                        ImGui::SetCursorPos({180, 66});
 
-                        ImGui::BeginChild(OBFUSCATE("####DebugBody"), ImVec2(0, 0), true);
+                        ImGui::BeginChild(OBFUSCATE("####DebugBody"), ImVec2(668, 542), true);
                         {
                             static double s_lastSampleMs = -2000.0;
                             static float s_rssMb = 0.0f, s_vmMb = 0.0f;
@@ -2513,10 +2482,9 @@ ImGui::EndChild();
                     ImGui::PopStyleColor();
                 }
             }
+            ImGui::End();
 
-
-
-            ImGui::PopStyleVar(); // FramePadding geri döner
+            ImGui::PopStyleVar(2); // FramePadding & WindowRounding geri döner
         }
     }
 }

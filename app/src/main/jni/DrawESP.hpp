@@ -1084,24 +1084,24 @@ DrawBorderString(font2, Settings::ESP::Size::TextHealth, Text, Screen.X, (Screen
 						{
 						       if (Distance <= 100.0f)
        {
-
+       float bottomY = (float)screenHeight;
        if (classname == oxorany("AKM"))
        {
-        DrawLine(glWidth / 2, 2000, Screen.X, Screen.Y, IM_COL32(255, 0, 0, 255), 2.f);
+        DrawLine(screenWidth * 0.5f, bottomY, Screen.X, Screen.Y, IM_COL32(255, 0, 0, 255), 2.f);
        }
        if (classname == oxorany("M416"))
        {
-        DrawLine(glWidth / 2, 2000, Screen.X, Screen.Y, IM_COL32(255, 0, 0, 255), 2.f);
+        DrawLine(screenWidth * 0.5f, bottomY, Screen.X, Screen.Y, IM_COL32(255, 0, 0, 255), 2.f);
        }
 
        if (classname == oxorany("SCAR-L"))
        {
-        DrawLine(glWidth / 2, 2000, Screen.X, Screen.Y, IM_COL32(255, 0, 0, 255), 2.f);
+        DrawLine(screenWidth * 0.5f, bottomY, Screen.X, Screen.Y, IM_COL32(255, 0, 0, 255), 2.f);
        }
 
        if (classname == oxorany("M762"))
        {       
-        DrawLine(glWidth / 2, 2000, Screen.X, Screen.Y, IM_COL32(255, 0, 0, 255), 2.f);
+        DrawLine(screenWidth * 0.5f, bottomY, Screen.X, Screen.Y, IM_COL32(255, 0, 0, 255), 2.f);
        }
       }
 					}
@@ -1113,23 +1113,21 @@ DrawBorderString(font2, Settings::ESP::Size::TextHealth, Text, Screen.X, (Screen
     std::string classname = Actor->GetName();
     if (classname.find("BP_radiation") != std::string::npos) {
         FVector2D SafeZone;
-        FVector PosV = Actor->K2_GetActorLocation();
         float Distance = Actor->GetDistanceTo(localPlayer) / 100.f;
         if (gGameplayStatics->ProjectWorldToScreen(
-            localController, Actor->RootComponent->RelativeLocation, false, &SafeZone)) {
-            std::string s = "Safe Zone Location";
+            localController, Actor->K2_GetActorLocation(), false, &SafeZone)) {
+            std::string s = "Safe Zone";
             s += " [";
             s += std::to_string((int)Distance);
             s += "M]";
 
-
 DrawBorderString(
-    font2,                           // The font to use
-    Settings::ESP::ItemSize::FlareAmmo, // Font size or scale
-    s,                       // The string to draw (converted to C-style string)
-    Screen.X,                      // X position (you had SafeZone.Y which is likely incorrect)
-    Screen.Y - 10,                 // Y position
-    IM_COL32(0, 255, 0, 255),    // Color (white with full opacity)
+    font2,
+    Settings::ESP::ItemSize::FlareAmmo,
+    s,
+    SafeZone.X,
+    SafeZone.Y - 10,
+    IM_COL32(0, 255, 130, 255),
     true);
 
         }
