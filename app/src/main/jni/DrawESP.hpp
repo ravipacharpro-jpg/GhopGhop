@@ -598,16 +598,52 @@ if (CheckAccess && CheckAccess2 == 1)
                                             
 			if (BulletPosition)
             {
-                 std::string bulletType = GetBulletType(Actor->GetName());
-               if (bulletType == "Bullet")  // Sadece gerçek mermileri çiz
+                std::string bulletType = GetBulletType(Actor->GetName());
+                if (bulletType == "Bullet")
                 {
-                 FVector2D BulletPos;
-                  if (BulletPosition && W2S(Actor->K2_GetActorLocation(), &BulletPos))
-                  {
-               draw->AddCircle(ImVec2(BulletPos.X, BulletPos.Y), 2.f, IM_COL32(255, 0, 0, 255), 6, 1.0f);
-                  } 
+                    FVector headPos = Actor->K2_GetActorLocation();
+                    FVector vel = Actor->GetVelocity();
+                    float vLen = sqrtf(vel.X * vel.X + vel.Y * vel.Y + vel.Z * vel.Z);
+                    FVector2D head2D{};
+                    if (W2S(headPos, &head2D))
+                    {
+                        if (vLen > 10.0f)
+                        {
+                            float invV = 1.0f / vLen;
+                            FVector tailPos(
+                                headPos.X - vel.X * invV * 240.0f,
+                                headPos.Y - vel.Y * invV * 240.0f,
+                                headPos.Z - vel.Z * invV * 240.0f);
+                            FVector2D tail2D{};
+                            if (W2S(tailPos, &tail2D))
+                            {
+                                float dx = head2D.X - tail2D.X;
+                                float dy = head2D.Y - tail2D.Y;
+                                float pixLen = sqrtf(dx * dx + dy * dy);
+                                if (pixLen > 1.5f)
+                                {
+                                    float nx = -dy / pixLen;
+                                    float ny =  dx / pixLen;
+                                    draw->AddQuadFilled(
+                                        ImVec2(tail2D.X + nx * 1.2f, tail2D.Y + ny * 1.2f),
+                                        ImVec2(head2D.X + nx * 3.4f, head2D.Y + ny * 3.4f),
+                                        ImVec2(head2D.X - nx * 3.4f, head2D.Y - ny * 3.4f),
+                                        ImVec2(tail2D.X - nx * 1.2f, tail2D.Y - ny * 1.2f),
+                                        IM_COL32(255, 95, 22, 110));
+                                    draw->AddQuadFilled(
+                                        ImVec2(tail2D.X + nx * 0.4f, tail2D.Y + ny * 0.4f),
+                                        ImVec2(head2D.X + nx * 1.3f, head2D.Y + ny * 1.3f),
+                                        ImVec2(head2D.X - nx * 1.3f, head2D.Y - ny * 1.3f),
+                                        ImVec2(tail2D.X - nx * 0.4f, tail2D.Y - ny * 0.4f),
+                                        IM_COL32(255, 240, 155, 235));
+                                }
+                            }
+                        }
+                        draw->AddRadialGlow(ImVec2(head2D.X, head2D.Y), 7.5f, IM_COL32(255, 225, 110, 210), IM_COL32(255, 65, 10, 0), 12);
+                        draw->AddCircleFilled(ImVec2(head2D.X, head2D.Y), 2.1f, IM_COL32(255, 250, 220, 255), 8);
+                    }
                 }
-			}
+            }
 
 					if (Actor->IsA(ASTExtraPlayerCharacter::StaticClass()))
 				 	{
@@ -1788,20 +1824,73 @@ if (CheckAccess && CheckAccess2 == 1)
 						if (s_rgbPhase > 1.0f) s_rgbPhase -= 1.0f;
 						crossCol = GhopOverlay::PureHsvToCol32(s_rgbPhase, 1.0f, 1.0f, 255);
 					}
+					static float s_recoilBloom = 0.0f;
+					float targetBloom = localPlayer->bIsWeaponFiring ? 4.2f : 0.0f;
+					s_recoilBloom += (targetBloom - s_recoilBloom) * std::min(1.0f, deltaTime * 16.0f);
+
 					float cx = screenWidth * 0.5f;
 					float cy = screenHeight * 0.5f;
-					float gap = SmallCrosshair ? 2.5f : 5.0f;
-					float len = SmallCrosshair ? 6.0f : 10.0f;
-					ImU32 outlineCol = IM_COL32(0, 0, 0, 180);
-					draw->AddLine(ImVec2(cx - gap - len, cy), ImVec2(cx - gap, cy), outlineCol, 3.0f);
-					draw->AddLine(ImVec2(cx + gap, cy), ImVec2(cx + gap + len, cy), outlineCol, 3.0f);
-					draw->AddLine(ImVec2(cx, cy - gap - len), ImVec2(cx, cy - gap), outlineCol, 3.0f);
-					draw->AddLine(ImVec2(cx, cy + gap), ImVec2(cx, cy + gap + len), outlineCol, 3.0f);
-					draw->AddLine(ImVec2(cx - gap - len, cy), ImVec2(cx - gap, cy), crossCol, 1.6f);
-					draw->AddLine(ImVec2(cx + gap, cy), ImVec2(cx + gap + len, cy), crossCol, 1.6f);
-					draw->AddLine(ImVec2(cx, cy - gap - len), ImVec2(cx, cy - gap), crossCol, 1.6f);
-					draw->AddLine(ImVec2(cx, cy + gap), ImVec2(cx, cy + gap + len), crossCol, 1.6f);
-					draw->AddCircleFilled(ImVec2(cx, cy), 1.8f, crossCol);
+					float gap = (SmallCrosshair ? 2.5f : 5.0f) + s_recoilBloom;
+					float len = SmallCrosshair ? 6.5f : 10.5f;
+					ImU32 outlineCol = IM_COL32(0, 0, 0, 195);
+
+					if (CrosshairStyle == 1)
+					{
+						// Cyber Diamond Reticle
+						float d = gap + len * 0.85f;
+						float bw = SmallCrosshair ? 1.8f : 2.6f;
+						static const float kD4[4][2] = {{0.f,-1.f},{1.f,0.f},{0.f,1.f},{-1.f,0.f}};
+						for (int k = 0; k < 4; ++k)
+						{
+							float nx = -kD4[k][1], ny = kD4[k][0];
+							ImVec2 pIn(cx + kD4[k][0] * (gap + 1.5f), cy + kD4[k][1] * (gap + 1.5f));
+							ImVec2 pMid(cx + kD4[k][0] * (gap + len * 0.45f), cy + kD4[k][1] * (gap + len * 0.45f));
+							ImVec2 pOut(cx + kD4[k][0] * d, cy + kD4[k][1] * d);
+							ImVec2 pts[4] = {
+								pIn,
+								ImVec2(pMid.x + nx * bw, pMid.y + ny * bw),
+								pOut,
+								ImVec2(pMid.x - nx * bw, pMid.y - ny * bw)
+							};
+							draw->AddPolyFilled(pts, 4, crossCol);
+						}
+						draw->AddRadialGlow(ImVec2(cx, cy), 4.5f, crossCol, IM_COL32(0, 0, 0, 0), 12);
+						draw->AddCircleFilled(ImVec2(cx, cy), 1.6f, IM_COL32(255, 255, 255, 255), 8);
+					}
+					else if (CrosshairStyle == 2)
+					{
+						// Pro T-Bracket (top clear for headshot visibility)
+						draw->AddLine(ImVec2(cx - gap - len, cy), ImVec2(cx - gap, cy), outlineCol, 3.0f);
+						draw->AddLine(ImVec2(cx + gap, cy), ImVec2(cx + gap + len, cy), outlineCol, 3.0f);
+						draw->AddLine(ImVec2(cx, cy + gap), ImVec2(cx, cy + gap + len), outlineCol, 3.0f);
+						draw->AddLine(ImVec2(cx - gap - len, cy), ImVec2(cx - gap, cy), crossCol, 1.7f);
+						draw->AddLine(ImVec2(cx + gap, cy), ImVec2(cx + gap + len, cy), crossCol, 1.7f);
+						draw->AddLine(ImVec2(cx, cy + gap), ImVec2(cx, cy + gap + len), crossCol, 1.7f);
+						draw->AddCircleFilled(ImVec2(cx, cy), 2.1f, outlineCol, 8);
+						draw->AddCircleFilled(ImVec2(cx, cy), 1.5f, crossCol, 8);
+					}
+					else if (CrosshairStyle == 3)
+					{
+						// Precision Halo Dot
+						float ringR = (SmallCrosshair ? 5.5f : 8.5f) + s_recoilBloom * 1.1f;
+						draw->AddCircle(ImVec2(cx, cy), ringR, outlineCol, 24, 2.4f);
+						draw->AddCircle(ImVec2(cx, cy), ringR, crossCol, 24, 1.2f);
+						draw->AddRadialGlow(ImVec2(cx, cy), 4.0f, crossCol, IM_COL32(0, 0, 0, 0), 12);
+						draw->AddCircleFilled(ImVec2(cx, cy), 1.7f, IM_COL32(255, 255, 255, 255), 8);
+					}
+					else
+					{
+						// Tactical Cross (recoil-reactive)
+						draw->AddLine(ImVec2(cx - gap - len, cy), ImVec2(cx - gap, cy), outlineCol, 3.0f);
+						draw->AddLine(ImVec2(cx + gap, cy), ImVec2(cx + gap + len, cy), outlineCol, 3.0f);
+						draw->AddLine(ImVec2(cx, cy - gap - len), ImVec2(cx, cy - gap), outlineCol, 3.0f);
+						draw->AddLine(ImVec2(cx, cy + gap), ImVec2(cx, cy + gap + len), outlineCol, 3.0f);
+						draw->AddLine(ImVec2(cx - gap - len, cy), ImVec2(cx - gap, cy), crossCol, 1.6f);
+						draw->AddLine(ImVec2(cx + gap, cy), ImVec2(cx + gap + len, cy), crossCol, 1.6f);
+						draw->AddLine(ImVec2(cx, cy - gap - len), ImVec2(cx, cy - gap), crossCol, 1.6f);
+						draw->AddLine(ImVec2(cx, cy + gap), ImVec2(cx, cy + gap + len), crossCol, 1.6f);
+						draw->AddCircleFilled(ImVec2(cx, cy), 1.8f, crossCol);
+					}
 				}
 
 				if (XEffect && draw)

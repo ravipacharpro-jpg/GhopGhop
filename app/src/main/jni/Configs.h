@@ -178,6 +178,7 @@ void SaveConfig()
     ini.SetBoolValue("Memory", "Fast Parachute", FastParachute);
     ini.SetBoolValue("Memory", "X Effect", XEffect);
     ini.SetLongValue("Memory", "X Effect Style", XEffectStyle);
+    ini.SetLongValue("Memory", "Crosshair Style", CrosshairStyle);
     ini.SetBoolValue("Memory", "Universal Holo Camo", HoloCamo);
     ini.SetBoolValue("Memory", "Smart Loot", SmartLoot);
     ini.SetBoolValue("Memory", "Sticky Grenade", GrenadeAim);
@@ -434,8 +435,11 @@ void LoadConfig()
     GrenadeAim = ini.GetBoolValue("Memory", "Sticky Grenade", false);
     FastParachute = ini.GetBoolValue("Memory", "Fast Parachute", false);
     InstantHit = ini.GetBoolValue("Memory", "Instant Hit", false);
-    MagicBullet = ini.GetBoolValue("Memory", "Magic Bullet", false);
+    MagicBullet = false;
+    TeleportBool = false;
     CrossController = ini.GetBoolValue("Memory", "Crosshair Controller", false);
+    CrosshairStyle = (int)ini.GetLongValue("Memory", "Crosshair Style", 0);
+    if (CrosshairStyle < 0 || CrosshairStyle > 3) CrosshairStyle = 0;
     FlyCar = ini.GetBoolValue("Memory", "Fly Car", false);
     FlyCarMode = ini.GetDoubleValue("Memory", "Fly Car Mode", 0);
     FastCar = ini.GetBoolValue("Memory", "Fast Car", false);
@@ -529,6 +533,8 @@ void UnloadConfig()
     AutoSilentGodViewFake = false;
     AutoSilentGodView = false;
     MagicBullet = false;
+    TeleportBool = false;
+    CrosshairStyle = 0;
     InstantHit = false;
     FastParachute = false;
     XEffect = false;

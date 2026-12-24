@@ -1805,7 +1805,6 @@ ImGui::EndChild();
                             GhopApplyTouchScroll();
                             ImGui::TextColored(ImVec4(0.424f, 0.478f, 0.576f, 1.0f), OBFUSCATE("Modifications"));
                             ImGui::Separator();
-                            GhopToggle(OBFUSCATE("Magic Bullet"), &MagicBullet, 2);
                             GhopToggle(OBFUSCATE("No Recoil"), &NoRecoil, 1);
                             GhopToggle(OBFUSCATE("Instant Hit"), &InstantHit, 2);
                             GhopToggle(OBFUSCATE("No Spread"), &NoSpread, 1);
@@ -1823,7 +1822,6 @@ ImGui::EndChild();
                             GhopToggle(OBFUSCATE("Fast Car"), &FastCar, 2);
                             GhopToggle(OBFUSCATE("Auto Vehicle Recovery"), &AutoVehicleRecovery, 1);
                             GhopToggle(OBFUSCATE("Slow Motion"), &SlowMotion, 2);
-                            GhopToggle(OBFUSCATE("Local Teleport"), &TeleportBool, 2);
                             GhopToggle(OBFUSCATE("Fly Car"), &FlyCar, 2);
                             GhopToggle(OBFUSCATE("Fly Player"), &FlyPlayer, 2);
                             GhopToggle(OBFUSCATE("Spin Player"), &SpinPlayer, 1);
@@ -1846,19 +1844,6 @@ ImGui::EndChild();
                             ImGui::TextColored(ImVec4(0.424f, 0.478f, 0.576f, 1.0f), OBFUSCATE("Parameters & Fine-Tuning"));
                             ImGui::Separator();
                             ImGui::PushItemWidth(235);
-                            if (MagicBullet)
-                            {
-                                if (ImGui::TreeNode(OBFUSCATE("Magic Bullet")))
-                                {
-                                    
-                                    ImGui::Text(OBFUSCATE("Hit Box:"));
-                                    ImGui::SameLine();
-                                    ImGui::SliderInt(OBFUSCATE("##MagicValue"), &MagicValue, 50, 500);
-                                    ImGui::TreePop();
-                                }
-                            }
-
-
                             if (InstantHit)
                             {
                                 if (ImGui::TreeNode(OBFUSCATE("Instant Hit")))
@@ -1886,6 +1871,18 @@ ImGui::EndChild();
                                 if (ImGui::TreeNode(OBFUSCATE("Crosshair Controller")))
                                 {
                                     ImGui::Checkbox(OBFUSCATE("Overlay Crosshair"), &OverlayCrosshair);
+                                    if (OverlayCrosshair)
+                                    {
+                                        const char *chStyles[] = {
+                                            oxorany("Tactical Cross"),
+                                            oxorany("Cyber Diamond"),
+                                            oxorany("T-Bracket"),
+                                            oxorany("Halo Dot")
+                                        };
+                                        ImGui::Text(OBFUSCATE("Style:"));
+                                        ImGui::SameLine();
+                                        ImGui::Combo(OBFUSCATE("##CrossStyle"), &CrosshairStyle, chStyles, IM_ARRAYSIZE(chStyles));
+                                    }
                                     ImGui::Checkbox(OBFUSCATE("RGB Crosshair"), &RgbCross);
                                     if (RgbCross)
                                     {
@@ -2022,17 +2019,6 @@ ImGui::EndChild();
                                 }
                             }
                           
-                            if (TeleportBool)
-                            {
-                                if (ImGui::TreeNode(OBFUSCATE("Player Teleport (Local)")))
-                                {
-                                    ImGui::Text(OBFUSCATE("Z Pos:"));
-                                    ImGui::SameLine();
-                                    ImGui::SliderInt(OBFUSCATE("##telepoetvalue"), &TeleportValue, -88, 300);
-                                    ImGui::TreePop();
-                                }
-                            }
-
                             if (SpinPlayer)
                             {
                                 if (ImGui::TreeNode(OBFUSCATE("Spin Player")))
@@ -3548,24 +3534,6 @@ void RunMemoryFeatures()
         }
     }
 
-    static bool s_teleportWasOn = false;
-    if (TeleportBool)
-    {
-        USceneComponent *MeshContainer = g_PlayerCharacter->MeshContainer;
-        if (Tools::IsPtrValid(MeshContainer))
-        {
-            s_teleportWasOn = true;
-            MeshContainer->RelativeLocation.Z = (float)TeleportValue;
-        }
-    }
-    else if (s_teleportWasOn)
-    {
-        s_teleportWasOn = false;
-        USceneComponent *MeshContainer = g_PlayerCharacter->MeshContainer;
-        if (Tools::IsPtrValid(MeshContainer))
-            MeshContainer->RelativeLocation.Z = 0.f;
-    }
-
     static bool s_ipadViewWasOn = false;
     UCameraComponent *ThirdPersonCam = g_PlayerCharacter->ThirdPersonCameraComponent;
     UCameraComponent *FPPCameraComp = g_PlayerCharacter->FPPCameraComp;
@@ -4538,62 +4506,6 @@ void RunMemoryFeatures()
             }
             s_noGrassWasOn = NoGrass;
             s_noFogWasOn = NoFog;
-        }
-    }
-
-    static bool s_magicWasOn = false;
-    static uintptr_t s_magicBoxElems = 0;
-    static float s_origMagicX = 0.f;
-    static float s_origMagicY = 0.f;
-    static float s_origMagicZ = 0.f;
-    if (MagicBullet || s_magicWasOn)
-    {
-        uintptr_t Mesh = *(uintptr_t *)((uintptr_t)g_PlayerCharacter + Magic::Mesh_offset);
-        if (Tools::IsPtrValid((void *)Mesh))
-        {
-            uintptr_t Skeletal = *(uintptr_t *)(Mesh + Magic::SkeletalMesh_Offset);
-            if (Tools::IsPtrValid((void *)Skeletal))
-            {
-                uintptr_t Asset = *(uintptr_t *)(Skeletal + Magic::Asset_Offset);
-                if (Tools::IsPtrValid((void *)Asset))
-                {
-                    uintptr_t ArraySkeletal = *(uintptr_t *)(Asset + Magic::ArraySkeletal);
-                    int32_t BodyCount = *(int32_t *)(Asset + Magic::ArraySkeletal + sizeof(uintptr_t));
-                    if (Tools::IsPtrValid((void *)ArraySkeletal) && BodyCount > 14)
-                    {
-                        uintptr_t SkeletalBodySetup = *(uintptr_t *)(ArraySkeletal + sizeof(uintptr_t) * 14);
-                        if (Tools::IsPtrValid((void *)SkeletalBodySetup))
-                        {
-                            uintptr_t BoxElems = *(uintptr_t *)(SkeletalBodySetup + Magic::BoxElems_Offset);
-                            int32_t BoxCount = *(int32_t *)(SkeletalBodySetup + Magic::BoxElems_Offset + sizeof(uintptr_t));
-                            if (Tools::IsPtrValid((void *)BoxElems) && BoxCount > 0)
-                            {
-                                if (s_magicBoxElems != BoxElems)
-                                {
-                                    s_magicBoxElems = BoxElems;
-                                    s_origMagicX = *(float *)(BoxElems + Magic::Xpos);
-                                    s_origMagicY = *(float *)(BoxElems + Magic::Ypos);
-                                    s_origMagicZ = *(float *)(BoxElems + Magic::Zpos);
-                                }
-                                if (MagicBullet)
-                                {
-                                    s_magicWasOn = true;
-                                    *(float *)(BoxElems + Magic::Xpos) = (float)MagicValue;
-                                    *(float *)(BoxElems + Magic::Ypos) = (float)MagicValue;
-                                    *(float *)(BoxElems + Magic::Zpos) = (float)MagicValue;
-                                }
-                                else if (s_magicWasOn)
-                                {
-                                    s_magicWasOn = false;
-                                    *(float *)(BoxElems + Magic::Xpos) = s_origMagicX;
-                                    *(float *)(BoxElems + Magic::Ypos) = s_origMagicY;
-                                    *(float *)(BoxElems + Magic::Zpos) = s_origMagicZ;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 
