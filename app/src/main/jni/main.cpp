@@ -3129,8 +3129,10 @@ void RunMemoryFeatures()
         if (s_lastScopeCam != ScopeCameraComp)
         {
             s_lastScopeCam = ScopeCameraComp;
-            if (ScopeCameraComp->FieldOfView > 1.0f)
-                s_origScopeFov = ScopeCameraComp->FieldOfView;
+            FMinimalViewInfo scopeView{};
+            ScopeCameraComp->GetCameraView(0.0f, &scopeView);
+            if (scopeView.FOV > 1.0f)
+                s_origScopeFov = scopeView.FOV;
         }
         if (ScopeFov)
         {
