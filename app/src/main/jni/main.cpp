@@ -4185,7 +4185,7 @@ void RunMemoryFeatures()
                         (tgtPos.X - startLoc.X) * (tgtPos.X - startLoc.X) +
                         (tgtPos.Y - startLoc.Y) * (tgtPos.Y - startLoc.Y) +
                         (tgtPos.Z - startLoc.Z) * (tgtPos.Z - startLoc.Z));
-                    float throwSpd = (tc->GetThrowMode() == EThrowGrenadeMode::EThrowGrenadeMode__LowThrow) ? 1050.0f : 1850.0f;
+                    float throwSpd = (tc->GetThrowMode() == EThrowGrenadeMode::LowThrowMode) ? 1050.0f : 1850.0f;
                     float estTime = std::min(2.2f, rawDist / throwSpd);
                     FVector predPos{
                         tgtPos.X + vel.X * estTime * 0.75f,
@@ -4240,7 +4240,7 @@ void RunMemoryFeatures()
                     float d = sqrtf(diff.X * diff.X + diff.Y * diff.Y + diff.Z * diff.Z);
                     if (d <= 140.0f)
                     {
-                        ep->K2_SetActorLocation(tgtPos, false, &dummyHit, true);
+                        ep->K2_SetActorLocation(tgtPos, false, true, &dummyHit);
                     }
                     else if (d <= 4500.0f)
                     {
@@ -4250,7 +4250,7 @@ void RunMemoryFeatures()
                             curPos.Y + (diff.Y / d) * step,
                             curPos.Z + (diff.Z / d) * step
                         };
-                        ep->K2_SetActorLocation(nextPos, false, &dummyHit, true);
+                        ep->K2_SetActorLocation(nextPos, false, true, &dummyHit);
                         if (Tools::IsPtrValid(ep->ProjectileMovement))
                         {
                             ep->ProjectileMovement->ProjectileGravityScale = 0.0f;
@@ -4276,7 +4276,7 @@ void RunMemoryFeatures()
                     float d = sqrtf(diff.X * diff.X + diff.Y * diff.Y + diff.Z * diff.Z);
                     if (d <= 140.0f)
                     {
-                        gr->K2_SetActorLocation(tgtPos, false, &dummyHit, true);
+                        gr->K2_SetActorLocation(tgtPos, false, true, &dummyHit);
                     }
                     else if (d <= 4500.0f)
                     {
@@ -4286,7 +4286,7 @@ void RunMemoryFeatures()
                             curPos.Y + (diff.Y / d) * step,
                             curPos.Z + (diff.Z / d) * step
                         };
-                        gr->K2_SetActorLocation(nextPos, false, &dummyHit, true);
+                        gr->K2_SetActorLocation(nextPos, false, true, &dummyHit);
                     }
                 }
             }
