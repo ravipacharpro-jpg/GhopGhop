@@ -139,6 +139,7 @@ int SlowMode = 0;
 int InstantHitValue = 3000;
 int IpadViewValue = 115;
 int XEffectSizez = 60;
+int XEffectStyle = 0; // 0=Wave RGB, 1=Fire Flame, 2=Lightning, 3=Blood Splatter
 int FastShootValue = 35;
 int FastRunMode = 0;
 float FastRunValue = 1.500f;

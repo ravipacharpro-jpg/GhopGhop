@@ -177,6 +177,7 @@ void SaveConfig()
     ini.SetBoolValue("Memory", "Instant Hit", InstantHit);
     ini.SetBoolValue("Memory", "Fast Parachute", FastParachute);
     ini.SetBoolValue("Memory", "X Effect", XEffect);
+    ini.SetLongValue("Memory", "X Effect Style", XEffectStyle);
     ini.SetBoolValue("Memory", "Universal Holo Camo", HoloCamo);
     ini.SetBoolValue("Memory", "Smart Loot", SmartLoot);
     ini.SetBoolValue("Memory", "Rgb X Effect", RgbXEffect);
@@ -425,6 +426,7 @@ void LoadConfig()
     SmallCrosshair = ini.GetBoolValue("Memory", "Small Crosshair", false);
     RgbXEffect = ini.GetBoolValue("Memory", "Rgb X Effect", false);
     XEffect = ini.GetBoolValue("Memory", "X Effect", false);
+    XEffectStyle = (int)ini.GetLongValue("Memory", "X Effect Style", 0);
     HoloCamo = ini.GetBoolValue("Memory", "Universal Holo Camo", false);
     SmartLoot = ini.GetBoolValue("Memory", "Smart Loot", false);
     FastParachute = ini.GetBoolValue("Memory", "Fast Parachute", false);
@@ -568,6 +570,7 @@ void UnloadConfig()
     InstantHitValue = 3000;
     IpadViewValue = 115;
     XEffectSizez = 60;
+    XEffectStyle = 0;
     FastRunMode = 0;
     FastRunValue = 1.500f;
     FastShootValue = 35;

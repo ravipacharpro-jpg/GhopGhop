@@ -521,13 +521,6 @@ namespace GhopOverlay
     inline std::atomic<float>         g_HitFxDmg{0.0f};
     inline std::atomic<bool>          g_HitFxHead{false};
 
-    inline void TriggerHitFx(float dmg, bool isHead)
-    {
-        g_HitFxDmg.store(dmg, std::memory_order_relaxed);
-        g_HitFxHead.store(isHead, std::memory_order_relaxed);
-        g_HitFxTime.store(GetMonotonicSeconds(), std::memory_order_release);
-    }
-
     inline int FastStaticHelmLv(int itemId)
     {
         if (itemId == 502001) return 1;
@@ -569,6 +562,13 @@ namespace GhopOverlay
         struct timespec ts{};
         clock_gettime(CLOCK_MONOTONIC, &ts);
         return static_cast<double>(ts.tv_sec) + static_cast<double>(ts.tv_nsec) * 1e-9;
+    }
+
+    inline void TriggerHitFx(float dmg, bool isHead)
+    {
+        g_HitFxDmg.store(dmg, std::memory_order_relaxed);
+        g_HitFxHead.store(isHead, std::memory_order_relaxed);
+        g_HitFxTime.store(GetMonotonicSeconds(), std::memory_order_release);
     }
 
     inline ImU32 HsvToCol32(float h, float s, float v, int alpha = 255)

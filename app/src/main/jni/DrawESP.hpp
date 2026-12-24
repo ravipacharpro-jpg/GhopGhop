@@ -1837,31 +1837,142 @@ if (CheckAccess && CheckAccess2 == 1)
 						float r2 = armLen * (0.68f + 0.72f * p);
 						int ringAlpha1 = std::max(0, std::min(220, (int)(175.0f * fade)));
 						int ringAlpha2 = std::max(0, std::min(180, (int)(110.0f * (1.0f - p))));
-						draw->AddCircle(ImVec2(cx, cy), r1, pickArmCol(0.15f, ringAlpha1), 40, 2.2f);
-						draw->AddCircle(ImVec2(cx, cy), r2, pickArmCol(0.55f, ringAlpha2), 40, 1.4f);
 
-						// 4 diagonal multi-segment RGB wave arms
 						static const float kDirs[4][2] = {
 							{-0.70710678f, -0.70710678f},
 							{ 0.70710678f, -0.70710678f},
 							{-0.70710678f,  0.70710678f},
 							{ 0.70710678f,  0.70710678f}
 						};
-						const int kSegs = 5;
 						float coreThick = std::max(2.6f, std::min(5.2f, armLen * 0.045f));
-						for (int a = 0; a < 4; ++a)
+						int styleMode = XEffectStyle;
+						float speedMul = std::max(1.0f, XEffectSpeed);
+						ImU32 dmgCol = pickArmCol(0.35f, alphaMain);
+
+						if (styleMode == 1)
 						{
-							for (int s = 0; s < kSegs; ++s)
+							// Style 1: Fire Flame (molten gold -> orange -> crimson flames + rising embers)
+							ImU32 ringGlow = IM_COL32(255, 110, 20, ringAlpha1);
+							ImU32 ringCore = IM_COL32(255, 210, 70, ringAlpha2);
+							draw->AddCircle(ImVec2(cx, cy), r1, ringGlow, 40, 2.6f);
+							draw->AddCircle(ImVec2(cx, cy), r2, ringCore, 40, 1.5f);
+							const int kSegs = 6;
+							for (int a = 0; a < 4; ++a)
 							{
-								float t0 = (float)s / (float)kSegs;
-								float t1 = (float)(s + 1) / (float)kSegs;
-								float d0 = gap + armLen * t0;
-								float d1 = gap + armLen * t1;
-								ImVec2 p0(cx + kDirs[a][0] * d0, cy + kDirs[a][1] * d0);
-								ImVec2 p1(cx + kDirs[a][0] * d1, cy + kDirs[a][1] * d1);
-								float hueOff = (float)a * 0.22f + t0 * 0.28f;
-								draw->AddLine(p0, p1, pickArmCol(hueOff, (int)(alphaMain * 0.38f)), coreThick * 2.4f);
-								draw->AddLine(p0, p1, pickArmCol(hueOff, alphaMain), coreThick);
+								float nx = -kDirs[a][1];
+								float ny =  kDirs[a][0];
+								for (int s = 0; s < kSegs; ++s)
+								{
+									float t0 = (float)s / (float)kSegs;
+									float t1 = (float)(s + 1) / (float)kSegs;
+									float wave0 = sinf((float)(espTime * 16.0 * speedMul * 0.25) + t0 * 5.5f + a * 1.3f) * (armLen * 0.08f) * t0;
+									float wave1 = sinf((float)(espTime * 16.0 * speedMul * 0.25) + t1 * 5.5f + a * 1.3f) * (armLen * 0.08f) * t1;
+									float d0 = gap + armLen * t0;
+									float d1 = gap + armLen * t1;
+									ImVec2 p0(cx + kDirs[a][0] * d0 + nx * wave0, cy + kDirs[a][1] * d0 + ny * wave0 - p * t0 * 10.0f);
+									ImVec2 p1(cx + kDirs[a][0] * d1 + nx * wave1, cy + kDirs[a][1] * d1 + ny * wave1 - p * t1 * 10.0f);
+									int cr = 255;
+									int cg = (int)(225.0f * (1.0f - t0 * 0.78f));
+									int cb = (int)(65.0f * (1.0f - t0));
+									draw->AddLine(p0, p1, IM_COL32(255, 65, 10, (int)(alphaMain * 0.45f)), coreThick * 2.8f);
+									draw->AddLine(p0, p1, IM_COL32(cr, cg, cb, alphaMain), coreThick * (1.25f - 0.45f * t0));
+								}
+							}
+							// Rising fire embers
+							for (int e = 0; e < 10; ++e)
+							{
+								float ang = e * 0.6283f + (float)hitTime * 3.1f;
+								float dist = gap + armLen * (0.35f + 0.75f * p + 0.08f * (e % 3));
+								ImVec2 ep(cx + cosf(ang) * dist, cy + sinf(ang) * dist - p * (18.0f + (e % 4) * 8.0f));
+								draw->AddCircleFilled(ep, 2.2f + (e % 2) * 1.1f, IM_COL32(255, 185 - (e * 12) % 90, 30, alphaMain), 8);
+							}
+							dmgCol = IM_COL32(255, 185, 55, alphaMain);
+						}
+						else if (styleMode == 2)
+						{
+							// Style 2: Lightning (electric jagged sky-bolt arcs + branches)
+							ImU32 elecAura = IM_COL32(0, 210, 255, ringAlpha1);
+							ImU32 elecCore = IM_COL32(215, 248, 255, ringAlpha2);
+							draw->AddCircle(ImVec2(cx, cy), r1, elecAura, 36, 2.4f);
+							draw->AddCircle(ImVec2(cx, cy), r2, elecCore, 36, 1.3f);
+							unsigned int tickSeed = (unsigned int)(espTime * 28.0 * speedMul);
+							auto hashJ = [&](int idx) -> float {
+								unsigned int x = (unsigned int)(idx * 73856093u) ^ (tickSeed * 19349663u);
+								x = ((x >> 13) ^ x) * 1274126177u;
+								return ((float)(x & 1023u) / 1023.0f) * 2.0f - 1.0f;
+							};
+							const int kSegs = 6;
+							for (int a = 0; a < 4; ++a)
+							{
+								float nx = -kDirs[a][1];
+								float ny =  kDirs[a][0];
+								ImVec2 prev(cx + kDirs[a][0] * gap, cy + kDirs[a][1] * gap);
+								for (int s = 1; s <= kSegs; ++s)
+								{
+									float t = (float)s / (float)kSegs;
+									float d = gap + armLen * t;
+									float jit = (s < kSegs) ? hashJ(a * 17 + s) * (armLen * 0.14f) : 0.0f;
+									ImVec2 cur(cx + kDirs[a][0] * d + nx * jit, cy + kDirs[a][1] * d + ny * jit);
+									draw->AddLine(prev, cur, IM_COL32(20, 175, 255, (int)(alphaMain * 0.48f)), coreThick * 2.8f);
+									draw->AddLine(prev, cur, IM_COL32(225, 250, 255, alphaMain), coreThick * 0.92f);
+									// Forked secondary mini spark bolt
+									if (s == 3 || s == 5)
+									{
+										float side = (s == 3) ? 1.0f : -1.0f;
+										ImVec2 br(cur.x + (kDirs[a][0] * 0.4f + nx * side * 0.85f) * (armLen * 0.24f),
+												  cur.y + (kDirs[a][1] * 0.4f + ny * side * 0.85f) * (armLen * 0.24f));
+										draw->AddLine(cur, br, IM_COL32(80, 225, 255, (int)(alphaMain * 0.85f)), coreThick * 0.65f);
+									}
+									prev = cur;
+								}
+							}
+							dmgCol = IM_COL32(140, 240, 255, alphaMain);
+						}
+						else if (styleMode == 3)
+						{
+							// Style 3: Blood Splatter (deep crimson hit cross + spraying blood droplets)
+							ImU32 bloodRing = IM_COL32(185, 12, 24, ringAlpha1);
+							draw->AddCircle(ImVec2(cx, cy), r1, bloodRing, 36, 2.4f);
+							for (int a = 0; a < 4; ++a)
+							{
+								ImVec2 p0(cx + kDirs[a][0] * gap, cy + kDirs[a][1] * gap);
+								ImVec2 p1(cx + kDirs[a][0] * (gap + armLen * 0.92f), cy + kDirs[a][1] * (gap + armLen * 0.92f));
+								draw->AddLine(p0, p1, IM_COL32(120, 0, 12, (int)(alphaMain * 0.55f)), coreThick * 2.5f);
+								draw->AddLine(p0, p1, IM_COL32(235, 22, 38, alphaMain), coreThick * 1.1f);
+							}
+							for (int b = 0; b < 14; ++b)
+							{
+								float baseAng = (float)b * 0.4488f + fmodf((float)hitTime * 7.3f, 6.283f);
+								float spd = 0.45f + 0.75f * ((float)((b * 37) % 10) / 10.0f);
+								float dist = gap * 0.8f + armLen * spd * (0.35f + 0.85f * p);
+								float dropR = (2.2f + (float)(b % 3) * 1.4f) * (1.0f - 0.35f * p);
+								ImVec2 bp(cx + cosf(baseAng) * dist, cy + sinf(baseAng) * dist + p * p * 16.0f);
+								ImVec2 tail(cx + cosf(baseAng) * (dist * 0.78f), cy + sinf(baseAng) * (dist * 0.78f) + p * p * 10.0f);
+								draw->AddLine(tail, bp, IM_COL32(190, 14, 28, (int)(alphaMain * 0.75f)), dropR * 1.1f);
+								draw->AddCircleFilled(bp, dropR, IM_COL32(225, 18, 34, alphaMain), 10);
+							}
+							dmgCol = IM_COL32(255, 52, 68, alphaMain);
+						}
+						else
+						{
+							// Style 0: Wave RGB
+							draw->AddCircle(ImVec2(cx, cy), r1, pickArmCol(0.15f, ringAlpha1), 40, 2.2f);
+							draw->AddCircle(ImVec2(cx, cy), r2, pickArmCol(0.55f, ringAlpha2), 40, 1.4f);
+							const int kSegs = 5;
+							for (int a = 0; a < 4; ++a)
+							{
+								for (int s = 0; s < kSegs; ++s)
+								{
+									float t0 = (float)s / (float)kSegs;
+									float t1 = (float)(s + 1) / (float)kSegs;
+									float d0 = gap + armLen * t0;
+									float d1 = gap + armLen * t1;
+									ImVec2 p0(cx + kDirs[a][0] * d0, cy + kDirs[a][1] * d0);
+									ImVec2 p1(cx + kDirs[a][0] * d1, cy + kDirs[a][1] * d1);
+									float hueOff = (float)a * 0.22f + t0 * 0.28f;
+									draw->AddLine(p0, p1, pickArmCol(hueOff, (int)(alphaMain * 0.38f)), coreThick * 2.4f);
+									draw->AddLine(p0, p1, pickArmCol(hueOff, alphaMain), coreThick);
+								}
 							}
 						}
 
@@ -1875,8 +1986,8 @@ if (CheckAccess && CheckAccess2 == 1)
 							float tx = cx + gap + armLen * 0.58f;
 							float ty = cy - gap - armLen * 0.45f - p * 26.0f;
 							float fsz = std::max(14.0f, std::min(22.0f, armLen * 0.20f));
-							draw->AddText(nullptr, fsz, ImVec2(tx + 1.5f, ty + 1.5f), IM_COL32(0, 0, 0, alphaMain), dmgBuf);
-							draw->AddText(nullptr, fsz, ImVec2(tx, ty), pickArmCol(0.35f, alphaMain), dmgBuf);
+							draw->AddText(0, fsz, ImVec2(tx + 1.5f, ty + 1.5f), IM_COL32(0, 0, 0, alphaMain), dmgBuf);
+							draw->AddText(0, fsz, ImVec2(tx, ty), dmgCol, dmgBuf);
 						}
 					}
 				}

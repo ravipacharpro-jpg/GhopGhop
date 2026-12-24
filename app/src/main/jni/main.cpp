@@ -2072,33 +2072,46 @@ ImGui::EndChild();
 
                         if (XEffect)
                         {
-                            if (ImGui::TreeNode("X Effect (RGB Wave)"))
+                            if (ImGui::TreeNode("X Effect (Hit FX)"))
                             {
-                                ImGui::Text("Head hit color:");
+                                const char *fxStyles[] = {
+                                    oxorany("Wave RGB"),
+                                    oxorany("Fire Flame"),
+                                    oxorany("Lightning (Electric)"),
+                                    oxorany("Blood Splatter")
+                                };
+                                ImGui::Text("Effect Mode:");
                                 ImGui::SameLine();
-                                ImGui::ColorEdit4("##Head", testfuckencolor, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel);
-                                ImGui::SameLine();
-                                ImGui::Text("   Wave RGB");
-                                ImGui::SameLine();
-                                ImGui::Checkbox("##Random1", &HeadRandom);
+                                ImGui::Combo("##XFxMode", &XEffectStyle, fxStyles, IM_ARRAYSIZE(fxStyles));
 
-                                ImGui::Text("Body hit color:");
-                                ImGui::SameLine();
-                                ImGui::ColorEdit4("##Body", testfuckencolor2, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel);
-                                ImGui::SameLine();
-                                ImGui::Text("   Wave RGB");
-                                ImGui::SameLine();
-                                ImGui::Checkbox("##Random2", &BodyRandom);
-
-                                ImGui::Text("Scale:");
+                                ImGui::Text("Size / Power:");
                                 ImGui::SameLine();
                                 ImGui::SliderInt("##XEfct", &XEffectSizez, 10, 220, "%d");
 
-                                ImGui::Text("Wave Speed:");
+                                ImGui::Text("Speed:");
                                 ImGui::SameLine();
                                 ImGui::SliderFloat("##SpeedsXX", &XEffectSpeed, 1, 20, "x%.0f");
 
-                                if (ImGui::Button(OBFUSCATE("Test Wave Preview"), ImVec2(210, 28)))
+                                if (XEffectStyle == 0)
+                                {
+                                    ImGui::Text("Head color:");
+                                    ImGui::SameLine();
+                                    ImGui::ColorEdit4("##Head", testfuckencolor, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel);
+                                    ImGui::SameLine();
+                                    ImGui::Text("  Wave RGB");
+                                    ImGui::SameLine();
+                                    ImGui::Checkbox("##Random1", &HeadRandom);
+
+                                    ImGui::Text("Body color:");
+                                    ImGui::SameLine();
+                                    ImGui::ColorEdit4("##Body", testfuckencolor2, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel);
+                                    ImGui::SameLine();
+                                    ImGui::Text("  Wave RGB");
+                                    ImGui::SameLine();
+                                    ImGui::Checkbox("##Random2", &BodyRandom);
+                                }
+
+                                if (ImGui::Button(OBFUSCATE("Test Effect Preview"), ImVec2(220, 28)))
                                 {
                                     GhopOverlay::TriggerHitFx(44.0f, false);
                                 }
