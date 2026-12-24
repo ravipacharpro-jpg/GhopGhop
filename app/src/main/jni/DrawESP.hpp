@@ -1,3 +1,196 @@
+// Sleek Slate-Glass animated pill badge with FontAwesome icon + distance tag
+static void DrawEspPillTag(ImDrawList *dl, float x, float y, const char *icon,
+                           const std::string &title, int distM, ImU32 accentCol,
+                           float rawSize = 13.5f, bool pulseAnchor = false)
+{
+    if (!dl || title.empty())
+        return;
+
+    ImFont *fnt = ImGui::GetFont();
+    float fontSize = std::max(11.5f, std::min(17.5f, rawSize));
+    std::string label = (distM >= 0) ? (title + "  " + std::to_string(distM) + "m") : title;
+
+    ImVec2 iconSz = (icon && icon[0]) ? fnt->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, icon) : ImVec2(0, 0);
+    ImVec2 txtSz = fnt->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, label.c_str());
+
+    float iconGap = (icon && icon[0]) ? 5.5f : 0.0f;
+    float padX = 8.0f;
+    float padY = 3.5f;
+    float pillW = 3.0f + padX + iconSz.x + iconGap + txtSz.x + padX;
+    float pillH = std::max(iconSz.y, txtSz.y) + padY * 2.0f;
+
+    ImVec2 pMin(x - pillW * 0.5f, y - pillH * 0.5f);
+    ImVec2 pMax(x + pillW * 0.5f, y + pillH * 0.5f);
+
+    dl->AddRectFilled(pMin, pMax, IM_COL32(11, 14, 20, 205), 6.0f);
+    dl->AddRect(pMin, pMax, IM_COL32(38, 50, 72, 220), 6.0f, 0, 1.0f);
+    dl->AddRectFilled(pMin, ImVec2(pMin.x + 3.0f, pMax.y), accentCol, 3.0f);
+
+    float curX = pMin.x + 3.0f + padX;
+    if (icon && icon[0])
+    {
+        dl->AddText(fnt, fontSize, ImVec2(curX, y - iconSz.y * 0.5f), accentCol, icon);
+        curX += iconSz.x + iconGap;
+    }
+    dl->AddText(fnt, fontSize, ImVec2(curX, y - txtSz.y * 0.5f), IM_COL32(238, 244, 250, 255), label.c_str());
+
+    if (pulseAnchor)
+    {
+        float t = (float)ImGui::GetTime();
+        float pulse = 0.5f + 0.5f * sinf(t * 4.5f);
+        ImVec2 anchor(x, pMax.y + 5.0f);
+        dl->AddCircle(anchor, 3.5f + pulse * 3.0f, (accentCol & 0x00FFFFFF) | ((ImU32)((1.0f - pulse) * 180.0f) << 24), 16, 1.2f);
+        dl->AddCircleFilled(anchor, 2.4f, accentCol, 12);
+    }
+}
+
+// Dynamic Island HUD Counter (ported cleanly from 5_6204086014328186056.h onto BGMI 4.7 SDK)
+static void DrawDynamicIslandCounter(ImDrawList *dl, int screenW, ASTExtraPlayerCharacter *localPlayer,
+                                     int totalEnemies, int totalBots)
+{
+    if (!dl || !localPlayer || screenW <= 0)
+        return;
+
+    enum IslandState { ISLAND_IDLE = 0, ISLAND_WALK = 1, ISLAND_JUMP = 2, ISLAND_CROUCH = 3, ISLAND_AIM = 4 };
+    static float s_islandAnimTime = 0.0f;
+    static float s_walkLerp = 0.0f;
+    static float s_jumpLerp = 0.0f;
+    static float s_crouchLerp = 0.0f;
+    static float s_aimLerp = 0.0f;
+
+    ImGuiIO &io = ImGui::GetIO();
+    float dt = std::min(io.DeltaTime, 0.05f);
+    s_islandAnimTime += dt;
+
+    bool bAim = (localPlayer->bIsGunADS || localPlayer->bIsWeaponFiring);
+    bool bJump = (Tools::IsPtrValid(localPlayer->CharacterMovement) && localPlayer->CharacterMovement->IsFalling());
+    bool bCrouch = (localPlayer->PoseState == ESTEPoseState::ESTEPoseState__Crouch ||
+                    localPlayer->PoseState == ESTEPoseState::ESTEPoseState__CrouchSprint);
+    FVector vel = localPlayer->GetVelocity();
+    bool bWalk = (fabsf(vel.X) > 25.0f || fabsf(vel.Y) > 25.0f);
+
+    IslandState curState = ISLAND_IDLE;
+    if (bAim) curState = ISLAND_AIM;
+    else if (bJump) curState = ISLAND_JUMP;
+    else if (bCrouch) curState = ISLAND_CROUCH;
+    else if (bWalk) curState = ISLAND_WALK;
+
+    const float lerpSpeed = 5.0f;
+    s_walkLerp   = (curState == ISLAND_WALK)   ? std::min(s_walkLerp + dt * lerpSpeed, 1.0f)   : std::max(s_walkLerp - dt * lerpSpeed, 0.0f);
+    s_jumpLerp   = (curState == ISLAND_JUMP)   ? std::min(s_jumpLerp + dt * lerpSpeed, 1.0f)   : std::max(s_jumpLerp - dt * lerpSpeed, 0.0f);
+    s_crouchLerp = (curState == ISLAND_CROUCH) ? std::min(s_crouchLerp + dt * lerpSpeed, 1.0f) : std::max(s_crouchLerp - dt * lerpSpeed, 0.0f);
+    s_aimLerp    = (curState == ISLAND_AIM)    ? std::min(s_aimLerp + dt * lerpSpeed, 1.0f)    : std::max(s_aimLerp - dt * lerpSpeed, 0.0f);
+
+    float curScale  = 1.0f - (1.0f - 0.88f) * s_crouchLerp;
+    float curY      = 46.0f + s_jumpLerp * (-8.0f);
+    float curWidth  = (226.0f + 54.0f * std::max(s_walkLerp, s_aimLerp)) * curScale;
+    float curHeight = 32.0f * curScale;
+
+    ImVec2 center(screenW * 0.5f, curY);
+    ImVec2 pMin(center.x - curWidth * 0.5f, center.y - curHeight * 0.5f);
+    ImVec2 pMax(center.x + curWidth * 0.5f, center.y + curHeight * 0.5f);
+    float radius = curHeight * 0.5f;
+
+    ImU32 userAccent = ImColor(Settings::ESP::Color::Count[0], Settings::ESP::Color::Count[1],
+                               Settings::ESP::Color::Count[2], Settings::ESP::Color::Count[3]);
+    bool threatNear = (totalEnemies + totalBots > 0);
+    ImU32 glowBase = (curState == ISLAND_AIM || threatNear)
+        ? IM_COL32(255, 46, 84, 255)
+        : (userAccent & 0x00FFFFFF) | 0xFF000000;
+
+    // Symmetrical multi-layer glow centered on IslandCenter
+    for (int i = 3; i >= 1; i--)
+    {
+        float pad = i * 3.0f * curScale;
+        ImU32 alphaBits = (ImU32)((18 + (4 - i) * 12)) << 24;
+        dl->AddRectFilled(
+            ImVec2(pMin.x - pad, pMin.y - pad),
+            ImVec2(pMax.x + pad, pMax.y + pad),
+            (glowBase & 0x00FFFFFF) | alphaBits,
+            radius + pad);
+    }
+
+    // Drop shadow + dark Slate-Glass pill body + top highlight
+    dl->AddRectFilled(ImVec2(pMin.x, pMin.y + 4.0f * curScale), ImVec2(pMax.x, pMax.y + 4.0f * curScale), IM_COL32(0, 0, 0, 95), radius);
+    dl->AddRectFilled(pMin, pMax, IM_COL32(11, 14, 20, 235), radius);
+    dl->AddRect(pMin, pMax, threatNear ? IM_COL32(255, 46, 84, 175) : IM_COL32(38, 50, 72, 225), radius, 0, 1.1f);
+    dl->AddLine(ImVec2(pMin.x + radius, pMin.y + 1.5f), ImVec2(pMax.x - radius, pMin.y + 1.5f), IM_COL32(255, 255, 255, 55), 1.2f);
+
+    ImFont *fnt = ImGui::GetFont();
+    float badgeFontSz = 14.0f * curScale;
+    float dotRadius = 5.5f * curScale;
+
+    // Left: Real Players (Crimson dot + count)
+    ImVec2 dotLeft(pMin.x + 16.0f * curScale, center.y);
+    dl->AddCircleFilled(dotLeft, dotRadius, IM_COL32(255, 46, 84, 255), 16);
+    std::string realStr = std::to_string(totalEnemies);
+    ImVec2 realSz = fnt->CalcTextSizeA(badgeFontSz, FLT_MAX, 0.0f, realStr.c_str());
+    dl->AddText(fnt, badgeFontSz, ImVec2(dotLeft.x + dotRadius + 6.0f, center.y - realSz.y * 0.5f), IM_COL32(240, 245, 252, 255), realStr.c_str());
+
+    // Right: Bots (Emerald dot + count)
+    ImVec2 dotRight(pMax.x - 16.0f * curScale, center.y);
+    dl->AddCircleFilled(dotRight, dotRadius, IM_COL32(25, 216, 117, 255), 16);
+    std::string botStr = std::to_string(totalBots);
+    ImVec2 botSz = fnt->CalcTextSizeA(badgeFontSz, FLT_MAX, 0.0f, botStr.c_str());
+    dl->AddText(fnt, badgeFontSz, ImVec2(dotRight.x - dotRadius - 6.0f - botSz.x, center.y - botSz.y * 0.5f), IM_COL32(240, 245, 252, 255), botStr.c_str());
+
+    // Center live status (Ammo / Jump / Crouch / Move / Idle)
+    std::string centerStr;
+    ImU32 centerCol = IM_COL32(200, 212, 228, 255);
+    float centerYOffset = 0.0f;
+
+    if (curState == ISLAND_AIM)
+    {
+        int curAmmo = 0, maxAmmo = 0;
+        auto wmc = localPlayer->WeaponManagerComponent;
+        if (Tools::IsPtrValid(wmc))
+        {
+            auto curWep = (ASTExtraShootWeapon *)wmc->CurrentWeaponReplicated;
+            if (!isObjectInvalid(curWep))
+            {
+                curAmmo = curWep->GetCurBulletNumInClipForUI();
+                maxAmmo = curWep->CurMaxBulletNumInOneClip;
+            }
+        }
+        centerStr = (maxAmmo > 0)
+            ? (std::string(ICON_FA_CROSSHAIRS " ") + std::to_string(curAmmo) + "/" + std::to_string(maxAmmo))
+            : std::string(ICON_FA_CROSSHAIRS " AIM");
+        centerCol = IM_COL32(255, 215, 70, 255);
+    }
+    else if (curState == ISLAND_JUMP)
+    {
+        centerYOffset = sinf(s_islandAnimTime * 8.0f) * 2.0f;
+        centerStr = ICON_FA_ARROW_UP " JUMP";
+        centerCol = IM_COL32(0, 229, 255, 255);
+    }
+    else if (curState == ISLAND_CROUCH)
+    {
+        centerStr = ICON_FA_ARROW_DOWN " CROUCH";
+        centerCol = IM_COL32(170, 185, 205, 255);
+    }
+    else if (curState == ISLAND_WALK)
+    {
+        int a = 185 + (int)(70.0f * fabsf(sinf(s_islandAnimTime * 4.0f)));
+        centerStr = ICON_FA_RUNNING " MOVE";
+        centerCol = IM_COL32(0, 229, 255, a);
+    }
+    else
+    {
+        centerStr = threatNear ? (ICON_FA_SKULL " ALERT") : (ICON_FA_SHIELD_ALT " CLEAR");
+        centerCol = threatNear ? IM_COL32(255, 95, 120, 255) : IM_COL32(130, 150, 175, 255);
+    }
+
+    float centerFontSz = 14.0f * curScale;
+    ImVec2 cSz = fnt->CalcTextSizeA(centerFontSz, FLT_MAX, 0.0f, centerStr.c_str());
+    dl->AddText(fnt, centerFontSz, ImVec2(center.x - cSz.x * 0.5f, center.y - cSz.y * 0.5f + centerYOffset), centerCol, centerStr.c_str());
+
+    if (curState == ISLAND_JUMP && s_jumpLerp > 0.2f)
+    {
+        int tailA = (int)((1.0f - s_jumpLerp) * 140.0f);
+        dl->AddRectFilled(ImVec2(pMin.x + 18.0f, pMax.y + 2.0f), ImVec2(pMax.x - 18.0f, pMax.y + 5.0f), IM_COL32(0, 229, 255, tailA), 3.0f);
+    }
+}
+
 void GameInformationThread()
 {
 if (CheckAccess && CheckAccess2 == 1)
@@ -470,13 +663,11 @@ if (CheckAccess && CheckAccess2 == 1)
 					
 						if (EnemyWeapon)
 						{
-							int baseOffsetWp = 22;
-
+							int baseOffsetWp = 24;
 							if (HealthStyle == 1)
 								baseOffsetWp += 8;
 
-
-						     std::string weaponname = "Fist";
+							std::string weaponname = "Fist";
 							if (auto WeaponManagerComponent = Player->WeaponManagerComponent)
 							{
 								auto PropSlot = WeaponManagerComponent->GetCurrentUsingPropSlot();
@@ -488,24 +679,25 @@ if (CheckAccess && CheckAccess2 == 1)
 									}
 								}
 							}
-							
-										
-							auto weaponTextSize = ImGui::CalcTextSize2(weaponname.c_str(), 0, Settings::ESP::Size::EnemyWeapon);							
-          
-              			if (weaponname == "Fist")
+
+							ImU32 wpCol;
+							const char *wpIcon = ICON_FA_CROSSHAIRS;
+							if (weaponname == "Fist")
 							{
-								DrawBorderString(font2, Settings::ESP::Size::EnemyWeapon, weaponname, Screen.X, Screen.Y - baseOffsetWp, IM_COL32(0, 255, 0, 255), true);
+								wpCol = IM_COL32(25, 216, 117, 255);
+								wpIcon = ICON_FA_BOLT;
+							}
+							else if (playerstatus(Player->CurrentStates) == "RELOADING")
+							{
+								float pulse = 0.5f + 0.5f * sinf((float)ImGui::GetTime() * 8.0f);
+								wpCol = IM_COL32(255, (int)(40 + pulse * 60), 80, 255);
 							}
 							else
 							{
-						if (playerstatus(Player->CurrentStates) == "RELOADING")
-						   {
-						DrawBorderString(font2, Settings::ESP::Size::EnemyWeapon, weaponname, Screen.X, Screen.Y - baseOffsetWp, IM_COL32(255, 0, 0, 255), true);
-							} else {
-						DrawBorderString(font2, Settings::ESP::Size::EnemyWeapon, weaponname, Screen.X, Screen.Y - baseOffsetWp, ImColor(Settings::ESP::Color::EnemyWeapon[0], Settings::ESP::Color::EnemyWeapon[1], Settings::ESP::Color::EnemyWeapon[2], Settings::ESP::Color::EnemyWeapon[3]), true); 
-						 }					  
-                         }
-                         }
+								wpCol = ImColor(Settings::ESP::Color::EnemyWeapon[0], Settings::ESP::Color::EnemyWeapon[1], Settings::ESP::Color::EnemyWeapon[2], Settings::ESP::Color::EnemyWeapon[3]);
+							}
+							DrawEspPillTag(draw, Screen.X, Screen.Y - baseOffsetWp, wpIcon, weaponname, -1, wpCol, Settings::ESP::Size::EnemyWeapon, false);
+						}
 
 
 						
@@ -742,341 +934,107 @@ DrawBorderString(font2, Settings::ESP::Size::TextHealth, Text, Screen.X, (Screen
 									draw->AddTriangleFilled(p1, p2, p3, IM_COL32(255,255,255,255)); // Red triangle
 								}
 							}
+							int distM = (int)Distance;
 							if (classname == oxorany("Airdrop"))
 							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::CrateBox, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Airdrop[0], Settings::ESP::ItemColor::Airdrop[1], Settings::ESP::ItemColor::Airdrop[2], Settings::ESP::ItemColor::Airdrop[3]), true);
+								ImU32 col = ImColor(Settings::ESP::ItemColor::Airdrop[0], Settings::ESP::ItemColor::Airdrop[1], Settings::ESP::ItemColor::Airdrop[2], Settings::ESP::ItemColor::Airdrop[3]);
+								DrawEspPillTag(draw, Screen.X, Screen.Y, ICON_FA_PARACHUTE_BOX, classname, distM, col, Settings::ESP::ItemSize::CrateBox, true);
 							}
+							else if (CrateBoxESP && classname == oxorany("Death Box"))
+							{
+								ImU32 col = ImColor(Settings::ESP::ItemColor::CrateBox[0], Settings::ESP::ItemColor::CrateBox[1], Settings::ESP::ItemColor::CrateBox[2], Settings::ESP::ItemColor::CrateBox[3]);
+								DrawEspPillTag(draw, Screen.X, Screen.Y, ICON_FA_BOX, classname, distM, col, Settings::ESP::ItemSize::CrateBox, true);
+							}
+							else if (ItemsESP)
+							{
+								static const struct {
+									bool *enabled;
+									const char *name;
+									float *size;
+									float *color;
+									const char *icon;
+								} kItemRules[] = {
+									{&Settings::ESP::Item::AKM, "AKM", &Settings::ESP::ItemSize::AKM, Settings::ESP::ItemColor::AKM, ICON_FA_CROSSHAIRS},
+									{&Settings::ESP::Item::M762, "M762", &Settings::ESP::ItemSize::M762, Settings::ESP::ItemColor::M762, ICON_FA_CROSSHAIRS},
+									{&Settings::ESP::Item::Mk47Mutant, "Mk47 Mutant", &Settings::ESP::ItemSize::Mk47Mutant, Settings::ESP::ItemColor::Mk47Mutant, ICON_FA_CROSSHAIRS},
+									{&Settings::ESP::Item::DP28, "DP28", &Settings::ESP::ItemSize::DP28, Settings::ESP::ItemColor::DP28, ICON_FA_CROSSHAIRS},
+									{&Settings::ESP::Item::Scarl, "SCAR-L", &Settings::ESP::ItemSize::Scarl, Settings::ESP::ItemColor::Scarl, ICON_FA_CROSSHAIRS},
+									{&Settings::ESP::Item::M416, "M416", &Settings::ESP::ItemSize::M416, Settings::ESP::ItemColor::M416, ICON_FA_CROSSHAIRS},
+									{&Settings::ESP::Item::M16A4, "M16A4", &Settings::ESP::ItemSize::M16A4, Settings::ESP::ItemColor::M16A4, ICON_FA_CROSSHAIRS},
+									{&Settings::ESP::Item::G36C, "G36C", &Settings::ESP::ItemSize::G36C, Settings::ESP::ItemColor::G36C, ICON_FA_CROSSHAIRS},
+									{&Settings::ESP::Item::QBZ, "QBZ", &Settings::ESP::ItemSize::QBZ, Settings::ESP::ItemColor::QBZ, ICON_FA_CROSSHAIRS},
+									{&Settings::ESP::Item::QBU, "QBU", &Settings::ESP::ItemSize::QBU, Settings::ESP::ItemColor::QBU, ICON_FA_CROSSHAIRS},
+									{&Settings::ESP::Item::SLR, "SLR", &Settings::ESP::ItemSize::SLR, Settings::ESP::ItemColor::SLR, ICON_FA_CROSSHAIRS},
+									{&Settings::ESP::Item::Mini14, "Mini-14", &Settings::ESP::ItemSize::Mini14, Settings::ESP::ItemColor::Mini14, ICON_FA_CROSSHAIRS},
+									{&Settings::ESP::Item::M24, "M24", &Settings::ESP::ItemSize::M24, Settings::ESP::ItemColor::M24, ICON_FA_CROSSHAIRS},
+									{&Settings::ESP::Item::Kar98k, "Kar98k", &Settings::ESP::ItemSize::Kar98k, Settings::ESP::ItemColor::Kar98k, ICON_FA_CROSSHAIRS},
+									{&Settings::ESP::Item::PP19Bizon, "PP19", &Settings::ESP::ItemSize::PP19Bizon, Settings::ESP::ItemColor::PP19Bizon, ICON_FA_CROSSHAIRS},
+									{&Settings::ESP::Item::ThompsonSMG, "Tommy Gun", &Settings::ESP::ItemSize::ThompsonSMG, Settings::ESP::ItemColor::ThompsonSMG, ICON_FA_CROSSHAIRS},
+									{&Settings::ESP::Item::MP5K, "MP5K", &Settings::ESP::ItemSize::MP5K, Settings::ESP::ItemColor::MP5K, ICON_FA_CROSSHAIRS},
+									{&Settings::ESP::Item::UMP45, "UMP9", &Settings::ESP::ItemSize::UMP45, Settings::ESP::ItemColor::UMP45, ICON_FA_CROSSHAIRS},
+									{&Settings::ESP::Item::Uzi, "Uzi", &Settings::ESP::ItemSize::Uzi, Settings::ESP::ItemColor::Uzi, ICON_FA_CROSSHAIRS},
+									{&Settings::ESP::Item::Pan, "Pan", &Settings::ESP::ItemSize::Pan, Settings::ESP::ItemColor::Pan, ICON_FA_SHIELD_ALT},
+									{&Settings::ESP::Item::FlareGun, "Flare Gun", &Settings::ESP::ItemSize::FlareGun, Settings::ESP::ItemColor::FlareGun, ICON_FA_CROSSHAIRS},
+									{&Settings::ESP::Item::FlareGun, "Portal", &Settings::ESP::ItemSize::FlareGun, Settings::ESP::ItemColor::FlareGun, ICON_FA_BOLT},
+									{&Settings::ESP::Item::FlareGun, "Dance Grenade", &Settings::ESP::ItemSize::FlareGun, Settings::ESP::ItemColor::FlareGun, ICON_FA_BOMB},
+									{&Settings::ESP::Item::FlareAmmo, "Flare", &Settings::ESP::ItemSize::FlareAmmo, Settings::ESP::ItemColor::FlareAmmo, ICON_FA_BOLT},
+									{&Settings::ESP::Item::Ammo772, "7.62mm", &Settings::ESP::ItemSize::Ammo772, Settings::ESP::ItemColor::Ammo772, ICON_FA_BOLT},
+									{&Settings::ESP::Item::Ammo556, "5.56mm", &Settings::ESP::ItemSize::Ammo556, Settings::ESP::ItemColor::Ammo556, ICON_FA_BOLT},
+									{&Settings::ESP::Item::Ammo9mm, "9mm", &Settings::ESP::ItemSize::Ammo9mm, Settings::ESP::ItemColor::Ammo9mm, ICON_FA_BOLT},
+									{&Settings::ESP::Item::Ammo45acp, "45ACP", &Settings::ESP::ItemSize::Ammo45acp, Settings::ESP::ItemColor::Ammo45acp, ICON_FA_BOLT},
+									{&Settings::ESP::Item::Holo, "Holo", &Settings::ESP::ItemSize::Holo, Settings::ESP::ItemColor::Holo, ICON_FA_BINOCULARS},
+									{&Settings::ESP::Item::RedDot, "Red dot", &Settings::ESP::ItemSize::RedDot, Settings::ESP::ItemColor::RedDot, ICON_FA_BINOCULARS},
+									{&Settings::ESP::Item::Scope2x, "2x scope", &Settings::ESP::ItemSize::Scope2x, Settings::ESP::ItemColor::Scope2x, ICON_FA_BINOCULARS},
+									{&Settings::ESP::Item::Scope3x, "3x scope", &Settings::ESP::ItemSize::Scope3x, Settings::ESP::ItemColor::Scope3x, ICON_FA_BINOCULARS},
+									{&Settings::ESP::Item::Scope4x, "4x scope", &Settings::ESP::ItemSize::Scope4x, Settings::ESP::ItemColor::Scope4x, ICON_FA_BINOCULARS},
+									{&Settings::ESP::Item::Scope6x, "6x scope", &Settings::ESP::ItemSize::Scope6x, Settings::ESP::ItemColor::Scope6x, ICON_FA_BINOCULARS},
+									{&Settings::ESP::Item::Scope8x, "8x scope", &Settings::ESP::ItemSize::Scope8x, Settings::ESP::ItemColor::Scope8x, ICON_FA_BINOCULARS},
+									{&Settings::ESP::Item::CantedSight, "Canted Sight", &Settings::ESP::ItemSize::CantedSight, Settings::ESP::ItemColor::CantedSight, ICON_FA_BINOCULARS},
+									{&Settings::ESP::Item::QuickDrawMagSMGPistol, "Quickdraw Mag (SMG, Pistols)", &Settings::ESP::ItemSize::QuickDrawMagSMGPistol, Settings::ESP::ItemColor::QuickDrawMagSMGPistol, ICON_FA_BOX},
+									{&Settings::ESP::Item::ExtendedMagSMGPistol, "Extended Mag (SMG, Pistols)", &Settings::ESP::ItemSize::ExtendedMagSMGPistol, Settings::ESP::ItemColor::ExtendedMagSMGPistol, ICON_FA_BOX},
+									{&Settings::ESP::Item::ExtendedQuickDrawMagSMGPistol, "Extended Quickdraw Mag (SMG, Pistols)", &Settings::ESP::ItemSize::ExtendedQuickDrawMagSMGPistol, Settings::ESP::ItemColor::ExtendedQuickDrawMagSMGPistol, ICON_FA_BOX},
+									{&Settings::ESP::Item::ExtendedQuickDrawMagAR, "Extended Quickdraw Mag (AR)", &Settings::ESP::ItemSize::ExtendedQuickDrawMagAR, Settings::ESP::ItemColor::ExtendedQuickDrawMagAR, ICON_FA_BOX},
+									{&Settings::ESP::Item::CompensatorAR, "Compensator (AR)", &Settings::ESP::ItemSize::CompensatorAR, Settings::ESP::ItemColor::CompensatorAR, ICON_FA_BOX},
+									{&Settings::ESP::Item::CompensatorSMG, "Compensator (SMG)", &Settings::ESP::ItemSize::CompensatorSMG, Settings::ESP::ItemColor::CompensatorSMG, ICON_FA_BOX},
+									{&Settings::ESP::Item::FlashHiderSMG, "Flash Hider (SMG)", &Settings::ESP::ItemSize::FlashHiderSMG, Settings::ESP::ItemColor::FlashHiderSMG, ICON_FA_BOX},
+									{&Settings::ESP::Item::FlashHiderSnipers, "Flash hider (Snipers)", &Settings::ESP::ItemSize::FlashHiderSnipers, Settings::ESP::ItemColor::FlashHiderSnipers, ICON_FA_BOX},
+									{&Settings::ESP::Item::SuppressorSnipers, "Suppressor (Snipers)", &Settings::ESP::ItemSize::SuppressorSnipers, Settings::ESP::ItemColor::SuppressorSnipers, ICON_FA_BOX},
+									{&Settings::ESP::Item::VerticalForegrip, "Vertical foregrip", &Settings::ESP::ItemSize::VerticalForegrip, Settings::ESP::ItemColor::VerticalForegrip, ICON_FA_BOX},
+									{&Settings::ESP::Item::HalfGrip, "Half grip", &Settings::ESP::ItemSize::HalfGrip, Settings::ESP::ItemColor::HalfGrip, ICON_FA_BOX},
+									{&Settings::ESP::Item::LightGrip, "Light grip", &Settings::ESP::ItemSize::LightGrip, Settings::ESP::ItemColor::LightGrip, ICON_FA_BOX},
+									{&Settings::ESP::Item::ThumbGrip, "Thumb grip", &Settings::ESP::ItemSize::ThumbGrip, Settings::ESP::ItemColor::ThumbGrip, ICON_FA_BOX},
+									{&Settings::ESP::Item::TackStockM416Vector, "Tack stock for M416, Vector", &Settings::ESP::ItemSize::TackStockM416Vector, Settings::ESP::ItemColor::TackStockM416Vector, ICON_FA_BOX},
+									{&Settings::ESP::Item::CheekPadSnipers, "Cheek pad (Snipers)", &Settings::ESP::ItemSize::CheekPadSnipers, Settings::ESP::ItemColor::CheekPadSnipers, ICON_FA_BOX},
+									{&Settings::ESP::Item::BulletLoops, "Bullet loops (Kar98, Win94)", &Settings::ESP::ItemSize::BulletLoops, Settings::ESP::ItemColor::BulletLoops, ICON_FA_BOX},
+									{&Settings::ESP::Item::Gascan, "Gas can", &Settings::ESP::ItemSize::Gascan, Settings::ESP::ItemColor::Gascan, ICON_FA_GAS_PUMP},
+									{&Settings::ESP::Item::BackPack1, "Bag 1", &Settings::ESP::ItemSize::BackPack1, Settings::ESP::ItemColor::BackPack1, ICON_FA_SHIELD_ALT},
+									{&Settings::ESP::Item::BackPack2, "Bag 2", &Settings::ESP::ItemSize::BackPack2, Settings::ESP::ItemColor::BackPack2, ICON_FA_SHIELD_ALT},
+									{&Settings::ESP::Item::BackPack3, "Bag 3", &Settings::ESP::ItemSize::BackPack3, Settings::ESP::ItemColor::BackPack3, ICON_FA_SHIELD_ALT},
+									{&Settings::ESP::Item::Armor1, "Armor 1", &Settings::ESP::ItemSize::Armor1, Settings::ESP::ItemColor::Armor1, ICON_FA_SHIELD_ALT},
+									{&Settings::ESP::Item::Armor2, "Armor 2", &Settings::ESP::ItemSize::Armor2, Settings::ESP::ItemColor::Armor2, ICON_FA_SHIELD_ALT},
+									{&Settings::ESP::Item::Armor3, "Armor 3", &Settings::ESP::ItemSize::Armor3, Settings::ESP::ItemColor::Armor3, ICON_FA_SHIELD_ALT},
+									{&Settings::ESP::Item::Helmet1, "Helmet 1", &Settings::ESP::ItemSize::Helmet1, Settings::ESP::ItemColor::Helmet1, ICON_FA_SHIELD_ALT},
+									{&Settings::ESP::Item::Helmet2, "Helmet 2", &Settings::ESP::ItemSize::Helmet2, Settings::ESP::ItemColor::Helmet2, ICON_FA_SHIELD_ALT},
+									{&Settings::ESP::Item::Helmet3, "Helmet 3", &Settings::ESP::ItemSize::Helmet3, Settings::ESP::ItemColor::Helmet3, ICON_FA_SHIELD_ALT},
+									{&Settings::ESP::Item::Grenade, "Frag", &Settings::ESP::ItemSize::Grenade, Settings::ESP::ItemColor::Grenade, ICON_FA_BOMB},
+									{&Settings::ESP::Item::Smoke, "Smoke", &Settings::ESP::ItemSize::Smoke, Settings::ESP::ItemColor::Smoke, ICON_FA_BOMB},
+									{&Settings::ESP::Item::Molotov, "Molotov", &Settings::ESP::ItemSize::Molotov, Settings::ESP::ItemColor::Molotov, ICON_FA_BOMB},
+									{&Settings::ESP::Item::Medkit, "Med Kit", &Settings::ESP::ItemSize::Medkit, Settings::ESP::ItemColor::Medkit, ICON_FA_MEDKIT},
+									{&Settings::ESP::Item::FirstAidKid, "First Aid Kit", &Settings::ESP::ItemSize::FirstAidKid, Settings::ESP::ItemColor::FirstAidKid, ICON_FA_MEDKIT},
+									{&Settings::ESP::Item::PainKiller, "Painkiller", &Settings::ESP::ItemSize::PainKiller, Settings::ESP::ItemColor::PainKiller, ICON_FA_MEDKIT},
+									{&Settings::ESP::Item::EnergyDrink, "Energy Drink", &Settings::ESP::ItemSize::EnergyDrink, Settings::ESP::ItemColor::EnergyDrink, ICON_FA_MEDKIT},
+									{&Settings::ESP::Item::Adrenaline, "Adrenaline Syringe", &Settings::ESP::ItemSize::Adrenaline, Settings::ESP::ItemColor::Adrenaline, ICON_FA_MEDKIT}
+								};
 
-							if (CrateBoxESP && classname == oxorany("Death Box"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::CrateBox, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::CrateBox[0], Settings::ESP::ItemColor::CrateBox[1], Settings::ESP::ItemColor::CrateBox[2], Settings::ESP::ItemColor::CrateBox[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::AKM && classname == oxorany("AKM"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::AKM, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::AKM[0], Settings::ESP::ItemColor::AKM[1], Settings::ESP::ItemColor::AKM[2], Settings::ESP::ItemColor::AKM[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::M762 && classname == oxorany("M762"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::M762, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::M762[0], Settings::ESP::ItemColor::M762[1], Settings::ESP::ItemColor::M762[2], Settings::ESP::ItemColor::M762[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::Mk47Mutant && classname == oxorany("Mk47 Mutant"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Mk47Mutant, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Mk47Mutant[0], Settings::ESP::ItemColor::Mk47Mutant[1], Settings::ESP::ItemColor::Mk47Mutant[2], Settings::ESP::ItemColor::Mk47Mutant[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::DP28 && classname == oxorany("DP28"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::DP28, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::DP28[0], Settings::ESP::ItemColor::DP28[1], Settings::ESP::ItemColor::DP28[2], Settings::ESP::ItemColor::DP28[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::Scarl && classname == oxorany("SCAR-L"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Scarl, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Scarl[0], Settings::ESP::ItemColor::Scarl[1], Settings::ESP::ItemColor::Scarl[2], Settings::ESP::ItemColor::Scarl[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::M416 && classname == oxorany("M416"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::M416, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::M416[0], Settings::ESP::ItemColor::M416[1], Settings::ESP::ItemColor::M416[2], Settings::ESP::ItemColor::M416[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::M16A4 && classname == oxorany("M16A4"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::M16A4, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::M16A4[0], Settings::ESP::ItemColor::M16A4[1], Settings::ESP::ItemColor::M16A4[2], Settings::ESP::ItemColor::M16A4[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::G36C && classname == oxorany("G36C"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::G36C, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::G36C[0], Settings::ESP::ItemColor::G36C[1], Settings::ESP::ItemColor::G36C[2], Settings::ESP::ItemColor::G36C[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::QBZ && classname == oxorany("QBZ"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::QBZ, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::QBZ[0], Settings::ESP::ItemColor::QBZ[1], Settings::ESP::ItemColor::QBZ[2], Settings::ESP::ItemColor::QBZ[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::QBU && classname == oxorany("QBU"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::QBU, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::QBU[0], Settings::ESP::ItemColor::QBU[1], Settings::ESP::ItemColor::QBU[2], Settings::ESP::ItemColor::QBU[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::SLR && classname == oxorany("SLR"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::SLR, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::SLR[0], Settings::ESP::ItemColor::SLR[1], Settings::ESP::ItemColor::SLR[2], Settings::ESP::ItemColor::SLR[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::Mini14 && classname == oxorany("Mini-14"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Mini14, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Mini14[0], Settings::ESP::ItemColor::Mini14[1], Settings::ESP::ItemColor::Mini14[2], Settings::ESP::ItemColor::Mini14[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::M24 && classname == oxorany("M24"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::M24, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::M24[0], Settings::ESP::ItemColor::M24[1], Settings::ESP::ItemColor::M24[2], Settings::ESP::ItemColor::M24[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::Kar98k && classname == oxorany("Kar98k"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Kar98k, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Kar98k[0], Settings::ESP::ItemColor::Kar98k[1], Settings::ESP::ItemColor::Kar98k[2], Settings::ESP::ItemColor::Kar98k[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::PP19Bizon && classname == oxorany("PP19"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Kar98k, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Kar98k[0], Settings::ESP::ItemColor::Kar98k[1], Settings::ESP::ItemColor::Kar98k[2], Settings::ESP::ItemColor::Kar98k[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::ThompsonSMG && classname == oxorany("Tommy Gun"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::ThompsonSMG, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::ThompsonSMG[0], Settings::ESP::ItemColor::ThompsonSMG[1], Settings::ESP::ItemColor::ThompsonSMG[2], Settings::ESP::ItemColor::ThompsonSMG[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::MP5K && classname == oxorany("MP5K"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::MP5K, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::MP5K[0], Settings::ESP::ItemColor::MP5K[1], Settings::ESP::ItemColor::MP5K[2], Settings::ESP::ItemColor::MP5K[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::UMP45 && classname == oxorany("UMP9"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::UMP45, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::UMP45[0], Settings::ESP::ItemColor::UMP45[1], Settings::ESP::ItemColor::UMP45[2], Settings::ESP::ItemColor::UMP45[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::Uzi && classname == oxorany("Uzi"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Uzi, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Uzi[0], Settings::ESP::ItemColor::Uzi[1], Settings::ESP::ItemColor::Uzi[2], Settings::ESP::ItemColor::Uzi[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::Ammo772 && classname == oxorany("7.62mm"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Ammo772, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Ammo772[0], Settings::ESP::ItemColor::Ammo772[1], Settings::ESP::ItemColor::Ammo772[2], Settings::ESP::ItemColor::Ammo772[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::Ammo556 && classname == oxorany("5.56mm"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Ammo556, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Ammo556[0], Settings::ESP::ItemColor::Ammo556[1], Settings::ESP::ItemColor::Ammo556[2], Settings::ESP::ItemColor::Ammo556[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::Ammo9mm && classname == oxorany("9mm"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Ammo9mm, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Ammo9mm[0], Settings::ESP::ItemColor::Ammo9mm[1], Settings::ESP::ItemColor::Ammo9mm[2], Settings::ESP::ItemColor::Ammo9mm[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::Ammo45acp && classname == oxorany("45ACP"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Ammo45acp, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Ammo45acp[0], Settings::ESP::ItemColor::Ammo45acp[1], Settings::ESP::ItemColor::Ammo45acp[2], Settings::ESP::ItemColor::Ammo45acp[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::Holo && classname == oxorany("Holo"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Holo, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Holo[0], Settings::ESP::ItemColor::Holo[1], Settings::ESP::ItemColor::Holo[2], Settings::ESP::ItemColor::Holo[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::Scope2x && classname == oxorany("2x scope"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Scope2x, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Scope2x[0], Settings::ESP::ItemColor::Scope2x[1], Settings::ESP::ItemColor::Scope2x[2], Settings::ESP::ItemColor::Scope2x[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::Scope3x && classname == oxorany("3x scope"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Scope3x, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Scope3x[0], Settings::ESP::ItemColor::Scope3x[1], Settings::ESP::ItemColor::Scope3x[2], Settings::ESP::ItemColor::Scope3x[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::Scope4x && classname == oxorany("4x scope"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Scope4x, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Scope4x[0], Settings::ESP::ItemColor::Scope4x[1], Settings::ESP::ItemColor::Scope4x[2], Settings::ESP::ItemColor::Scope4x[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::Scope6x && classname == oxorany("6x scope"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Scope6x, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Scope6x[0], Settings::ESP::ItemColor::Scope6x[1], Settings::ESP::ItemColor::Scope6x[2], Settings::ESP::ItemColor::Scope6x[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::Scope8x && classname == oxorany("8x scope"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Scope8x, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Scope8x[0], Settings::ESP::ItemColor::Scope8x[1], Settings::ESP::ItemColor::Scope8x[2], Settings::ESP::ItemColor::Scope8x[3]), true);
-							}
-							if (ItemsESP && Settings::ESP::Item::CantedSight && classname == oxorany("Canted Sight"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::CantedSight, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::CantedSight[0], Settings::ESP::ItemColor::CantedSight[1], Settings::ESP::ItemColor::CantedSight[2], Settings::ESP::ItemColor::CantedSight[3]), true);
-							}
-							if (ItemsESP && Settings::ESP::Item::QuickDrawMagSMGPistol && classname == oxorany("Quickdraw Mag (SMG, Pistols)"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::QuickDrawMagSMGPistol, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::QuickDrawMagSMGPistol[0], Settings::ESP::ItemColor::QuickDrawMagSMGPistol[1], Settings::ESP::ItemColor::QuickDrawMagSMGPistol[2], Settings::ESP::ItemColor::QuickDrawMagSMGPistol[3]), true);
-							}
-							if (ItemsESP && Settings::ESP::Item::ExtendedMagSMGPistol && classname == oxorany("Extended Mag (SMG, Pistols)"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::ExtendedMagSMGPistol, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::ExtendedMagSMGPistol[0], Settings::ESP::ItemColor::ExtendedMagSMGPistol[1], Settings::ESP::ItemColor::ExtendedMagSMGPistol[2], Settings::ESP::ItemColor::ExtendedMagSMGPistol[3]), true);
-							}
-							if (ItemsESP && Settings::ESP::Item::CompensatorAR && classname == oxorany("Compensator (AR)"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::CompensatorAR, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::CompensatorAR[0], Settings::ESP::ItemColor::CompensatorAR[1], Settings::ESP::ItemColor::CompensatorAR[2], Settings::ESP::ItemColor::CompensatorAR[3]), true);
-							}
-							if (ItemsESP && Settings::ESP::Item::VerticalForegrip && classname == oxorany("Vertical foregrip"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::VerticalForegrip, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::VerticalForegrip[0], Settings::ESP::ItemColor::VerticalForegrip[1], Settings::ESP::ItemColor::VerticalForegrip[2], Settings::ESP::ItemColor::VerticalForegrip[3]), true);
-							}
-							if (ItemsESP && Settings::ESP::Item::HalfGrip && classname == oxorany("Half grip"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::HalfGrip, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::HalfGrip[0], Settings::ESP::ItemColor::HalfGrip[1], Settings::ESP::ItemColor::HalfGrip[2], Settings::ESP::ItemColor::HalfGrip[3]), true);
-							}
-							if (ItemsESP && Settings::ESP::Item::LightGrip && classname == oxorany("Light grip"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::LightGrip, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::LightGrip[0], Settings::ESP::ItemColor::LightGrip[1], Settings::ESP::ItemColor::LightGrip[2], Settings::ESP::ItemColor::LightGrip[3]), true);
-							}
-							if (ItemsESP && Settings::ESP::Item::CompensatorSMG && classname == oxorany("Compensator (SMG)"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::CompensatorSMG, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::CompensatorSMG[0], Settings::ESP::ItemColor::CompensatorSMG[1], Settings::ESP::ItemColor::CompensatorSMG[2], Settings::ESP::ItemColor::CompensatorSMG[3]), true);
-							}
-							if (ItemsESP && Settings::ESP::Item::TackStockM416Vector && classname == oxorany("Tack stock for M416, Vector"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::TackStockM416Vector, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::TackStockM416Vector[0], Settings::ESP::ItemColor::TackStockM416Vector[1], Settings::ESP::ItemColor::CompensatorSMG[2], Settings::ESP::ItemColor::TackStockM416Vector[3]), true);
-							}
-							if (ItemsESP && Settings::ESP::Item::FlashHiderSMG && classname == oxorany("Flash Hider (SMG)"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::FlashHiderSMG, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::FlashHiderSMG[0], Settings::ESP::ItemColor::FlashHiderSMG[1], Settings::ESP::ItemColor::FlashHiderSMG[2], Settings::ESP::ItemColor::FlashHiderSMG[3]), true);
-							}
-							if (ItemsESP && Settings::ESP::Item::ExtendedQuickDrawMagAR && classname == oxorany("Extended Quickdraw Mag (AR)"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::ExtendedQuickDrawMagAR, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::ExtendedQuickDrawMagAR[0], Settings::ESP::ItemColor::ExtendedQuickDrawMagAR[1], Settings::ESP::ItemColor::ExtendedQuickDrawMagAR[2], Settings::ESP::ItemColor::ExtendedQuickDrawMagAR[3]), true);
-							}
-							if (ItemsESP && Settings::ESP::Item::ThumbGrip && classname == oxorany("Thumb grip"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::ThumbGrip, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::ThumbGrip[0], Settings::ESP::ItemColor::ThumbGrip[1], Settings::ESP::ItemColor::ThumbGrip[2], Settings::ESP::ItemColor::ThumbGrip[3]), true);
-							}
-							if (ItemsESP && Settings::ESP::Item::FlashHiderSnipers && classname == oxorany("Flash hider (Snipers)"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::FlashHiderSnipers, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::FlashHiderSnipers[0], Settings::ESP::ItemColor::FlashHiderSnipers[1], Settings::ESP::ItemColor::FlashHiderSnipers[2], Settings::ESP::ItemColor::FlashHiderSnipers[3]), true);
-							}
-							if (ItemsESP && Settings::ESP::Item::CheekPadSnipers && classname == oxorany("Cheek pad (Snipers)"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::CheekPadSnipers, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::CheekPadSnipers[0], Settings::ESP::ItemColor::CheekPadSnipers[1], Settings::ESP::ItemColor::CheekPadSnipers[2], Settings::ESP::ItemColor::CheekPadSnipers[3]), true);
-							}
-							if (ItemsESP && Settings::ESP::Item::BulletLoops && classname == oxorany("Bullet loops (Kar98, Win94)"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::BulletLoops, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::BulletLoops[0], Settings::ESP::ItemColor::BulletLoops[1], Settings::ESP::ItemColor::BulletLoops[2], Settings::ESP::ItemColor::BulletLoops[3]), true);
-							}
-							if (ItemsESP && Settings::ESP::Item::SuppressorSnipers && classname == oxorany("Suppressor (Snipers)"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::SuppressorSnipers, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::SuppressorSnipers[0], Settings::ESP::ItemColor::SuppressorSnipers[1], Settings::ESP::ItemColor::SuppressorSnipers[2], Settings::ESP::ItemColor::SuppressorSnipers[3]), true);
-							}
-							if (ItemsESP && Settings::ESP::Item::ExtendedQuickDrawMagSMGPistol && classname == oxorany("Extended Quickdraw Mag (SMG, Pistols)"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::ExtendedQuickDrawMagSMGPistol, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::ExtendedQuickDrawMagSMGPistol[0], Settings::ESP::ItemColor::ExtendedQuickDrawMagSMGPistol[1], Settings::ESP::ItemColor::ExtendedQuickDrawMagSMGPistol[2], Settings::ESP::ItemColor::ExtendedQuickDrawMagSMGPistol[3]), true);
-							}
-							if (ItemsESP && Settings::ESP::Item::Pan && classname == oxorany("Pan"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Pan, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Pan[0], Settings::ESP::ItemColor::Pan[1], Settings::ESP::ItemColor::Pan[2], Settings::ESP::ItemColor::Pan[3]), true);
-							}
-							if (ItemsESP && Settings::ESP::Item::Gascan && classname == oxorany("Gas can"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Gascan, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Gascan[0], Settings::ESP::ItemColor::Gascan[1], Settings::ESP::ItemColor::Gascan[2], Settings::ESP::ItemColor::Gascan[3]), true);
-							}
-							if (ItemsESP && Settings::ESP::Item::RedDot && classname == oxorany("Red dot"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::RedDot, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::RedDot[0], Settings::ESP::ItemColor::RedDot[1], Settings::ESP::ItemColor::RedDot[2], Settings::ESP::ItemColor::RedDot[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::BackPack1 && classname == oxorany("Bag 1"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::BackPack1, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::BackPack1[0], Settings::ESP::ItemColor::BackPack1[1], Settings::ESP::ItemColor::BackPack1[2], Settings::ESP::ItemColor::BackPack1[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::BackPack2 && classname == oxorany("Bag 2"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::BackPack2, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::BackPack2[0], Settings::ESP::ItemColor::BackPack2[1], Settings::ESP::ItemColor::BackPack2[2], Settings::ESP::ItemColor::BackPack2[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::BackPack3 && classname == oxorany("Bag 3"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::BackPack3, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::BackPack3[0], Settings::ESP::ItemColor::BackPack3[1], Settings::ESP::ItemColor::BackPack3[2], Settings::ESP::ItemColor::BackPack3[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::Armor1 && classname == oxorany("Armor 1"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Armor1, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Armor1[0], Settings::ESP::ItemColor::Armor1[1], Settings::ESP::ItemColor::Armor1[2], Settings::ESP::ItemColor::Armor1[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::Armor2 && classname == oxorany("Armor 2"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Armor2, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Armor2[0], Settings::ESP::ItemColor::Armor2[1], Settings::ESP::ItemColor::Armor2[2], Settings::ESP::ItemColor::Armor2[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::Armor3 && classname == oxorany("Armor 3"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Armor3, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Armor3[0], Settings::ESP::ItemColor::Armor3[1], Settings::ESP::ItemColor::Armor3[2], Settings::ESP::ItemColor::Armor3[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::Helmet1 && classname == oxorany("Helmet 1"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Helmet1, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Helmet1[0], Settings::ESP::ItemColor::Helmet1[1], Settings::ESP::ItemColor::Helmet1[2], Settings::ESP::ItemColor::Helmet1[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::Helmet2 && classname == oxorany("Helmet 2"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Helmet2, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Helmet2[0], Settings::ESP::ItemColor::Helmet2[1], Settings::ESP::ItemColor::Helmet2[2], Settings::ESP::ItemColor::Helmet2[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::Helmet3 && classname == oxorany("Helmet 3"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Helmet3, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Helmet3[0], Settings::ESP::ItemColor::Helmet3[1], Settings::ESP::ItemColor::Helmet3[2], Settings::ESP::ItemColor::Helmet3[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::Grenade && classname == oxorany("Frag"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Grenade, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Grenade[0], Settings::ESP::ItemColor::Grenade[1], Settings::ESP::ItemColor::Grenade[2], Settings::ESP::ItemColor::Grenade[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::Smoke && classname == oxorany("Smoke"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Smoke, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Smoke[0], Settings::ESP::ItemColor::Smoke[1], Settings::ESP::ItemColor::Smoke[2], Settings::ESP::ItemColor::Smoke[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::Molotov && classname == oxorany("Molotov"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Molotov, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Molotov[0], Settings::ESP::ItemColor::Molotov[1], Settings::ESP::ItemColor::Molotov[2], Settings::ESP::ItemColor::Molotov[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::Medkit && classname == oxorany("Med Kit"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Medkit, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Medkit[0], Settings::ESP::ItemColor::Medkit[1], Settings::ESP::ItemColor::Medkit[2], Settings::ESP::ItemColor::Medkit[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::FirstAidKid && classname == oxorany("First Aid Kit"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::FirstAidKid, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::FirstAidKid[0], Settings::ESP::ItemColor::FirstAidKid[1], Settings::ESP::ItemColor::FirstAidKid[2], Settings::ESP::ItemColor::FirstAidKid[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::PainKiller && classname == oxorany("Painkiller"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::PainKiller, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::PainKiller[0], Settings::ESP::ItemColor::PainKiller[1], Settings::ESP::ItemColor::PainKiller[2], Settings::ESP::ItemColor::PainKiller[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::EnergyDrink && classname == oxorany("Energy Drink"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::EnergyDrink, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::EnergyDrink[0], Settings::ESP::ItemColor::EnergyDrink[1], Settings::ESP::ItemColor::EnergyDrink[2], Settings::ESP::ItemColor::EnergyDrink[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::Adrenaline && classname == oxorany("Adrenaline Syringe"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::Adrenaline, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::Adrenaline[0], Settings::ESP::ItemColor::Adrenaline[1], Settings::ESP::ItemColor::Adrenaline[2], Settings::ESP::ItemColor::Adrenaline[3]), true);
-							}
-
-							if (ItemsESP && Settings::ESP::Item::FlareGun && classname == oxorany("Flare Gun"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::FlareGun, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::FlareGun[0], Settings::ESP::ItemColor::FlareGun[1], Settings::ESP::ItemColor::FlareGun[2], Settings::ESP::ItemColor::FlareGun[3]), true);
-							}
-							if (ItemsESP && Settings::ESP::Item::FlareGun && classname == oxorany("Portal"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::FlareGun, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::FlareGun[0], Settings::ESP::ItemColor::FlareGun[1], Settings::ESP::ItemColor::FlareGun[2], Settings::ESP::ItemColor::FlareGun[3]), true);
-							}
-							if (ItemsESP && Settings::ESP::Item::FlareGun && classname == oxorany("Dance Grenade"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::FlareGun, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::FlareGun[0], Settings::ESP::ItemColor::FlareGun[1], Settings::ESP::ItemColor::FlareGun[2], Settings::ESP::ItemColor::FlareGun[3]), true);
-							}
-							if (ItemsESP && Settings::ESP::Item::FlareAmmo && classname == oxorany("Flare"))
-							{
-								DrawBorderString(font2, Settings::ESP::ItemSize::FlareAmmo, Text, Screen.X, Screen.Y + 10, ImColor(Settings::ESP::ItemColor::FlareAmmo[0], Settings::ESP::ItemColor::FlareAmmo[1], Settings::ESP::ItemColor::FlareAmmo[2], Settings::ESP::ItemColor::FlareAmmo[3]), true);
+								for (const auto &rule : kItemRules)
+								{
+									if (*(rule.enabled) && classname == oxorany(rule.name))
+									{
+										ImU32 col = ImColor(rule.color[0], rule.color[1], rule.color[2], rule.color[3]);
+										DrawEspPillTag(draw, Screen.X, Screen.Y, rule.icon, classname, distM, col, *(rule.size), false);
+										break;
+									}
+								}
 							}
 						
 						// NearestARAddress = TmpNearestARAddress;
@@ -1146,18 +1104,18 @@ DrawBorderString(
 								continue;
 							if (!WorldToScreen(PosV, Screen, &distanceX, ViewMatrix))
 								continue;
+							const char *vehIcon = ICON_FA_CAR;
 							if (classname == oxorany("Plane"))
+								vehIcon = ICON_FA_PLANE;
+							else if (classname == oxorany("Bike") || classname == oxorany("Scooter") || classname == oxorany("Snowbike") || classname == oxorany("Snowmobile") || classname == oxorany("Buggy") || classname == oxorany("Trike") || classname == oxorany("ATV"))
+								vehIcon = ICON_FA_MOTORCYCLE;
+							else if (classname == oxorany("Boat") || classname == oxorany("Aquarail"))
+								vehIcon = ICON_FA_SHIP;
+
+							ImU32 vehCol = ImColor(Settings::ESP::Color::Vehicle[0], Settings::ESP::Color::Vehicle[1], Settings::ESP::Color::Vehicle[2], Settings::ESP::Color::Vehicle[3]);
+							if (classname == oxorany("Plane") || (Distance > 9 && Distance < 300))
 							{
-								Text = classname + " " + "(" + to_string((int)Distance) + "m)";
-								DrawBorderString(font2, Settings::ESP::Size::Vehicle, Text, Screen.X, Screen.Y, ImColor(Settings::ESP::Color::Vehicle[0], Settings::ESP::Color::Vehicle[1], Settings::ESP::Color::Vehicle[2], Settings::ESP::Color::Vehicle[3]), true);
-							}
-							else
-							{
-								if (Distance > 9 && Distance < 300)
-								{
-									Text = classname + " " + "(" + to_string((int)Distance) + "m)";
-									DrawBorderString(font2, Settings::ESP::Size::Vehicle, Text, Screen.X, Screen.Y, ImColor(Settings::ESP::Color::Vehicle[0], Settings::ESP::Color::Vehicle[1], Settings::ESP::Color::Vehicle[2], Settings::ESP::Color::Vehicle[3]), true);
-								}
+								DrawEspPillTag(draw, Screen.X, Screen.Y, vehIcon, classname, (int)Distance, vehCol, Settings::ESP::Size::Vehicle, true);
 							}
 						}
 					}
@@ -1217,154 +1175,8 @@ DrawBorderString(
 
 			if (TotalEnemy)
 			{
-				ImGuiStyle &style = ImGui::GetStyle();
-				style.WindowRounding = 6.0f;
-				style.WindowBorderSize = 1.2f;
-			float countcolor = ImColor(Settings::ESP::Color::Count[0], Settings::ESP::Color::Count[1], Settings::ESP::Color::Count[2], Settings::ESP::Color::Count[3]);
-			
-			if (CountStyle == 1)
-			{
-        
-				if (totalEnemies + totalBots > 0)
-				{
-					auto Flags69 = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoTitleBar;
-					ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-					ImGui::SetNextWindowPos(ImVec2(center.x, 80), ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
-					ImGui::SetNextWindowSize(ImVec2(0, 40));
-					if (AimMode == 1 || AimMode == 2 ||AimMode == 3 || AimMode == 4)
-					{
-						ImGui::PushStyleColor(ImGuiCol_Border, countcolor);
-					}
-					else
-					{
-						ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(0, 0, 0, 0));
-					}
-					ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(0, 0, 0, 200));
-					ImGui::Begin(OBFUSCATE("ene1"), 0, Flags69);
-					ImGui::PopStyleColor(2);
-					ImGui::Text(OBFUSCATE(" Total enemy around you: %d "), totalEnemies + totalBots);
-					ImGui::End();
-				}
-				else
-				{
-					auto Flags69 = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoTitleBar;
-					ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-					ImGui::SetNextWindowPos(ImVec2(center.x, 100), ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
-					ImGui::SetNextWindowSize(ImVec2(0, 40));
-
-					if (AimMode == 1 || AimMode == 2 ||AimMode == 3 || AimMode == 4)
-					{
-						ImGui::PushStyleColor(ImGuiCol_Border, countcolor);
-					}
-					else
-					{
-						ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(0, 0, 0, 0));
-					}
-					ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(0, 0, 0, 80));
-					ImGui::Begin(OBFUSCATE("ene1"), 0, Flags69);
-					ImGui::PopStyleColor(2);
-					ImGui::Text(OBFUSCATE(" Total enemy around you: %d "), totalEnemies + totalBots);
-					ImGui::End();
-                }
-               }
-               
-               		 if (CountStyle == 2)
-			{
-			if (totalEnemies + totalBots > 0)
-				{
-					auto Flags69 = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoTitleBar;
-					ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-					ImGui::SetNextWindowPos(ImVec2(center.x, 100), ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
-					ImGui::SetNextWindowSize(ImVec2(0, 40));
-					
-					if (AimMode == 1 || AimMode == 2 ||AimMode == 3 || AimMode == 4)
-	    				{
-	 					ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(0, 0, 0, 255));
-	    				}
-					else
-					{
-						ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(0, 0, 0, 0));
-					}
-					ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(0, 0, 0, 180));
-					ImGui::Begin(OBFUSCATE("ene2"), 0, Flags69);
-					ImGui::PopStyleColor(2);
-					ImGui::Text(OBFUSCATE("  BOTS: %d "), totalBots);
-					ImGui::SameLine();
-					ImGui::Text(OBFUSCATE(" PLAYERS: %d "), totalEnemies);
-					ImGui::End();
-				} else {
-						auto Flags69 = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoTitleBar;
-					ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-					ImGui::SetNextWindowPos(ImVec2(center.x, 100), ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
-					ImGui::SetNextWindowSize(ImVec2(0, 40));
-		
-						if (AimMode == 1 || AimMode == 2 ||AimMode == 3 || AimMode == 4)
-					{
-						ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(0, 0, 0, 255));
-					}
-					else
-					{
-						ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(0, 0, 0, 0));
-					}
-					ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(0, 0, 0, 80));
-					ImGui::Begin(OBFUSCATE("ene2"), 0, Flags69);
-					ImGui::PopStyleColor(2);
-					ImGui::Text(OBFUSCATE("  BOTS: %d "), totalBots);
-					ImGui::SameLine();
-					ImGui::Text(OBFUSCATE(" PLAYERS: %d "), totalEnemies);
-					ImGui::End();
-				}
-				}
-				
-				               
-                         
-               		 if (CountStyle == 3)
-			{
-			if (totalEnemies + totalBots > 0)
-				{
-						auto Flags69 = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoTitleBar;
-					ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-					ImGui::SetNextWindowPos(ImVec2(center.x, 100), ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
-					ImGui::SetNextWindowSize(ImVec2(0, 40));
-		
-					if (AimMode == 1 || AimMode == 2 ||AimMode == 3 || AimMode == 4)
-					{
-						ImGui::PushStyleColor(ImGuiCol_Border, countcolor);
-					}
-					else
-					{
-						ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(0, 0, 0, 0));
-					}
-					ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(0, 0, 0, 180));
-					ImGui::Begin(OBFUSCATE("ene3"), 0, Flags69);
-					ImGui::PopStyleColor(2);
-					ImGui::Text(OBFUSCATE("       Players: %d  "), totalEnemies);
-					ImGui::SameLine();
-					ImGui::Text(OBFUSCATE(" Bots: %d       "), totalBots);
-					ImGui::End();
-				} else {
-						auto Flags69 = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoTitleBar;
-					ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-					ImGui::SetNextWindowPos(ImVec2(center.x, 100), ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
-					ImGui::SetNextWindowSize(ImVec2(0, 40));
-									
-					if (AimMode == 1 || AimMode == 2 ||AimMode == 3 || AimMode == 4)
-					{
-						ImGui::PushStyleColor(ImGuiCol_Border, countcolor);
-					}
-					else
-					{
-						ImGui::PushStyleColor(ImGuiCol_Border, IM_COL32(0, 0, 0, 0));
-					}
-					ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(0, 0, 0, 80));
-					ImGui::Begin(OBFUSCATE("ene3"), 0, Flags69);
-					ImGui::PopStyleColor(2);
-					ImGui::Text(OBFUSCATE("       Players: %d  "), totalEnemies);
-					ImGui::SameLine();
-					ImGui::Text(OBFUSCATE(" Bots: %d       "), totalBots);
-      				ImGui::End();
-				}
-				}
+				DrawDynamicIslandCounter(draw, screenWidth, localPlayer, totalEnemies, totalBots);
+			}
 
 				if (CrossController && OverlayCrosshair && draw && !localPlayer->bIsGunADS)
 				{

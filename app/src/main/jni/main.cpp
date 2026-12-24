@@ -1215,7 +1215,7 @@ if (tab == 1)
                 GhopToggle(OBFUSCATE("Show Vehicle"), &VehicleESP);
                 GhopToggle(OBFUSCATE("Show Redzone"), &RedzoneESP);
                 GhopToggle(OBFUSCATE("Show Safe Zone"), &SafezoneESP);
-                GhopToggle(OBFUSCATE("Enemy Count"), &TotalEnemy);
+                GhopToggle(OBFUSCATE("Dynamic Island Counter"), &TotalEnemy);
             }
             ImGui::EndChild();
 
@@ -1441,13 +1441,15 @@ if (tab == 1)
             ImGui::EndTabItem();
         }
 
-        // Count Tab
-        if (TotalEnemy && ImGui::BeginTabItem(OBFUSCATE("Count")))
+        // Dynamic Island Tab
+        if (TotalEnemy && ImGui::BeginTabItem(OBFUSCATE("Dynamic Island")))
         {
-            ImGui::Text(OBFUSCATE("Count style"));
+            ImGui::TextColored(ImVec4(0.000f, 0.898f, 1.000f, 1.0f), OBFUSCATE("Animated Dynamic Island HUD"));
+            ImGui::TextDisabled(OBFUSCATE("Shows Enemy/Bot count, Pose (Walk/Jump/Crouch) & Aim Ammo"));
+            ImGui::Separator();
+            ImGui::Text(OBFUSCATE("Glow Accent Color "));
             ImGui::SameLine();
-            const char* CountType[] = { oxorany("Off"), oxorany("Total enemy around you"), oxorany("BOTS PLAYER"), oxorany(" Players Bots") };
-            ImGui::Combo(OBFUSCATE("##aamx5sbdnd5150"), &CountStyle, CountType, IM_ARRAYSIZE(CountType));
+            ImGui::ColorEdit4(OBFUSCATE("##IslandAccentCol"), (float*)&Settings::ESP::Color::Count, ImGuiColorEditFlags_NoLabel);
             ImGui::EndTabItem();
         }
 
@@ -1473,7 +1475,6 @@ ImGui::EndChild();
                                                     AddItem(OBFUSCATE("AWM"), &Settings::ESP::Item::AWM, &Settings::ESP::ItemSize::AWM, (float *)&Settings::ESP::ItemColor::AWM);
                                                     AddItem(OBFUSCATE("M24"), &Settings::ESP::Item::M24, &Settings::ESP::ItemSize::M24, (float *)&Settings::ESP::ItemColor::M24);
                                                     AddItem(OBFUSCATE("Kar98k"), &Settings::ESP::Item::Kar98k, &Settings::ESP::ItemSize::Kar98k, (float *)&Settings::ESP::ItemColor::Kar98k);
-                                                    AddItem(OBFUSCATE("Flare Gun"), &Settings::ESP::Item::FlareGun, &Settings::ESP::ItemSize::FlareGun, (float *)&Settings::ESP::ItemColor::FlareGun);
                                                     AddItem(OBFUSCATE("G36C"), &Settings::ESP::Item::G36C, &Settings::ESP::ItemSize::G36C, (float *)&Settings::ESP::ItemColor::G36C);
                                                     AddItem(OBFUSCATE("QBZ"), &Settings::ESP::Item::QBZ, &Settings::ESP::ItemSize::QBZ, (float *)&Settings::ESP::ItemColor::QBZ);
                                                     AddItem(OBFUSCATE("QBU"), &Settings::ESP::Item::QBU, &Settings::ESP::ItemSize::QBU, (float *)&Settings::ESP::ItemColor::QBU);
@@ -2030,15 +2031,6 @@ ImGui::EndChild();
                             ImGui::Separator();
                             GhopToggle(OBFUSCATE("Outline Text"), &TextBorder);
                             ImGui::Separator();
-                            GhopToggle(OBFUSCATE("iPad View"), &IpadView);
-                            ImGui::Text(OBFUSCATE("TPP FOV:"));
-                            ImGui::SameLine();
-                            ImGui::SliderInt(OBFUSCATE("##ipadView"), &IpadViewValue, 80, 150);
-
-                            ImGui::Text(OBFUSCATE("FPP FOV:"));
-                            ImGui::SameLine();
-                            ImGui::SliderInt(OBFUSCATE("##FppView"), &FppViewValue, 80, 150);
-
                             GhopToggle(OBFUSCATE("Scope FOV"), &ScopeFov);
                             if (ScopeFov)
                             {
@@ -2728,7 +2720,6 @@ void RunMemoryFeatures()
     static bool s_noRecoilWasOn = false;
     static bool s_noSpreadWasOn = false;
     static bool s_smallCrossWasOn = false;
-    static bool s_crossWasOn = false;
     static bool s_fastShootWasOn = false;
     static bool s_fastScopeWasOn = false;
     static bool s_instantHitWasOn = false;
@@ -2825,9 +2816,6 @@ void RunMemoryFeatures()
                         ShootWeaponEntityComp->GameDeviationAccuracy = 0.0f;
                         ShootWeaponEntityComp->AccessoriesDeviationFactor = 0.0f;
                         ShootWeaponEntityComp->VehicleWeaponDeviationAngle = 0.0f;
-                        ShootWeaponEntityComp->CrossHairInitialSize = 0.0f;
-                        ShootWeaponEntityComp->CrossHairBurstSpeed = 0.0f;
-                        ShootWeaponEntityComp->CrossHairBurstIncreaseSpeed = 0.0f;
                         ShootWeaponEntityComp->ShotGunCenterPerc = 0.0f;
                         ShootWeaponEntityComp->ShotGunVerticalSpread = 0.0f;
                         ShootWeaponEntityComp->ShotGunHorizontalSpread = 0.0f;
@@ -2835,14 +2823,7 @@ void RunMemoryFeatures()
                     else if (s_noSpreadWasOn)
                     {
                         s_noSpreadWasOn = false;
-                        if (!CrossController && !SmallCrosshair)
-                            ShootWeaponEntityComp->GameDeviationFactor = s_origGameDevFactor;
-                        if (!SmallCrosshair)
-                        {
-                            ShootWeaponEntityComp->CrossHairInitialSize = s_origCrossInitSize;
-                            ShootWeaponEntityComp->CrossHairBurstSpeed = s_origCrossBurstSpeed;
-                            ShootWeaponEntityComp->CrossHairBurstIncreaseSpeed = s_origCrossBurstIncSpeed;
-                        }
+                        ShootWeaponEntityComp->GameDeviationFactor = s_origGameDevFactor;
                         if (!NoRecoil)
                         {
                             ShootWeaponEntityComp->GameDeviationAccuracy = s_origGameDevAccuracy;
@@ -2857,7 +2838,6 @@ void RunMemoryFeatures()
                     if (SmallCrosshair)
                     {
                         s_smallCrossWasOn = true;
-                        ShootWeaponEntityComp->GameDeviationFactor = 0.0f;
                         ShootWeaponEntityComp->CrossHairInitialSize = 0.0f;
                         ShootWeaponEntityComp->CrossHairBurstSpeed = 0.0f;
                         ShootWeaponEntityComp->CrossHairBurstIncreaseSpeed = 0.0f;
@@ -2865,26 +2845,9 @@ void RunMemoryFeatures()
                     else if (s_smallCrossWasOn)
                     {
                         s_smallCrossWasOn = false;
-                        if (!NoSpread && !CrossController)
-                            ShootWeaponEntityComp->GameDeviationFactor = s_origGameDevFactor;
-                        if (!NoSpread)
-                        {
-                            ShootWeaponEntityComp->CrossHairInitialSize = s_origCrossInitSize;
-                            ShootWeaponEntityComp->CrossHairBurstSpeed = s_origCrossBurstSpeed;
-                            ShootWeaponEntityComp->CrossHairBurstIncreaseSpeed = s_origCrossBurstIncSpeed;
-                        }
-                    }
-
-                    if (CrossController)
-                    {
-                        s_crossWasOn = true;
-                        ShootWeaponEntityComp->GameDeviationFactor = 0.0f;
-                    }
-                    else if (s_crossWasOn)
-                    {
-                        s_crossWasOn = false;
-                        if (!NoSpread && !SmallCrosshair)
-                            ShootWeaponEntityComp->GameDeviationFactor = s_origGameDevFactor;
+                        ShootWeaponEntityComp->CrossHairInitialSize = s_origCrossInitSize;
+                        ShootWeaponEntityComp->CrossHairBurstSpeed = s_origCrossBurstSpeed;
+                        ShootWeaponEntityComp->CrossHairBurstIncreaseSpeed = s_origCrossBurstIncSpeed;
                     }
 
                     if (FastShoot)
