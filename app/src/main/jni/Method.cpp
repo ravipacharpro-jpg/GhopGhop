@@ -142,7 +142,7 @@ int SlowMode = 0;
 int InstantHitValue = 3000;
 int IpadViewValue = 115;
 int XEffectSizez = 60;
-int XEffectStyle = 0; // 0=Wave RGB, 1=Fire Flame, 2=Lightning, 3=Blood Splatter, 4=Brutal Blood Splat
+int XEffectStyle = 0; // 0=Wave RGB, 1=Fire Flame, 2=Lightning, 3=Ice Shatter (Glacier), 4=Brutal Blood Splat
 int CrosshairStyle = 0; // 0=Tactical Cross, 1=Cyber Diamond, 2=T-Bracket, 3=Halo Dot
 int FastShootValue = 35;
 int FastRunMode = 0;

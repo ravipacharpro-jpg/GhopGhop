@@ -1892,7 +1892,7 @@ if (CheckAccess && CheckAccess2 == 1)
 
 				if (XEffect && draw)
 				{
-					double maxDur = (XEffectStyle == 4) ? 1.15 : (XEffectStyle == 1 ? 0.90 : 0.72);
+					double maxDur = (XEffectStyle == 4) ? 1.15 : (XEffectStyle == 3 ? 0.95 : (XEffectStyle == 1 ? 0.90 : 0.72));
 					GhopOverlay::GhopHitBurst activeBursts[6]{};
 					int activeCount = 0;
 					int newestIdx = -1;
@@ -2225,28 +2225,85 @@ if (CheckAccess && CheckAccess2 == 1)
 						}
 						else if (styleMode == 3)
 						{
-							// Style 3: Tactical Cinema Blood Splatter (soft crimson mist + tapered cone teardrops, no dummy X-cross)
-							float coneAngle = burstRand(b.seed, 2) * 6.283185f;
+							// Style 3: Cinema Glacier Ice Shatter (cryo flash + freezing mist + faceted crystal shards + snow flakes)
+							float flashAlpha = std::max(0.0f, 1.0f - p * 4.0f);
+							float mistFade = (p < 0.15f) ? (p / 0.15f) : std::max(0.0f, 1.0f - (p - 0.15f) / 0.85f);
+							float shardFade = std::max(0.0f, 1.0f - powf(p, 1.45f));
+							int aShard = (int)(255.0f * shardFade);
+
+							// Cold glacier cryo mist & white-blue freeze flash
 							draw->AddRadialGlow(
 								ImVec2(cx, cy),
-								armLen * (0.48f + 0.45f * fastExpand),
-								IM_COL32(165, 10, 22, (int)(alphaMain * 0.65f)),
-								IM_COL32(95, 2, 10, 0),
-								20);
-							for (int s = 0; s < 16; ++s)
+								armLen * (0.78f + 0.55f * fastExpand),
+								IM_COL32(75, 205, 255, (int)(mistFade * 135.0f)),
+								IM_COL32(25, 115, 215, 0),
+								24);
+							if (flashAlpha > 0.02f)
 							{
-								float ang = (s < 10)
-									? (coneAngle + (burstRand(b.seed, s + 40) - 0.5f) * 1.65f)
-									: (burstRand(b.seed, s + 40) * 6.283185f);
-								float spd = 0.45f + 0.85f * burstRand(b.seed, s + 80);
-								float dist = armLen * spd * (0.25f + 0.90f * fastExpand);
-								float gravY = p * p * (14.0f + 22.0f * burstRand(b.seed, s + 110));
-								ImVec2 tail(cx + cosf(ang) * (dist * 0.30f), cy + sinf(ang) * (dist * 0.30f) + gravY * 0.3f);
-								ImVec2 head(cx + cosf(ang) * dist, cy + sinf(ang) * dist + gravY);
-								float dropR = (1.5f + 2.1f * burstRand(b.seed, s + 140)) * (1.0f - 0.32f * p);
-								drawTeardrop(tail, head, dropR, (s % 3 == 0) ? IM_COL32(232, 24, 38, alphaMain) : IM_COL32(168, 12, 24, alphaMain));
+								draw->AddRadialGlow(
+									ImVec2(cx, cy),
+									armLen * (0.42f + 0.30f * (1.0f - flashAlpha)),
+									IM_COL32(235, 252, 255, (int)(245.0f * flashAlpha)),
+									IM_COL32(110, 225, 255, 0),
+									20);
 							}
-							dmgCol = IM_COL32(255, 52, 68, alphaMain);
+
+							// Thin crisp cryo shockwave ring
+							float ringR = armLen * (0.20f + 0.85f * fastExpand);
+							draw->AddCircle(ImVec2(cx, cy), ringR, IM_COL32(185, 245, 255, (int)(shardFade * 150.0f)), 24, std::max(1.0f, 2.2f * (1.0f - p)));
+
+							// 12 faceted rotating crystal ice shards shattering outward
+							for (int sh = 0; sh < 12; ++sh)
+							{
+								float ang = ((float)sh / 12.0f) * 6.283185f + (burstRand(b.seed, sh + 15) - 0.5f) * 0.42f;
+								float spd = 0.42f + 0.85f * burstRand(b.seed, sh + 35);
+								float reach = armLen * spd * (0.22f + 0.92f * fastExpand);
+								float gravY = p * p * (16.0f + 22.0f * burstRand(b.seed, sh + 55));
+								ImVec2 scPos(cx + cosf(ang) * reach, cy + sinf(ang) * reach + gravY);
+
+								float spinDir = (sh % 2 == 0) ? 1.0f : -1.0f;
+								float rot = ang + spinDir * p * (1.2f + 1.8f * burstRand(b.seed, sh + 75));
+								float len = armLen * (0.14f + 0.14f * burstRand(b.seed, sh + 95)) * (1.0f - 0.25f * p);
+								float wid = len * (0.34f + 0.18f * burstRand(b.seed, sh + 115));
+								float ca = cosf(rot), sa = sinf(rot);
+								float nx = -sa, ny = ca;
+
+								ImVec2 shardPts[4] = {
+									ImVec2(scPos.x + ca * len, scPos.y + sa * len),
+									ImVec2(scPos.x - nx * wid + ca * (len * 0.15f), scPos.y - ny * wid + sa * (len * 0.15f)),
+									ImVec2(scPos.x - ca * (len * 0.72f), scPos.y - sa * (len * 0.72f)),
+									ImVec2(scPos.x + nx * (wid * 0.75f), scPos.y + ny * (wid * 0.75f))
+								};
+								ImVec2 innerFacet[3] = {
+									shardPts[0],
+									shardPts[1],
+									shardPts[2]
+								};
+								ImVec2 glintEdge[3] = {
+									shardPts[0],
+									shardPts[3],
+									ImVec2(scPos.x, scPos.y)
+								};
+								draw->AddPolyFilled(shardPts, 4, IM_COL32(72, 198, 255, (int)(aShard * 0.78f)));
+								draw->AddPolyFilled(innerFacet, 3, IM_COL32(158, 236, 255, (int)(aShard * 0.88f)));
+								draw->AddPolyFilled(glintEdge, 3, IM_COL32(242, 252, 255, aShard));
+							}
+
+							// 18 glittering frost dust flakes & snow crystals
+							for (int sn = 0; sn < 18; ++sn)
+							{
+								float ang = burstRand(b.seed, sn + 160) * 6.283185f;
+								float spd = 0.30f + 0.95f * burstRand(b.seed, sn + 190);
+								float reach = armLen * spd * (0.20f + 1.05f * fastExpand);
+								float swirl = sinf(p * 5.2f + sn) * (armLen * 0.06f);
+								float fallY = p * p * (18.0f + 28.0f * burstRand(b.seed, sn + 220));
+								ImVec2 fp(cx + cosf(ang) * reach + swirl, cy + sinf(ang) * reach + fallY);
+								float fRad = (1.3f + 2.0f * burstRand(b.seed, sn + 250)) * (1.0f - 0.35f * p);
+								int aSnow = (int)(255.0f * std::max(0.0f, 1.0f - p * 0.95f));
+								draw->AddRadialGlow(fp, fRad * 2.6f, IM_COL32(130, 230, 255, (int)(aSnow * 0.50f)), IM_COL32(60, 180, 255, 0), 10);
+								draw->AddCircleFilled(fp, fRad * 0.65f, IM_COL32(242, 253, 255, aSnow), 6);
+							}
+							dmgCol = IM_COL32(165, 245, 255, alphaMain);
 						}
 						else
 						{

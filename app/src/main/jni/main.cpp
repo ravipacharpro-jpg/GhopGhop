@@ -2082,7 +2082,7 @@ ImGui::EndChild();
                                     oxorany("Wave RGB"),
                                     oxorany("Fire Flame"),
                                     oxorany("Lightning (Electric)"),
-                                    oxorany("Blood Splatter"),
+                                    oxorany("Ice Shatter (Glacier)"),
                                     oxorany("Brutal Blood Splat")
                                 };
                                 ImGui::Text("Effect Mode:");
@@ -2917,6 +2917,21 @@ int hooked_AInputQueue_getEvent(AInputQueue *queue, AInputEvent **outEvent)
 // Fix #43: shared Flash/Corona state visible to both RunMemoryFeatures() and FlashCoronaGuard.
 static float g_flashOrigMinUndilated = 0.0005f;
 static float g_flashActiveMinUndilated = 0.0f; // 0 = Flash inactive
+
+// Fix #49: original values of server-validated ECoronaClientData fields mutated by
+// Instant Hit (BulletFireSpeed=1, GravityZ=3), Fast Fire (ShootInterval=6, FireTimeID=17),
+// Slow Motion (TimeDilation=16, ActorTimeDilation=5), No Recoil/Spread (AnimationKick=9,
+// RecoilKickADS=10, Accessories*Recoil=11-13), shared with CoronaFeatureGuard.
+static UShootWeaponEntity *g_guardWeapon = nullptr;
+static float g_origBulletFireSpeed = 88000.f;
+static float g_origShootInterval = 0.098f;
+static float g_origLaunchGravityScale = 1.f;
+static float g_origMaxDamageRate = 1.f;
+static UCurveFloat *g_origSpeedCurve = nullptr;
+static float g_origRecoilKick = 0.f, g_origRecoilKickADS = 0.f, g_origAnimKick = 0.f;
+static float g_origAccVRecoil = 1.f, g_origAccHRecoil = 1.f, g_origAccRecovery = 1.f;
+static float g_origGameDevFactor = 0.f, g_origGameDevAccuracy = 0.f, g_origAccDevFactor = 1.f;
+static float g_origCustomTimeDilation = 1.0f;
 static std::atomic<double> g_SpeedSyncCooldownUntil{0.0};
 
 // Runs on UE4 GameThread from ProcessEventModule (ReceiveDrawHUD) so UObjects cannot be GC'd mid-tick
@@ -3433,6 +3448,22 @@ void RunMemoryFeatures()
                         s_origAccRecovery = ShootWeaponEntityComp->AccessoriesRecoveryFactor;
                         s_origRecoilInfo = ShootWeaponEntityComp->RecoilInfo;
                         s_origDevInfo = ShootWeaponEntityComp->DeviationInfo;
+                        // Fix #49: mirror stock values for CoronaFeatureGuard
+                        g_guardWeapon = ShootWeaponEntityComp;
+                        g_origBulletFireSpeed = s_origBulletFireSpeed;
+                        g_origShootInterval = s_origShootInterval;
+                        g_origLaunchGravityScale = s_origLaunchGravityScale;
+                        g_origMaxDamageRate = s_origMaxDamageRate;
+                        g_origSpeedCurve = s_origSpeedCurve;
+                        g_origRecoilKick = s_origRecoilKick;
+                        g_origRecoilKickADS = s_origRecoilKickADS;
+                        g_origAnimKick = s_origAnimKick;
+                        g_origAccVRecoil = s_origAccVRecoil;
+                        g_origAccHRecoil = s_origAccHRecoil;
+                        g_origAccRecovery = s_origAccRecovery;
+                        g_origGameDevFactor = s_origGameDevFactor;
+                        g_origGameDevAccuracy = s_origGameDevAccuracy;
+                        g_origAccDevFactor = s_origAccDevFactor;
                     }
                     // Do not mutate ShootWeaponEntityComp->BulletTrackDistanceFix (triggers server "Stop Session, reason:7").
                     // FixFakeDamage is safely enforced via VerifyConfig + pre-shot LineOfSightTo validation.
@@ -4739,11 +4770,13 @@ void RunMemoryFeatures()
             }
             AHUD->HitPerform.HitHeadDrawColor = (XEffectStyle == 1) ? FLinearColor(1.0f, 0.65f, 0.12f, 1.0f)
                 : (XEffectStyle == 2) ? FLinearColor(0.28f, 0.88f, 1.0f, 1.0f)
-                : (XEffectStyle == 3 || XEffectStyle == 4) ? FLinearColor(0.95f, 0.12f, 0.18f, 1.0f)
+                : (XEffectStyle == 3) ? FLinearColor(0.55f, 0.94f, 1.0f, 1.0f)
+                : (XEffectStyle == 4) ? FLinearColor(0.95f, 0.12f, 0.18f, 1.0f)
                 : (HeadRandom ? rainbowColor : testColor1);
             AHUD->HitPerform.HitBodyDrawColor = (XEffectStyle == 1) ? FLinearColor(1.0f, 0.42f, 0.08f, 1.0f)
                 : (XEffectStyle == 2) ? FLinearColor(0.18f, 0.72f, 1.0f, 1.0f)
-                : (XEffectStyle == 3 || XEffectStyle == 4) ? FLinearColor(0.82f, 0.06f, 0.14f, 1.0f)
+                : (XEffectStyle == 3) ? FLinearColor(0.24f, 0.78f, 1.0f, 1.0f)
+                : (XEffectStyle == 4) ? FLinearColor(0.82f, 0.06f, 0.14f, 1.0f)
                 : (BodyRandom ? rainbowColor : testColor2);
         }
 
@@ -5097,31 +5130,78 @@ void *MessageThread(void *)
 
 void *(*oProcessEvent)(UObject *pObj, UFunction *pFunc, void *pArgs);
 // Fix #43: RAII guard for server-safe Flash v1.
-// MinUndilatedFrameTime is both a local AWorldSettings field and server-validated
-// ECoronaClientData enum=4. During Corona/TSS UFunction sampling, temporarily restore
-// the original value so the server sees clean client data while Flash still works locally.
-struct FlashCoronaGuard {
+// Fix #49: generalized RAII guard for ALL features that mutate server-validated
+// ECoronaClientData fields (Instant Hit, Fast Fire, Slow Motion, Flash v1,
+// No Recoil/Spread). During Corona/TSS UFunction sampling, temporarily restore
+// stock values so server-bound client data is clean; local features stay active.
+struct CoronaFeatureGuard {
     AWorldSettings *ws = nullptr;
-    float saved = 0.0f;
-    bool applied = false;
-    FlashCoronaGuard(const std::string &fn) {
-        if (g_flashActiveMinUndilated <= 0.0f) return;
+    float savedMinUndilated = 0.0f, savedDilation = 1.0f;
+    bool wsApplied = false, dilationApplied = false, weaponApplied = false;
+    // saved weapon fields
+    float sBulletSpeed, sShootInterval, sLaunchGrav, sMaxDamage, sRecoilKick, sRecoilADS,
+          sAnimKick, sAccV, sAccH, sAccRec, sGameDevF, sGameDevA, sAccDev;
+    UCurveFloat *sSpeedCurve = nullptr;
+
+    CoronaFeatureGuard(bool coronaFn) {
+        if (!coronaFn) return;
+
         UWorld *w = GetWorld();
         ws = (Tools::IsPtrValid(w) && Tools::IsPtrValid(w->PersistentLevel))
             ? w->PersistentLevel->WorldSettings : nullptr;
-        if (!Tools::IsPtrValid(ws)) return;
-        bool coronaFn = fn.find("HiggsBoson") != std::string::npos ||
-                        fn.find("TssManager") != std::string::npos ||
-                        fn.find("Corona") != std::string::npos ||
-                        fn.find("Integrity") != std::string::npos ||
-                        fn.find("EnableTickEncrypt") != std::string::npos;
-        if (!coronaFn) return;
-        saved = ws->MinUndilatedFrameTime;
-        ws->MinUndilatedFrameTime = g_flashOrigMinUndilated;
-        applied = true;
+        if (Tools::IsPtrValid(ws) && g_flashActiveMinUndilated > 0.0f) {
+            savedMinUndilated = ws->MinUndilatedFrameTime;
+            ws->MinUndilatedFrameTime = g_flashOrigMinUndilated;
+            wsApplied = true;
+        }
+        if (!isObjectInvalid(g_PlayerCharacter) && SlowMotion) {
+            savedDilation = g_PlayerCharacter->CustomTimeDilation;
+            g_PlayerCharacter->CustomTimeDilation = g_origCustomTimeDilation;
+            dilationApplied = true;
+        }
+        UShootWeaponEntity *wp = g_guardWeapon;
+        if (!isObjectInvalid(wp) && (InstantHit || FastShoot || NoRecoil || NoSpread)) {
+            sBulletSpeed = wp->BulletFireSpeed; wp->BulletFireSpeed = g_origBulletFireSpeed;
+            sShootInterval = wp->ShootInterval; wp->ShootInterval = g_origShootInterval;
+            sLaunchGrav = wp->LaunchGravityScale; wp->LaunchGravityScale = g_origLaunchGravityScale;
+            sMaxDamage = wp->MaxDamageRate; wp->MaxDamageRate = g_origMaxDamageRate;
+            sSpeedCurve = wp->BulletFireSpeedDistanceCurve; wp->BulletFireSpeedDistanceCurve = g_origSpeedCurve;
+            sRecoilKick = wp->RecoilKick; wp->RecoilKick = g_origRecoilKick;
+            sRecoilADS = wp->RecoilKickADS; wp->RecoilKickADS = g_origRecoilKickADS;
+            sAnimKick = wp->AnimationKick; wp->AnimationKick = g_origAnimKick;
+            sAccV = wp->AccessoriesVRecoilFactor; wp->AccessoriesVRecoilFactor = g_origAccVRecoil;
+            sAccH = wp->AccessoriesHRecoilFactor; wp->AccessoriesHRecoilFactor = g_origAccHRecoil;
+            sAccRec = wp->AccessoriesRecoveryFactor; wp->AccessoriesRecoveryFactor = g_origAccRecovery;
+            sGameDevF = wp->GameDeviationFactor; wp->GameDeviationFactor = g_origGameDevFactor;
+            sGameDevA = wp->GameDeviationAccuracy; wp->GameDeviationAccuracy = g_origGameDevAccuracy;
+            sAccDev = wp->AccessoriesDeviationFactor; wp->AccessoriesDeviationFactor = g_origAccDevFactor;
+            weaponApplied = true;
+        }
+        static long long s_lastGuardLogMs = 0;
+        long long nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (nowMs - s_lastGuardLogMs >= 10000) {
+            s_lastGuardLogMs = nowMs;
+            char m[220];
+            snprintf(m, sizeof(m), "CoronaFeatureGuard clean sample (Corona/TSS/Higgs)");
+            ban_catch("libUE4.so+ProcessEvent", m);
+        }
     }
-    ~FlashCoronaGuard() {
-        if (applied && Tools::IsPtrValid(ws)) ws->MinUndilatedFrameTime = saved;
+    ~CoronaFeatureGuard() {
+        if (wsApplied && Tools::IsPtrValid(ws)) ws->MinUndilatedFrameTime = savedMinUndilated;
+        if (dilationApplied && !isObjectInvalid(g_PlayerCharacter))
+            g_PlayerCharacter->CustomTimeDilation = savedDilation;
+        UShootWeaponEntity *wp = g_guardWeapon;
+        if (weaponApplied && !isObjectInvalid(wp)) {
+            wp->BulletFireSpeed = sBulletSpeed; wp->ShootInterval = sShootInterval;
+            wp->LaunchGravityScale = sLaunchGrav; wp->MaxDamageRate = sMaxDamage;
+            wp->BulletFireSpeedDistanceCurve = sSpeedCurve;
+            wp->RecoilKick = sRecoilKick; wp->RecoilKickADS = sRecoilADS;
+            wp->AnimationKick = sAnimKick;
+            wp->AccessoriesVRecoilFactor = sAccV; wp->AccessoriesHRecoilFactor = sAccH;
+            wp->AccessoriesRecoveryFactor = sAccRec;
+            wp->GameDeviationFactor = sGameDevF; wp->GameDeviationAccuracy = sGameDevA;
+            wp->AccessoriesDeviationFactor = sAccDev;
+        }
     }
 };
 
@@ -5133,6 +5213,15 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
         // Zero-alloc pre-filter on UFunction::NamePrivate + OuterPrivate before building GetFullName()
         const char *fnNm = pFunc->NamePrivate.GetName();
         const char *outNm = (Tools::IsPtrValid(pFunc->OuterPrivate)) ? pFunc->OuterPrivate->NamePrivate.GetName() : "";
+        // Fix #49: Corona/TSS client-data sampling must be intercepted whenever ANY
+        // feature mutating server-validated ECoronaClientData fields is active.
+        bool featureRiskActive = (InstantHit || FastShoot || SlowMotion || FlashV1 || NoRecoil || NoSpread);
+        bool coronaFn = featureRiskActive && (
+            (fnNm && (strstr(fnNm, "Integrity") != nullptr || strstr(fnNm, "TickEncrypt") != nullptr ||
+                      strstr(fnNm, "Corona") != nullptr || strstr(fnNm, "Higgs") != nullptr)) ||
+            (outNm && (strstr(outNm, "HiggsBoson") != nullptr || strstr(outNm, "Corona") != nullptr ||
+                       strstr(outNm, "TssManager") != nullptr))
+        );
         bool maybeInteresting = (fnNm && (
             strcmp(fnNm, "ReceiveDrawHUD") == 0 ||
             strcmp(fnNm, "UpdateVolleyShootParameters") == 0 ||
@@ -5148,16 +5237,18 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
             strcmp(fnNm, "InvokeSDKIoctl") == 0 ||
             strstr(fnNm, "DeviceFeature") != nullptr ||
             strstr(fnNm, "UserTag4Lua") != nullptr ||
-            strcmp(fnNm, "OnRecvData_LuaState") == 0 ||
-            (g_flashActiveMinUndilated > 0.0f && (strstr(fnNm, "Integrity") != nullptr || strstr(fnNm, "TickEncrypt") != nullptr || strstr(fnNm, "Corona") != nullptr || strstr(fnNm, "Higgs") != nullptr))
+            strcmp(fnNm, "OnRecvData_LuaState") == 0
         )) || (outNm && (
             strstr(outNm, "TssManager") != nullptr ||
-            strstr(outNm, "Helpshift") != nullptr ||
-            (g_flashActiveMinUndilated > 0.0f && (strstr(outNm, "HiggsBoson") != nullptr || strstr(outNm, "Corona") != nullptr))
-        ));
+            strstr(outNm, "Helpshift") != nullptr
+        )) || coronaFn;
 
         if (!maybeInteresting)
             return oProcessEvent(pObj, pFunc, pArgs);
+
+        // Fix #49: established BEFORE any UFunction original call in this hook so
+        // every server-bound client-data sample sees stock ECoronaClientData values.
+        CoronaFeatureGuard coronaGuard(coronaFn);
 
         // Fix #35 (Ghidra + SDK verified): neutralize all Helpshift support UFunctions.
         // Java HSMainActivity.onStart crashes with NPE on background resume
@@ -5286,7 +5377,6 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
             }
         }
 
-        FlashCoronaGuard flashGuard(hsFull); // Fix #43: clean Corona sample, local Flash intact
         void *ret = oProcessEvent(pObj, pFunc, pArgs);
         if (hasTarget)
         {
