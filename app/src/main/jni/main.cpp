@@ -3646,15 +3646,15 @@ void RunMemoryFeatures()
             FppComp->MinScopeFov = targetFov;
         }
         g_PlayerCharacter->ScopeFov = targetFov;
-        g_PlayerCharacter->CurrentCameraFOV = targetFov;
+        g_PlayerController->CurrentCameraFOV = targetFov;
         g_PlayerCharacter->FarDistanceAimFOV = targetFov;
         g_PlayerCharacter->MiddleDistanceAimFOV = targetFov;
         if (Tools::IsPtrValid(CamMgr))
             CamMgr->DefaultFOV = targetFov;
         if (Tools::IsPtrValid(ScopeCameraComp))
             ScopeCameraComp->SetFieldOfView(targetFov);
-        if (Tools::IsPtrValid(g_PlayerCharacter->CurrentActiveCameraCache))
-            g_PlayerCharacter->CurrentActiveCameraCache->SetFieldOfView(targetFov);
+        if (Tools::IsPtrValid(g_PlayerController->CurrentActiveCameraCache))
+            g_PlayerController->CurrentActiveCameraCache->SetFieldOfView(targetFov);
         if (Tools::IsPtrValid(ThirdPersonCam))
             ThirdPersonCam->SetFieldOfView(targetFov);
         if (Tools::IsPtrValid(FPPCameraComp))
