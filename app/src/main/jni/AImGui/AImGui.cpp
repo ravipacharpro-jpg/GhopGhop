@@ -324,6 +324,7 @@ namespace android
             UnInitEnvironment();
             return false;
         }
+        eglSwapInterval(m_display, 1);
 
         IMGUI_CHECKVERSION();
         m_imguiContext = ImGui::CreateContext();

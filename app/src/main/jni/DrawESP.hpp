@@ -504,28 +504,18 @@ if (CheckAccess && CheckAccess2 == 1)
 		g_IslandBots = 0;
 		g_IslandLocalPlayer = nullptr;
 
-		const auto &Actors = GetFrameActors();
+		bool useInlineActors = GhopOverlay::g_UseInlineFallback.load(std::memory_order_acquire);
+		std::vector<SDK::AActor*> inlineActorsStorage;
+		if (useInlineActors)
+			inlineActorsStorage = GetActors();
+		const auto &Actors = useInlineActors ? inlineActorsStorage : GetFrameActors();
 		
 		int totalEnemies = 0, totalBots = 0;
 
-		ASTExtraPlayerCharacter *localPlayer = 0;
-		ASTExtraPlayerController *localController = 0;
+		ASTExtraPlayerCharacter *localPlayer = (!isObjectInvalid(g_PlayerCharacter) && g_PlayerCharacter->IsA(ASTExtraPlayerCharacter::StaticClass())) ? g_PlayerCharacter : 0;
+		ASTExtraPlayerController *localController = (!isObjectInvalid(g_PlayerController) && g_PlayerController->IsA(ASTExtraPlayerController::StaticClass())) ? g_PlayerController : 0;
 
-
-		for (int i = 0; i < Actors.size(); i++)
-		{
-			auto Actor = Actors[i];
-			if (isObjectInvalid(Actor))
-				continue;
-
-			if (Actor->IsA(ASTExtraPlayerController::StaticClass()))
-			{
-				localController = (ASTExtraPlayerController *)Actor;
-				break;
-			}
-		}
-
-		if (localController)
+		if (!localController)
 		{
 			for (int i = 0; i < Actors.size(); i++)
 			{
@@ -533,13 +523,32 @@ if (CheckAccess && CheckAccess2 == 1)
 				if (isObjectInvalid(Actor))
 					continue;
 
-				if (Actor->IsA(ASTExtraPlayerCharacter::StaticClass()))
+				if (Actor->IsA(ASTExtraPlayerController::StaticClass()))
 				{
-					if (((ASTExtraPlayerCharacter *)Actor)->PlayerKey ==
-						localController->PlayerKey)
+					localController = (ASTExtraPlayerController *)Actor;
+					break;
+				}
+			}
+		}
+
+		if (localController)
+		{
+			if (!localPlayer)
+			{
+				for (int i = 0; i < Actors.size(); i++)
+				{
+					auto Actor = Actors[i];
+					if (isObjectInvalid(Actor))
+						continue;
+
+					if (Actor->IsA(ASTExtraPlayerCharacter::StaticClass()))
 					{
-						localPlayer = (ASTExtraPlayerCharacter *)Actor;
-						break;
+						if (((ASTExtraPlayerCharacter *)Actor)->PlayerKey ==
+							localController->PlayerKey)
+						{
+							localPlayer = (ASTExtraPlayerCharacter *)Actor;
+							break;
+						}
 					}
 				}
 			}

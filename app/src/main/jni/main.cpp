@@ -2724,31 +2724,59 @@ void GhopPublishEspOnGameThread(int ScreenWidth, int ScreenHeight)
     s_lastEspGameTick = nowSec;
 
     static GhopEspFrame s_workFrame;
+    static int s_emptyStreak = 0;
     s_workFrame.drawList.Clear();
     s_workFrame.srcW = w;
     s_workFrame.srcH = h;
     DrawESP(&s_workFrame.drawList, w, h, &s_workFrame, dt);
+
+    bool holdPrevEsp = false;
+    if (s_workFrame.drawList.cmds.empty() && !HideESP && !isObjectInvalid(g_PlayerCharacter) && s_emptyStreak < 4)
+    {
+        s_emptyStreak++;
+        holdPrevEsp = true;
+    }
+    else
+    {
+        s_emptyStreak = 0;
+    }
+
     {
         std::lock_guard<std::mutex> lock(GhopOverlay::g_FrameMutex);
-        std::swap(GhopOverlay::g_PublishedFrame, s_workFrame);
+        if (holdPrevEsp && !GhopOverlay::g_PublishedFrame.drawList.cmds.empty())
+        {
+            GhopOverlay::g_PublishedFrame.island = s_workFrame.island;
+            GhopOverlay::g_PublishedFrame.gameInfo = s_workFrame.gameInfo;
+        }
+        else
+        {
+            std::swap(GhopOverlay::g_PublishedFrame, s_workFrame);
+        }
     }
 }
 
 EGLBoolean (*orig_eglSwapBuffers)(EGLDisplay dpy, EGLSurface surface);
 EGLBoolean _eglSwapBuffers(EGLDisplay dpy, EGLSurface surface)
 {
-    eglQuerySurface(dpy, surface, EGL_WIDTH, &glWidth);
-    eglQuerySurface(dpy, surface, EGL_HEIGHT, &glHeight);
-    if (glWidth <= 0 || glHeight <= 0)
+    EGLint surfW = 0, surfH = 0;
+    eglQuerySurface(dpy, surface, EGL_WIDTH, &surfW);
+    eglQuerySurface(dpy, surface, EGL_HEIGHT, &surfH);
+    if (surfW <= 0 || surfH <= 0)
         return orig_eglSwapBuffers ? orig_eglSwapBuffers(dpy, surface) : eglSwapBuffers(dpy, surface);
 
     if (!g_App)
+    {
+        glWidth = surfW;
+        glHeight = surfH;
         return orig_eglSwapBuffers ? orig_eglSwapBuffers(dpy, surface) : eglSwapBuffers(dpy, surface);
+    }
 
     // Fix #45: ADB tombstone 18:36:25 proved SIGSEGV fault 0x90 in
     // ANativeWindow_getWidth(NULL) when g_App->window is torn down in lobby.
     // Never pass NULL to ANativeWindow_* / AConfiguration_getDensity.
     if (!g_App->window) {
+        glWidth = surfW;
+        glHeight = surfH;
         screenWidth = glWidth;
         screenHeight = glHeight;
         density = (g_App->config) ? (float)AConfiguration_getDensity(g_App->config) : 1.0f;
@@ -2757,6 +2785,15 @@ EGLBoolean _eglSwapBuffers(EGLDisplay dpy, EGLSurface surface)
     screenWidth = ANativeWindow_getWidth(g_App->window);
     screenHeight = ANativeWindow_getHeight(g_App->window);
     density = (g_App->config) ? (float)AConfiguration_getDensity(g_App->config) : 1.0f;
+
+    // Ignore secondary/offscreen EGL surfaces (e.g. WebView/GVoice/shadow buffers) so inline ESP never flickers
+    if (screenWidth > 0 && screenHeight > 0 &&
+        (surfW < (EGLint)((float)screenWidth * 0.80f) || surfH < (EGLint)((float)screenHeight * 0.80f)))
+    {
+        return orig_eglSwapBuffers ? orig_eglSwapBuffers(dpy, surface) : eglSwapBuffers(dpy, surface);
+    }
+    glWidth = surfW;
+    glHeight = surfH;
 
     if (!GhopOverlay::g_UseInlineFallback.load(std::memory_order_acquire))
     {
