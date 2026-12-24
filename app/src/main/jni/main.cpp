@@ -1702,31 +1702,10 @@ ImGui::EndChild();
 
                     if (tab == 3)
                     {
-
-                        ImVec4 CheckMarkColor; // ImVec4 kullanıyoruz (RGBA, 0.0f-1.0f aralığı)
-
-                        if (DisableMemoryChecks)
-                        {
-                            if (g_PlayerCharacter && g_PlayerController)
-                            {
-                                CheckMarkColor = ImVec4(0.0f, 1.0f, 0.0f, 1.0f); // Yeşil
-                            }
-                            else
-                            {
-                                CheckMarkColor = ImVec4(1.0f, 0.0f, 0.0f, 1.0f); // Kırmızı
-                            }
-                        }
-                        else
-                        {
-                            CheckMarkColor = ImVec4(1.0f, 1.0f, 1.0f, 1.0f); // Beyaz
-                        }
+                        ImVec4 CheckMarkColor = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
 
                         ImGui::BeginChild(OBFUSCATE("####Memory"), ImVec2(200, 0), true);
                         {
-                            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(255, 255, 0, 255));
-                            ImGui::Checkbox(OBFUSCATE("Mod Skins"), &ModSkin);
-                            ImGui::PopStyleColor();
-                            ImGui::Separator();
                             ImGui::PushStyleColor(ImGuiCol_CheckMark, CheckMarkColor);
                             ImGui::Checkbox(OBFUSCATE("Magic Bullet"), &MagicBullet);
                             ImGui::PopStyleColor();
@@ -1745,53 +1724,26 @@ ImGui::EndChild();
 
                             ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(255, 255, 255, 255));
                             ImGui::Checkbox(OBFUSCATE("No Spread"), &NoSpread);
+                            ImGui::Checkbox(OBFUSCATE("Small Crosshair"), &SmallCrosshair);
                             ImGui::Checkbox(OBFUSCATE("Crosshair Controller"), &CrossController);
                             ImGui::PopStyleColor();
 
                             ImGui::PushStyleColor(ImGuiCol_CheckMark, CheckMarkColor);
                             ImGui::Checkbox(OBFUSCATE("God View"), &GodView);
+                            ImGui::Checkbox(OBFUSCATE("iPad View"), &IpadView);
                             ImGui::Checkbox(OBFUSCATE("Fast Fire"), &FastShoot);
-                            ImGui::Checkbox(OBFUSCATE("Fast Run"), &KnockSpeed);
-                            ImGui::PopStyleColor();
-
-                            ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(255, 0, 0, 255));
-                            ImGui::Checkbox(OBFUSCATE("Fast Run V2"), &FastRunV2);
-                            ImGui::SameLine();
-                            ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), (OBFUSCATE("(*)")));
-                            
-                            ImGui::Checkbox(OBFUSCATE("Fast Run V3"), &FastRunV3);
-                            ImGui::SameLine();
-                            ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), (OBFUSCATE("(*)")));
-                            
-                            ImGui::Checkbox(OBFUSCATE("Fast Run V4"), &FastRunV4);
-                            ImGui::SameLine();
-                            ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), (OBFUSCATE("(*)")));
-                            
-                            ImGui::Checkbox(OBFUSCATE("Fast Run V5"), &FastRunV5);
-                            ImGui::SameLine();
-                            ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), (OBFUSCATE("(*)")));
-                            ImGui::PopStyleColor();
-
-                            ImGui::PushStyleColor(ImGuiCol_CheckMark, CheckMarkColor);
+                            ImGui::Checkbox(OBFUSCATE("Fast Run"), &FastRun);
                             ImGui::Checkbox(OBFUSCATE("Fast Parachute"), &FastParachute);
                             ImGui::PopStyleColor();
 
                             ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(255, 255, 255, 255));
-                            ImGui::Checkbox(OBFUSCATE("Fast Gun Swich"), &FastSwich);
+                            ImGui::Checkbox(OBFUSCATE("Fast Gun Switch"), &FastSwich);
                             ImGui::Checkbox(OBFUSCATE("Fast Scope"), &FastScope);
-                            //ImGui::Checkbox(OBFUSCATE("Fast Car"), &FastCar);                           
+                            ImGui::Checkbox(OBFUSCATE("Fast Car"), &FastCar);
                             ImGui::PopStyleColor();
-                            
                             
                             ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(255, 0, 0, 255));
                             ImGui::Checkbox(OBFUSCATE("Slow Motion"), &SlowMotion);
-                            ImGui::PopStyleColor();
-
-                            ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(0, 255, 0, 255));
-                            ImGui::Checkbox(OBFUSCATE("Disable Memory Checks"), &DisableMemoryChecks);
-                            ImGui::PopStyleColor();
-                            
-                            ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(255, 0, 0, 255));
                             ImGui::Checkbox(OBFUSCATE("Player Teleport (Local)"), &TeleportBool);
                             ImGui::PopStyleColor();
 
@@ -1817,36 +1769,6 @@ ImGui::EndChild();
 
                         ImGui::BeginChild(OBFUSCATE("####memoeyset"), ImVec2(471, 0), true);
                         {
-
-
-                            if (ModSkin)
-                            {
-                                if (ImGui::CollapsingHeader(OBFUSCATE("Mod Skins")))
-                                {
-                                    ImGui::TextDisabled(OBFUSCATE("Skin IDs not bundled in this build"));
-                                    if (ImGui::BeginTabBar(OBFUSCATE("Tab"), ImGuiTabBarFlags_FittingPolicyScroll))
-                                    {
-                                        if (ImGui::BeginTabItem(OBFUSCATE(ICON_FA_USER" Player ")))
-                                        {
-                                            ImGui::EndTabItem();
-                                        }
-
-                       if (ImGui::BeginTabItem(OBFUSCATE(ICON_FA_CROSSHAIRS" Weapon ")))
-                                        {
-                                            ImGui::EndTabItem();
-                                        }
-                                    
-                                    
-				      if (ImGui::BeginTabItem(OBFUSCATE(ICON_FA_CAR" Vehicle ")))
-                                        {
-								           ImGui::EndTabItem();
-							        	}
-					
-                                    ImGui::EndTabBar();
-                                }
-                               }
-                            }
-
                             ImGui::PushItemWidth(320);
                             if (MagicBullet)
                             {
@@ -1855,7 +1777,7 @@ ImGui::EndChild();
                                     
                                     ImGui::Text(OBFUSCATE("Hit Box:"));
                                     ImGui::SameLine();
-                                    ImGui::SliderInt(OBFUSCATE("##MagicValue"), &MagicValue, 50.f, 500.f);
+                                    ImGui::SliderInt(OBFUSCATE("##MagicValue"), &MagicValue, 50, 500);
                                     ImGui::TreePop();
                                 }
                             }
@@ -1868,7 +1790,7 @@ ImGui::EndChild();
                                     
                                     ImGui::Text(OBFUSCATE("Value:"));
                                     ImGui::SameLine();
-                                    ImGui::SliderInt(OBFUSCATE("##Instanhitvalue"), &InstantHitValue, 1.f, 10000.f);
+                                    ImGui::SliderInt(OBFUSCATE("##Instanhitvalue"), &InstantHitValue, 500, 10000);
                                     ImGui::TreePop();
                                 }
                             }
@@ -1876,22 +1798,23 @@ ImGui::EndChild();
                             if (CrossController)
                             {
                                 if (ImGui::TreeNode(OBFUSCATE("Crosshair Controller")))
-                                {                                  
-                                ImGui::Checkbox(OBFUSCATE("RGB Crosshair"), &RgbCross);
-                                if (RgbCross)
                                 {
-                                ImGui::Text("Speed:");
-                                ImGui::SameLine();
-                                ImGui::SliderFloat("##SpeedsXX", &XEffectSpeed, 1, 20, "x%.0f");
+                                    ImGui::Checkbox(OBFUSCATE("Overlay Crosshair"), &OverlayCrosshair);
+                                    ImGui::Checkbox(OBFUSCATE("RGB Crosshair"), &RgbCross);
+                                    if (RgbCross)
+                                    {
+                                        ImGui::Text(OBFUSCATE("Speed:"));
+                                        ImGui::SameLine();
+                                        ImGui::SliderFloat(OBFUSCATE("##SpeedsXX"), &XEffectSpeed, 1, 20, "x%.0f");
+                                    }
+                                    if (!RgbCross)
+                                    {
+                                        ImGui::Text(OBFUSCATE("Crosshair color:"));
+                                        ImGui::SameLine();
+                                        ImGui::ColorEdit4(OBFUSCATE("##crossjair"), testfuckencolor3, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel);
+                                    }
+                                    ImGui::TreePop();
                                 }
-                                if (!RgbCross)
-                                {                                
-                                ImGui::Text("Crosshair color:");
-                                ImGui::SameLine();
-                                ImGui::ColorEdit4("##crossjair", testfuckencolor3, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel);
-                                }
-                                ImGui::TreePop();
-                              }
                             }
 
 
@@ -1913,162 +1836,116 @@ ImGui::EndChild();
                                 ImGui::PopStyleColor();
                             }
 
+                            if (IpadView)
+                            {
+                                if (ImGui::TreeNode(OBFUSCATE("iPad View")))
+                                {
+                                    ImGui::Text(OBFUSCATE("TPP FOV:"));
+                                    ImGui::SameLine();
+                                    ImGui::SliderInt(OBFUSCATE("##MemIpadView"), &IpadViewValue, 80, 150);
+                                    ImGui::Text(OBFUSCATE("FPP FOV:"));
+                                    ImGui::SameLine();
+                                    ImGui::SliderInt(OBFUSCATE("##MemFppView"), &FppViewValue, 80, 150);
+                                    ImGui::TreePop();
+                                }
+                            }
+
                             if (FastShoot)
                             {
                                 if (ImGui::TreeNode(OBFUSCATE("Fast Fire")))
                                 {
                                     ImGui::Text(OBFUSCATE("Speed:"));
                                     ImGui::SameLine();
-                                    ImGui::SliderInt(OBFUSCATE("##Fastsohtcaleu"), &FastShootValue, 0.f, 95.f);
+                                    ImGui::SliderInt(OBFUSCATE("##Fastsohtcaleu"), &FastShootValue, 5, 95);
                                     ImGui::TreePop();
                                 }
                             }
 
-                            if (KnockSpeed)
+                            if (FastRun)
                             {
                                 if (ImGui::TreeNode(OBFUSCATE("Fast Run")))
                                 {
-                                    
+                                    ImGui::Text(OBFUSCATE("Mode:"));
+                                    ImGui::SameLine();
+                                    const char *FastRunModes[] = {oxorany("Auto"), oxorany("Crouch")};
+                                    ImGui::Combo(OBFUSCATE(" ###fastrunmode"), &FastRunMode, FastRunModes, IM_ARRAYSIZE(FastRunModes));
                                     ImGui::Text(OBFUSCATE("Speed:"));
                                     ImGui::SameLine();
-                                    ImGui::SliderInt(OBFUSCATE("##knoxkspwwdvalue"), &KnockSpeedValue, 1.f, 5.f);
+                                    ImGui::SliderFloat(OBFUSCATE("##fastrunvalue"), &FastRunValue, 1.00f, 3.50f, "%.2fx");
                                     ImGui::TreePop();
                                 }
                             }
-
-                               if (FastRunV2)
-                            {
-                                if (ImGui::TreeNode(OBFUSCATE("Fast Run V2")))
-                                {
-                                    ImGui::Text(OBFUSCATE("Mode:"));
-                                    ImGui::SameLine();
-                                    const char *FastV2Slider[] = {oxorany("Auto"), oxorany("Crouch")};
-                                    ImGui::Combo(OBFUSCATE(" ###fastv2"), &FastRunV2Mode, FastV2Slider, IM_ARRAYSIZE(FastV2Slider));
-                                    ImGui::TreePop();
-                                }
-                            }
-                            
-                            if (FastRunV3)
-                            {
-                                if (ImGui::TreeNode(OBFUSCATE("Fast Run V3")))
-                                {
-                                    ImGui::Text(OBFUSCATE("Mode:"));
-                                    ImGui::SameLine();
-                                    const char *FastV3Slider[] = {oxorany("Auto"), oxorany("Crouch")};
-                                    ImGui::Combo(OBFUSCATE(" ###fastv3"), &FastRunV3Mode, FastV3Slider, IM_ARRAYSIZE(FastV3Slider));
-                                    ImGui::Text(OBFUSCATE("Game Speed:"));
-                                    ImGui::SameLine();
-                                    ImGui::SliderFloat(OBFUSCATE("##fasurunv3value"), &FastRunV3Value, 1.000f, 5.000f);
-                                    ImGui::TreePop();
-                                }
-                            }
-                           
-                            if (FastRunV4)
-                            {
-                                if (ImGui::TreeNode(OBFUSCATE("Fast Run V4")))
-                                {
-                                    
-                                    ImGui::Text(OBFUSCATE("Character:"));
-                                    ImGui::SameLine();
-                                    ImGui::SliderFloat(OBFUSCATE("##fasurunv4value"), &FastRunV4Value, -1.000f, 5.000f);
-                                    ImGui::TreePop();
-                                }
-                            }
-
-                            if (FastRunV5)
-                            {
-                                if (ImGui::TreeNode(OBFUSCATE("Fast Run V5")))
-                                {
-                                    ImGui::Text(OBFUSCATE("Mode:"));
-                                    ImGui::SameLine();
-                                    const char *FastV5Slider[] = {oxorany("Auto"), oxorany("Crouch")};
-                                    ImGui::Combo(OBFUSCATE(" ###fastv5"), &FastRunV5Mode, FastV5Slider, IM_ARRAYSIZE(FastV5Slider));
-                                    ImGui::Text(OBFUSCATE("Character:"));
-                                    ImGui::SameLine();
-                                    ImGui::SliderFloat(OBFUSCATE("##fasurunv5value"), &FastRunV5Value, 0.000f, 0.250f);
-                                    ImGui::Text(OBFUSCATE("Game:"));
-                                    ImGui::SameLine();
-                                    ImGui::SliderFloat(OBFUSCATE("##fasurunv5value2"), &FastRunV5Value2, 18.500f, 25.725f);
-                                    ImGui::TreePop();
-                                }
-                            }
-                            
                             
                             if (FastCar)
                             {
                                 if (ImGui::TreeNode(OBFUSCATE("Fast Car")))
                                 {
-                                    
-                                    ImGui::Text(OBFUSCATE("Value:"));
+                                    ImGui::Text(OBFUSCATE("Speed:"));
                                     ImGui::SameLine();
-                                    ImGui::SliderInt(OBFUSCATE("##fastCar"), &FastCarValue, 1.f, 1000.f);
+                                    ImGui::SliderInt(OBFUSCATE("##fastCar"), &FastCarValue, 500, 4000, "%d cm/s");
                                     ImGui::TreePop();
                                 }
                             }
                             
-                                    if (FlyCar)
+                            if (FlyCar)
                             {
                                 if (ImGui::TreeNode(OBFUSCATE("Fly Car")))
                                 {
-                                    
-                                    ImGui::Text(OBFUSCATE("Value:"));
+                                    ImGui::Text(OBFUSCATE("Mode:"));
                                     ImGui::SameLine();
-                                    ImGui::SliderInt(OBFUSCATE("##FlyCar"), &FlyCarValue, 1.f, 10000.f);
+                                    const char *FlyCarModes[] = {oxorany("Horn"), oxorany("Always")};
+                                    ImGui::Combo(OBFUSCATE(" ###flycarmode"), &FlyCarMode, FlyCarModes, IM_ARRAYSIZE(FlyCarModes));
+                                    ImGui::Text(OBFUSCATE("Lift:"));
+                                    ImGui::SameLine();
+                                    ImGui::SliderInt(OBFUSCATE("##FlyCar"), &FlyCarValue, 300, 5000);
                                     ImGui::TreePop();
-                                    
                                 }
                             }
                             
-                                                if (FlyPlayer)
+                            if (FlyPlayer)
                             {
                                 if (ImGui::TreeNode(OBFUSCATE("Fly Player")))
                                 {
-                                    
-                                    ImGui::Text(OBFUSCATE("Value:"));
+                                    ImGui::Text(OBFUSCATE("Gravity:"));
                                     ImGui::SameLine();
-                                    ImGui::SliderFloat(OBFUSCATE("##FlyPlayer"), &FlyPlayerValue, -5.f, 1.f);
+                                    ImGui::SliderFloat(OBFUSCATE("##FlyPlayer"), &FlyPlayerValue, -2.0f, 1.0f, "%.2f");
                                     ImGui::TreePop();
                                 }
                             }
                             
-                                    if (SlowMotion)
+                            if (SlowMotion)
                             {
                                 if (ImGui::TreeNode(OBFUSCATE("Slow Motion")))
                                 {
-                                 
-                                 ImGui::Text(OBFUSCATE("Mode:"));
-                                 ImGui::SameLine();
-                                 const char *SlowSlider[] = {oxorany("Auto"), oxorany("Crouch")};
-                                ImGui::Combo(OBFUSCATE(" ###sloemo"), &SlowMode, SlowSlider, IM_ARRAYSIZE(SlowSlider));
-                                
+                                    ImGui::Text(OBFUSCATE("Mode:"));
+                                    ImGui::SameLine();
+                                    const char *SlowSlider[] = {oxorany("Auto"), oxorany("Crouch")};
+                                    ImGui::Combo(OBFUSCATE(" ###sloemo"), &SlowMode, SlowSlider, IM_ARRAYSIZE(SlowSlider));
                                     ImGui::Text(OBFUSCATE("Speed:"));
                                     ImGui::SameLine();
-                                    ImGui::SliderFloat(OBFUSCATE("##slowwsped"), &SlowMotionValue, 0.000f, 1.000f);
-                                ImGui::TreePop();
+                                    ImGui::SliderFloat(OBFUSCATE("##slowwsped"), &SlowMotionValue, 0.100f, 1.000f, "%.2f");
+                                    ImGui::TreePop();
+                                }
                             }
-                          }
                           
-                          
-                                          if (TeleportBool)
+                            if (TeleportBool)
                             {
                                 if (ImGui::TreeNode(OBFUSCATE("Player Teleport (Local)")))
                                 {
-                                 
-                                    ImGui::Text(OBFUSCATE("Z Poz:"));
+                                    ImGui::Text(OBFUSCATE("Z Pos:"));
                                     ImGui::SameLine();
-                                    ImGui::SliderInt(OBFUSCATE("##telepoetvalue"), &TeleportValue, -88.f, 300.f);
+                                    ImGui::SliderInt(OBFUSCATE("##telepoetvalue"), &TeleportValue, -88, 300);
                                     ImGui::TreePop();
+                                }
                             }
-                          }
 
                             if (SpinPlayer)
                             {
                                 if (ImGui::TreeNode(OBFUSCATE("Spin Player")))
                                 {
-                                    
                                     ImGui::Text(OBFUSCATE("Speed:"));
                                     ImGui::SameLine();
-                                    ImGui::SliderInt(OBFUSCATE("##SpinPlayer"), &SpinPlayerValue, 1.000f, 180.f);
+                                    ImGui::SliderInt(OBFUSCATE("##SpinPlayer"), &SpinPlayerValue, 5, 120);
                                     ImGui::TreePop();
                                 }
                             }
@@ -2175,13 +2052,14 @@ ImGui::EndChild();
                             ImGui::Separator();
                             ImGui::Checkbox(OBFUSCATE("Outline Text"), &TextBorder);
                             ImGui::Separator();
+                            ImGui::Checkbox(OBFUSCATE("iPad View"), &IpadView);
                             ImGui::Text(OBFUSCATE("View:   "));
                             ImGui::SameLine();
-                            ImGui::SliderInt(OBFUSCATE("##ipadView"), &IpadViewValue, 80.f, 170.f);
+                            ImGui::SliderInt(OBFUSCATE("##ipadView"), &IpadViewValue, 80, 150);
 
                             ImGui::Text(OBFUSCATE("View 2:"));
                             ImGui::SameLine();
-                            ImGui::SliderInt(OBFUSCATE("##FppView"), &FppViewValue, 90.f, 170.f);
+                            ImGui::SliderInt(OBFUSCATE("##FppView"), &FppViewValue, 80, 150);
 
                             ImGui::Checkbox(OBFUSCATE("Scope Fov"), &ScopeFov);
                             if (ScopeFov)
@@ -2881,6 +2759,7 @@ void RunMemoryFeatures()
     static float s_origAccRecovery = 1.f;
     static bool s_noRecoilWasOn = false;
     static bool s_noSpreadWasOn = false;
+    static bool s_smallCrossWasOn = false;
     static bool s_crossWasOn = false;
     static bool s_fastShootWasOn = false;
     static bool s_fastScopeWasOn = false;
@@ -2988,11 +2867,14 @@ void RunMemoryFeatures()
                     else if (s_noSpreadWasOn)
                     {
                         s_noSpreadWasOn = false;
-                        if (!CrossController)
+                        if (!CrossController && !SmallCrosshair)
                             ShootWeaponEntityComp->GameDeviationFactor = s_origGameDevFactor;
-                        ShootWeaponEntityComp->CrossHairInitialSize = s_origCrossInitSize;
-                        ShootWeaponEntityComp->CrossHairBurstSpeed = s_origCrossBurstSpeed;
-                        ShootWeaponEntityComp->CrossHairBurstIncreaseSpeed = s_origCrossBurstIncSpeed;
+                        if (!SmallCrosshair)
+                        {
+                            ShootWeaponEntityComp->CrossHairInitialSize = s_origCrossInitSize;
+                            ShootWeaponEntityComp->CrossHairBurstSpeed = s_origCrossBurstSpeed;
+                            ShootWeaponEntityComp->CrossHairBurstIncreaseSpeed = s_origCrossBurstIncSpeed;
+                        }
                         if (!NoRecoil)
                         {
                             ShootWeaponEntityComp->GameDeviationAccuracy = s_origGameDevAccuracy;
@@ -3004,6 +2886,27 @@ void RunMemoryFeatures()
                         }
                     }
 
+                    if (SmallCrosshair)
+                    {
+                        s_smallCrossWasOn = true;
+                        ShootWeaponEntityComp->GameDeviationFactor = 0.0f;
+                        ShootWeaponEntityComp->CrossHairInitialSize = 0.0f;
+                        ShootWeaponEntityComp->CrossHairBurstSpeed = 0.0f;
+                        ShootWeaponEntityComp->CrossHairBurstIncreaseSpeed = 0.0f;
+                    }
+                    else if (s_smallCrossWasOn)
+                    {
+                        s_smallCrossWasOn = false;
+                        if (!NoSpread && !CrossController)
+                            ShootWeaponEntityComp->GameDeviationFactor = s_origGameDevFactor;
+                        if (!NoSpread)
+                        {
+                            ShootWeaponEntityComp->CrossHairInitialSize = s_origCrossInitSize;
+                            ShootWeaponEntityComp->CrossHairBurstSpeed = s_origCrossBurstSpeed;
+                            ShootWeaponEntityComp->CrossHairBurstIncreaseSpeed = s_origCrossBurstIncSpeed;
+                        }
+                    }
+
                     if (CrossController)
                     {
                         s_crossWasOn = true;
@@ -3012,7 +2915,7 @@ void RunMemoryFeatures()
                     else if (s_crossWasOn)
                     {
                         s_crossWasOn = false;
-                        if (!NoSpread)
+                        if (!NoSpread && !SmallCrosshair)
                             ShootWeaponEntityComp->GameDeviationFactor = s_origGameDevFactor;
                     }
 
@@ -3034,7 +2937,7 @@ void RunMemoryFeatures()
                     if (FastScope)
                     {
                         s_fastScopeWasOn = true;
-                        ShootWeaponEntityComp->WeaponAimInTime = 7000.f;
+                        ShootWeaponEntityComp->WeaponAimInTime = 0.01f;
                     }
                     else if (s_fastScopeWasOn)
                     {
@@ -3080,43 +2983,93 @@ void RunMemoryFeatures()
             MeshContainer->RelativeLocation.Z = 0.f;
     }
 
+    static bool s_ipadViewWasOn = false;
     UCameraComponent *ThirdPersonCam = g_PlayerCharacter->ThirdPersonCameraComponent;
-    if (Tools::IsPtrValid(ThirdPersonCam))
-        ThirdPersonCam->SetFieldOfView(IpadViewValue);
-
     UCameraComponent *FPPCameraComp = g_PlayerCharacter->FPPCameraComp;
-    if (Tools::IsPtrValid(FPPCameraComp))
-        FPPCameraComp->SetFieldOfView(FppViewValue);
-
-    if (ScopeFov)
+    if (IpadView)
     {
-        UCameraComponent *ScopeCameraComp = g_PlayerCharacter->ScopeCameraComp;
-        if (Tools::IsPtrValid(ScopeCameraComp))
-            ScopeCameraComp->SetFieldOfView(ScopeFovValue);
+        s_ipadViewWasOn = true;
+        if (!g_PlayerCharacter->bIsGunADS)
+        {
+            if (Tools::IsPtrValid(ThirdPersonCam))
+                ThirdPersonCam->SetFieldOfView((float)IpadViewValue);
+            if (Tools::IsPtrValid(FPPCameraComp))
+                FPPCameraComp->SetFieldOfView((float)FppViewValue);
+        }
+    }
+    else if (s_ipadViewWasOn)
+    {
+        s_ipadViewWasOn = false;
+        if (Tools::IsPtrValid(ThirdPersonCam))
+            ThirdPersonCam->SetFieldOfView(80.0f);
+        if (Tools::IsPtrValid(FPPCameraComp))
+            FPPCameraComp->SetFieldOfView(90.0f);
     }
 
+    static bool s_scopeFovWasOn = false;
+    if (ScopeFov)
+    {
+        s_scopeFovWasOn = true;
+        UCameraComponent *ScopeCameraComp = g_PlayerCharacter->ScopeCameraComp;
+        if (Tools::IsPtrValid(ScopeCameraComp))
+            ScopeCameraComp->SetFieldOfView((float)ScopeFovValue);
+    }
+    else if (s_scopeFovWasOn)
+    {
+        s_scopeFovWasOn = false;
+    }
+
+    static bool s_playerSizeWasOn = false;
     if (PlayerSize)
     {
+        s_playerSizeWasOn = true;
         USceneComponent *MeshContainer = g_PlayerCharacter->MeshContainer;
         if (Tools::IsPtrValid(MeshContainer))
             MeshContainer->SetWorldScale3D({PlayerSizeValue, PlayerSizeValue, PlayerSizeValue});
     }
-    else
+    else if (s_playerSizeWasOn)
     {
+        s_playerSizeWasOn = false;
         USceneComponent *MeshContainer = g_PlayerCharacter->MeshContainer;
         if (Tools::IsPtrValid(MeshContainer))
             MeshContainer->SetWorldScale3D({1.0f, 1.0f, 1.0f});
         PlayerSizeValue = 1.0f;
     }
 
-    if (FlyCar)
+    if (FlyCar || FastCar)
     {
         ASTExtraVehicleBase *CurrentVehicle = g_PlayerCharacter->CurrentVehicle;
         if (!isObjectInvalid(CurrentVehicle))
         {
-            auto RootComp = static_cast<UPrimitiveComponent *>(CurrentVehicle->K2_GetRootComponent());
-            if (Tools::IsPtrValid(RootComp) && CurrentVehicle->bIsUsingHorn)
-                RootComp->SetAllPhysicsLinearVelocity({0, 0, (float)FlyCarValue}, true);
+            UPrimitiveComponent *VehComp = !isObjectInvalid(CurrentVehicle->Mesh)
+                ? static_cast<UPrimitiveComponent *>(CurrentVehicle->Mesh)
+                : static_cast<UPrimitiveComponent *>(CurrentVehicle->K2_GetRootComponent());
+            if (Tools::IsPtrValid(VehComp))
+            {
+                FVector curVel = CurrentVehicle->GetVelocity();
+                if (FlyCar && (FlyCarMode == 1 || CurrentVehicle->bIsUsingHorn))
+                {
+                    VehComp->SetAllPhysicsLinearVelocity({curVel.X, curVel.Y, (float)FlyCarValue}, false);
+                }
+                else if (FastCar && CurrentVehicle->bIsEngineStarted)
+                {
+                    float horizSq = curVel.X * curVel.X + curVel.Y * curVel.Y;
+                    if (horizSq > 150.f * 150.f)
+                    {
+                        FVector fwd = CurrentVehicle->GetActorForwardVector();
+                        float fwdLenSq = fwd.X * fwd.X + fwd.Y * fwd.Y;
+                        if (fwdLenSq > 0.001f && (curVel.X * fwd.X + curVel.Y * fwd.Y) > 0.f)
+                        {
+                            float invLen = 1.0f / sqrtf(fwdLenSq);
+                            float curSpeed = sqrtf(horizSq);
+                            float targetSpeed = std::min((float)FastCarValue, curSpeed + 120.f);
+                            VehComp->SetAllPhysicsLinearVelocity(
+                                {(fwd.X * invLen) * targetSpeed, (fwd.Y * invLen) * targetSpeed, curVel.Z},
+                                false);
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -3157,6 +3110,53 @@ void RunMemoryFeatures()
         }
     }
 
+    // Fix #39: Stronger client-side high-risk hardening on UHiggsBosonComponent.
+    // SDK-verified runtime counters/flags that feed server high-risk inspection:
+    //   +0x0370 HeartBreaks, +0x03B8 bClientInfoReceived,
+    //   +0x03D0 IntegrityItemCheckResultAsBytes, +0x0E10 SecurityCoronaLabClientDataPointer,
+    //   +0x0FEC ReceivedRotationModifiedCount, +0x0FF0 ReceivedTranslationModifiedCount.
+    {
+        static long long s_lastHiggsMs = 0;
+        if (nowMs - s_lastHiggsMs >= 500)
+        {
+            s_lastHiggsMs = nowMs;
+            UClass *hbCls = UHiggsBosonComponent::StaticClass();
+            UHiggsBosonComponent *hb = hbCls && !isObjectInvalid(g_PlayerCharacter)
+                ? (UHiggsBosonComponent *)g_PlayerCharacter->GetComponentByClass(hbCls) : nullptr;
+            if (!isObjectInvalid(hb))
+            {
+                uint8_t *base = (uint8_t *)hb;
+                uint32_t *heartBreaks = (uint32_t *)(base + 0x0370);
+                if (Tools::IsPtrValid(heartBreaks) && *heartBreaks != 0)
+                {
+                    char m[140]; snprintf(m, sizeof(m), "HeartBreaks=%u", (unsigned)*heartBreaks);
+                    ban_catch("UHiggsBosonComponent+0x370", m);
+                    *heartBreaks = 0;
+                }
+                uint8_t *cliRecv = base + 0x03B8;
+                if (Tools::IsPtrValid(cliRecv) && *cliRecv == 0)
+                    ban_catch("UHiggsBosonComponent+0x3B8", "bClientInfoReceived=0");
+                void **coronaPtr = (void **)(base + 0x0E10);
+                if (Tools::IsPtrValid(coronaPtr) && *coronaPtr == nullptr)
+                    ban_catch("UHiggsBosonComponent+0xE10", "SecurityCoronaLabClientDataPointer=NULL (ClientCoronaDataEmpty)");
+                int32_t *rotCnt = (int32_t *)(base + 0x0FEC);
+                int32_t *trCnt  = (int32_t *)(base + 0x0FF0);
+                if (Tools::IsPtrValid(rotCnt) && *rotCnt > 0)
+                {
+                    char m[140]; snprintf(m, sizeof(m), "ReceivedRotationModifiedCount=%d", (int)*rotCnt);
+                    ban_catch("UHiggsBosonComponent+0xFEC", m);
+                    *rotCnt = 0;
+                }
+                if (Tools::IsPtrValid(trCnt) && *trCnt > 0)
+                {
+                    char m[140]; snprintf(m, sizeof(m), "ReceivedTranslationModifiedCount=%d", (int)*trCnt);
+                    ban_catch("UHiggsBosonComponent+0xFF0", m);
+                    *trCnt = 0;
+                }
+            }
+        }
+    }
+
     // Fix #33 (client-data lobby kick): disable "force end/leave when no receive client data"
     // on UBioVehicleMovementComponent (offsets 0x13B6 / 0x13B7 from generated SDK),
     // so missing client-data cycles cannot kick us back to lobby. GameThread + null-guarded.
@@ -3190,6 +3190,16 @@ void RunMemoryFeatures()
                         uint8_t *delegate = (uint8_t *)((uintptr_t)BioMove + 0x0D30);
                         if (Tools::IsPtrValid(delegate))
                             memset(delegate, 0, 0x10);
+                        // Fix #37: catch & clear runtime security-check punishment duration
+                        // (UBioVehicleMovementComponent +0x1154, float, from generated SDK).
+                        float *punish = (float *)((uintptr_t)BioMove + 0x1154);
+                        if (Tools::IsPtrValid(punish) && *punish > 0.0f)
+                        {
+                            char pmsg[180];
+                            snprintf(pmsg, sizeof(pmsg), "SecurityCheckPunishDuration SET: %.1fs", (double)*punish);
+                            ban_catch("UBioVehicleMovementComponent+0x1154", pmsg);
+                            *punish = 0.0f;
+                        }
                     }
                 }
             }
@@ -3235,6 +3245,7 @@ void RunMemoryFeatures()
 
     static bool s_magicWasOn = false;
     static uintptr_t s_magicBoxElems = 0;
+    static float s_origMagicX = 0.f;
     static float s_origMagicY = 0.f;
     static float s_origMagicZ = 0.f;
     if (MagicBullet || s_magicWasOn)
@@ -3262,18 +3273,21 @@ void RunMemoryFeatures()
                                 if (s_magicBoxElems != BoxElems)
                                 {
                                     s_magicBoxElems = BoxElems;
+                                    s_origMagicX = *(float *)(BoxElems + Magic::Xpos);
                                     s_origMagicY = *(float *)(BoxElems + Magic::Ypos);
                                     s_origMagicZ = *(float *)(BoxElems + Magic::Zpos);
                                 }
                                 if (MagicBullet)
                                 {
                                     s_magicWasOn = true;
+                                    *(float *)(BoxElems + Magic::Xpos) = (float)MagicValue;
                                     *(float *)(BoxElems + Magic::Ypos) = (float)MagicValue;
                                     *(float *)(BoxElems + Magic::Zpos) = (float)MagicValue;
                                 }
                                 else if (s_magicWasOn)
                                 {
                                     s_magicWasOn = false;
+                                    *(float *)(BoxElems + Magic::Xpos) = s_origMagicX;
                                     *(float *)(BoxElems + Magic::Ypos) = s_origMagicY;
                                     *(float *)(BoxElems + Magic::Zpos) = s_origMagicZ;
                                 }
@@ -3304,6 +3318,7 @@ void RunMemoryFeatures()
     }
 
     static bool s_crossColorWasOn = false;
+    static UCrossHairComponent *s_lastCrossComp = nullptr;
     if (XEffect || CrossController)
     {
         auto AHUD = (ASurviveHUD *)(g_PlayerController->MyHUD);
@@ -3348,7 +3363,22 @@ void RunMemoryFeatures()
         if (CrossController)
         {
             s_crossColorWasOn = true;
-            g_PlayerController->CrossHairColor = RgbCross ? rainbowColor : testColor3;
+            FLinearColor activeCross = RgbCross ? rainbowColor : testColor3;
+            g_PlayerController->CrossHairColor = activeCross;
+            auto wmc = g_PlayerCharacter->WeaponManagerComponent;
+            if (Tools::IsPtrValid(wmc))
+            {
+                auto curWep = (ASTExtraShootWeapon *)wmc->CurrentWeaponReplicated;
+                if (!isObjectInvalid(curWep) && Tools::IsPtrValid(curWep->CachedCrossHairComponent))
+                {
+                    auto chComp = curWep->CachedCrossHairComponent;
+                    s_lastCrossComp = chComp;
+                    chComp->MainTargetColor = activeCross;
+                    chComp->SecondaryTargetColor = activeCross;
+                    chComp->WeaponSightLockColor = activeCross;
+                    chComp->SetPureCrossHairColor(true);
+                }
+            }
         }
 
         cnt = (cnt >= 360.0f) ? 0.0f : (cnt + 0.02f);
@@ -3357,69 +3387,52 @@ void RunMemoryFeatures()
     {
         s_crossColorWasOn = false;
         g_PlayerController->CrossHairColor = FLinearColor(1.f, 1.f, 1.f, 1.f);
+        if (Tools::IsPtrValid(s_lastCrossComp) && !isObjectInvalid(s_lastCrossComp))
+        {
+            s_lastCrossComp->MainTargetColor = FLinearColor(1.f, 1.f, 1.f, 1.f);
+            s_lastCrossComp->SecondaryTargetColor = FLinearColor(1.f, 1.f, 1.f, 1.f);
+            s_lastCrossComp->WeaponSightLockColor = FLinearColor(1.f, 1.f, 1.f, 1.f);
+            s_lastCrossComp->SetPureCrossHairColor(false);
+        }
+        s_lastCrossComp = nullptr;
     }
 
-    static bool s_origSpeedCaptured = false;
-    static float s_origGameGL = 0.f;
-    static float s_origMoveGL = 0.f;
-    if (UE4 && !s_origSpeedCaptured && Tools::IsPtrValid((void *)(UE4 + Speed::GameGL)) && Tools::IsPtrValid((void *)(UE4 + Speed::MoveGL)))
-    {
-        memcpy(&s_origGameGL, (const void *)(UE4 + Speed::GameGL), sizeof(float));
-        memcpy(&s_origMoveGL, (const void *)(UE4 + Speed::MoveGL), sizeof(float));
-        s_origSpeedCaptured = true;
-    }
-
-    static bool s_fastRunV2WasOn = false;
-    static bool s_fastRunV5WasOn = false;
     bool isCrouch = (g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__Crouch ||
                      g_PlayerCharacter->PoseState == ESTEPoseState::ESTEPoseState__CrouchSprint);
 
-    if (FastRunV5 && UE4 && s_origSpeedCaptured)
+    static bool s_spinWasOn = false;
+    static FRotator s_origMeshRot = {0.f, 0.f, 0.f};
+    static float s_spinYaw = 0.0f;
+    USceneComponent *SpinMeshContainer = g_PlayerCharacter->MeshContainer;
+    if (SpinPlayer && Tools::IsPtrValid(SpinMeshContainer))
     {
-        s_fastRunV5WasOn = true;
-        if (FastRunV5Mode == 0 || (FastRunV5Mode == 1 && isCrouch))
+        if (!s_spinWasOn)
         {
-            WriteFloat(UE4 + Speed::GameGL, FastRunV5Value2);
-            WriteFloat(UE4 + Speed::MoveGL, FastRunV5Value);
+            s_origMeshRot = SpinMeshContainer->RelativeRotation;
+            s_spinYaw = s_origMeshRot.Yaw;
+            s_spinWasOn = true;
+        }
+        if (g_PlayerCharacter->bIsGunADS)
+        {
+            SpinMeshContainer->RelativeRotation = s_origMeshRot;
         }
         else
         {
-            WriteFloat(UE4 + Speed::GameGL, s_origGameGL);
-            WriteFloat(UE4 + Speed::MoveGL, s_origMoveGL);
+            s_spinYaw = fmodf(s_spinYaw + (float)SpinPlayerValue, 360.0f);
+            SpinMeshContainer->RelativeRotation = {s_origMeshRot.Pitch, s_spinYaw, s_origMeshRot.Roll};
         }
     }
-    else if (FastRunV2 && UE4 && s_origSpeedCaptured)
+    else if (s_spinWasOn)
     {
-        s_fastRunV2WasOn = true;
-        if (FastRunV2Mode == 0 || (FastRunV2Mode == 1 && isCrouch))
-            WriteFloat(UE4 + Speed::MoveGL, 0.15f);
-        else
-            WriteFloat(UE4 + Speed::MoveGL, s_origMoveGL);
-    }
-    else if ((s_fastRunV5WasOn || s_fastRunV2WasOn) && UE4 && s_origSpeedCaptured)
-    {
-        s_fastRunV5WasOn = false;
-        s_fastRunV2WasOn = false;
-        WriteFloat(UE4 + Speed::GameGL, s_origGameGL);
-        WriteFloat(UE4 + Speed::MoveGL, s_origMoveGL);
+        s_spinWasOn = false;
+        if (Tools::IsPtrValid(SpinMeshContainer))
+            SpinMeshContainer->RelativeRotation = s_origMeshRot;
     }
 
     if (ServerFixStucks)
     {
         g_PlayerCharacter->StandHalfHeight = 98.0f;
         g_PlayerCharacter->CrouchHalfHeight = 80.0f;
-    }
-
-    static bool s_knockSpeedWasOn = false;
-    if (KnockSpeed)
-    {
-        s_knockSpeedWasOn = true;
-        g_PlayerCharacter->SpeedScale = (KnockSpeedValue > 1) ? (float)KnockSpeedValue : 1.0f;
-    }
-    else if (s_knockSpeedWasOn)
-    {
-        s_knockSpeedWasOn = false;
-        g_PlayerCharacter->SpeedScale = 1.0f;
     }
 
     static bool s_peekGodWasOn = false;
@@ -3464,7 +3477,7 @@ void RunMemoryFeatures()
         g_PlayerCharacter->SwitchWeaponSpeedScale = 1;
     }
 
-    static bool s_fastRunV4WasOn = false;
+    static bool s_fastRunWasOn = false;
     static float s_origWalkCurveScale = 1.0f;
     static float s_origMaxWalkSpeed = 480.f;
     static float s_origMaxWalkSpeedCrouched = 300.f;
@@ -3477,39 +3490,21 @@ void RunMemoryFeatures()
         s_origMaxWalkSpeedCrouched = STCharMove->MaxWalkSpeedCrouched;
         s_walkCaptured = true;
     }
-    if (FastRunV4 && Tools::IsPtrValid(STCharMove) && s_walkCaptured)
+    bool applyFastRun = FastRun && (FastRunMode == 0 || (FastRunMode == 1 && isCrouch));
+    if (applyFastRun && Tools::IsPtrValid(STCharMove) && s_walkCaptured)
     {
-        s_fastRunV4WasOn = true;
-        float mult = (FastRunV4Value > 1.0f) ? FastRunV4Value : (1.0f + std::max(0.0f, FastRunV4Value));
+        s_fastRunWasOn = true;
+        float mult = std::max(1.0f, FastRunValue);
         STCharMove->WalkSpeedCurveScale = s_origWalkCurveScale * mult;
         STCharMove->MaxWalkSpeed = s_origMaxWalkSpeed * mult;
         STCharMove->MaxWalkSpeedCrouched = s_origMaxWalkSpeedCrouched * mult;
     }
-    else if (s_fastRunV4WasOn && Tools::IsPtrValid(STCharMove) && s_walkCaptured)
+    else if (s_fastRunWasOn && Tools::IsPtrValid(STCharMove) && s_walkCaptured)
     {
-        s_fastRunV4WasOn = false;
+        s_fastRunWasOn = false;
         STCharMove->WalkSpeedCurveScale = s_origWalkCurveScale;
         STCharMove->MaxWalkSpeed = s_origMaxWalkSpeed;
         STCharMove->MaxWalkSpeedCrouched = s_origMaxWalkSpeedCrouched;
-    }
-
-    static bool s_fastRunV3WasOn = false;
-    if (FastRunV3)
-    {
-        s_fastRunV3WasOn = true;
-        auto w = GetWorld();
-        if (!isObjectInvalid(w) && Tools::IsPtrValid(w->PersistentLevel) && !isObjectInvalid(w->PersistentLevel->WorldSettings))
-        {
-            FlashFastRunV3 = (FastRunV3Mode == 1) ? isCrouch : true;
-            w->PersistentLevel->WorldSettings->MatineeTimeDilation = FlashFastRunV3 ? FastRunV3Value : 1.0f;
-        }
-    }
-    else if (s_fastRunV3WasOn)
-    {
-        s_fastRunV3WasOn = false;
-        auto w = GetWorld();
-        if (!isObjectInvalid(w) && Tools::IsPtrValid(w->PersistentLevel) && !isObjectInvalid(w->PersistentLevel->WorldSettings))
-            w->PersistentLevel->WorldSettings->MatineeTimeDilation = 1.0f;
     }
 
     static bool s_slowWasOn = false;
@@ -3577,6 +3572,44 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
             snprintf(hsMsg, sizeof(hsMsg), "Helpshift UFunction blocked: %s", hsFull.c_str());
             ban_fire("libUE4.so+ProcessEvent", hsMsg);
             return nullptr;
+        }
+
+        // Fix #38 (library-level, Ghidra + SDK verified): TSS Eigeninfo / high-risk
+        // verification control WITHOUT starving client data.
+        // UTssManager UFunctions: EigenArrayObfuscationVerify_LuaState returns int in
+        // params.ReturnValue (offset 0 of pArgs); force 1 (verified) so eigenvalue
+        // mismatch cannot trigger "high risk / frozen for inspection".
+        // SendEigeninfoData / SaveSendEigeninfoCode still call original (client data
+        // stays alive) and normalize ReturnValue to 0 (success).
+        if (hsFull.find("Function Client.TssManager.") != std::string::npos)
+        {
+            if (hsFull.find("EigenArrayObfuscationVerify_LuaState") != std::string::npos)
+            {
+                if (pArgs) *reinterpret_cast<int32_t *>(pArgs) = 1;
+                ban_fire("libUE4.so+ProcessEvent", "EigenArrayObfuscationVerify -> 1 (pass)");
+                return nullptr;
+            }
+            if (hsFull.find("SendEigeninfoData_LuaState") != std::string::npos ||
+                hsFull.find("SaveSendEigeninfoCode_LuaState") != std::string::npos ||
+                hsFull.find("SendSkdData_LuaState") != std::string::npos)
+            {
+                void *r = oProcessEvent(pObj, pFunc, pArgs);
+                if (pArgs) *reinterpret_cast<int32_t *>(pArgs) = 0;
+                return r;
+            }
+            // Fix #39: visibility into remaining TSS calls (no starvation, no alteration)
+            if (hsFull.find("InvokeSDKIoctl") != std::string::npos && pArgs)
+            {
+                char m[140];
+                snprintf(m, sizeof(m), "InvokeSDKIoctl cmd=%d", (int)*reinterpret_cast<int32_t *>(pArgs));
+                ban_fire("libUE4.so+ProcessEvent", m);
+            }
+            else if (hsFull.find("GetDeviceFeature_LuaState") != std::string::npos ||
+                     hsFull.find("GetUserTag4Lua_LuaState") != std::string::npos ||
+                     hsFull.find("OnRecvData_LuaState") != std::string::npos)
+            {
+                ban_fire("libUE4.so+ProcessEvent", hsFull.c_str());
+            }
         }
 
         if (pFunc->GetFullName() == EngineHUD)

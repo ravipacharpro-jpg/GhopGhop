@@ -1217,37 +1217,6 @@ DrawBorderString(
 
 
 
-	    	static bool s_spinWasOn = false;
-	    	USceneComponent *SpinMeshContainer = localPlayer ? localPlayer->MeshContainer : nullptr;
-	    	if (SpinPlayer)
-				{
-					s_spinWasOn = true;
-					if (SpinMeshContainer)
-					{
-						if (localPlayer->bIsGunADS)
-						{
-							SpinMeshContainer->RelativeRotation = {0, 360, 0};
-						}
-						else
-						{
-							SpinMeshContainer->RelativeRotation = {0, DanceValue, 0};
-							DanceValue += DancerValue;
-							if (DanceValue >= 360.0f)
-								DanceValue = 0.0f;
-							DanceValue += SpinPlayerValue;
-						}
-					}
-				}
-				else if (s_spinWasOn)
-				{
-					s_spinWasOn = false;
-					if (SpinMeshContainer)
-						SpinMeshContainer->RelativeRotation = {0, 360, 0};
-				}
-				
-
-
-			
 			if (TotalEnemy)
 			{
 				ImGuiStyle &style = ImGui::GetStyle();
@@ -1392,11 +1361,43 @@ DrawBorderString(
 					ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(0, 0, 0, 80));
 					ImGui::Begin(OBFUSCATE("ene3"), 0, Flags69);
 					ImGui::PopStyleColor(2);
-		         	ImGui::Text(OBFUSCATE("       Players: %d  "), totalEnemies);
+					ImGui::Text(OBFUSCATE("       Players: %d  "), totalEnemies);
 					ImGui::SameLine();
 					ImGui::Text(OBFUSCATE(" Bots: %d       "), totalBots);
       				ImGui::End();
 				}
+				}
+
+				if (CrossController && OverlayCrosshair && draw && !localPlayer->bIsGunADS)
+				{
+					ImU32 crossCol = IM_COL32(
+						(int)(testfuckencolor3[0] * 255.f),
+						(int)(testfuckencolor3[1] * 255.f),
+						(int)(testfuckencolor3[2] * 255.f),
+						(int)(testfuckencolor3[3] * 255.f));
+					if (RgbCross)
+					{
+						static float s_rgbPhase = 0.0f;
+						s_rgbPhase += ImGui::GetIO().DeltaTime * XEffectSpeed * 0.6f;
+						if (s_rgbPhase > 1.0f) s_rgbPhase -= 1.0f;
+						float r, g, b;
+						ImGui::ColorConvertHSVtoRGB(s_rgbPhase, 1.0f, 1.0f, r, g, b);
+						crossCol = IM_COL32((int)(r * 255.f), (int)(g * 255.f), (int)(b * 255.f), 255);
+					}
+					float cx = screenWidth * 0.5f;
+					float cy = screenHeight * 0.5f;
+					float gap = SmallCrosshair ? 2.5f : 5.0f;
+					float len = SmallCrosshair ? 6.0f : 10.0f;
+					ImU32 outlineCol = IM_COL32(0, 0, 0, 180);
+					draw->AddLine(ImVec2(cx - gap - len, cy), ImVec2(cx - gap, cy), outlineCol, 3.0f);
+					draw->AddLine(ImVec2(cx + gap, cy), ImVec2(cx + gap + len, cy), outlineCol, 3.0f);
+					draw->AddLine(ImVec2(cx, cy - gap - len), ImVec2(cx, cy - gap), outlineCol, 3.0f);
+					draw->AddLine(ImVec2(cx, cy + gap), ImVec2(cx, cy + gap + len), outlineCol, 3.0f);
+					draw->AddLine(ImVec2(cx - gap - len, cy), ImVec2(cx - gap, cy), crossCol, 1.6f);
+					draw->AddLine(ImVec2(cx + gap, cy), ImVec2(cx + gap + len, cy), crossCol, 1.6f);
+					draw->AddLine(ImVec2(cx, cy - gap - len), ImVec2(cx, cy - gap), crossCol, 1.6f);
+					draw->AddLine(ImVec2(cx, cy + gap), ImVec2(cx, cy + gap + len), crossCol, 1.6f);
+					draw->AddCircleFilled(ImVec2(cx, cy), 1.8f, crossCol);
 				}
 		     	} // localPlayer Finish
 		     	else
