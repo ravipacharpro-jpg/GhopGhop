@@ -516,6 +516,7 @@ namespace GhopOverlay
     inline std::unordered_map<int, int> g_ArmorLvCache;
     inline std::unordered_set<int>      g_PendingHelmIds;
     inline std::unordered_set<int>      g_PendingArmorIds;
+    inline std::atomic<int>           g_SpectatorCount{0};
 
     inline int FastStaticHelmLv(int itemId)
     {

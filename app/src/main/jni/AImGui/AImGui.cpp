@@ -337,6 +337,9 @@ namespace android
             return false;
         }
 
+        if (m_options.onContextReady)
+            m_options.onContextReady();
+
         glViewport(0, 0, m_screenWidth, m_screenHeight);
         glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
 

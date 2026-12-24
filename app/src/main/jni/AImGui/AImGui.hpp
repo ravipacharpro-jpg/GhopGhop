@@ -21,6 +21,7 @@ namespace android
         {
             ANativeActivity *activity = nullptr;
             bool skipScreenshot = false;
+            void (*onContextReady)() = nullptr;
         };
 
     public:

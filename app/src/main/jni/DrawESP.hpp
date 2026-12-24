@@ -1601,6 +1601,14 @@ if (CheckAccess && CheckAccess2 == 1)
 				}
 			}
 
+			int specN = PlayerSpectator ? GhopOverlay::g_SpectatorCount.load(std::memory_order_relaxed) : 0;
+			if (specN > 0)
+			{
+				char specLbl[40];
+				snprintf(specLbl, sizeof(specLbl), "WATCHED BY %d", specN);
+				DrawEspPillTag(draw, glWidth * 0.5f, glHeight * 0.085f, ICON_FA_EYE,
+				               specLbl, -1, IM_COL32(255, 168, 38, 255), 15.0f, false);
+			}
 			if (bestAimWarnDist < FLT_MAX)
 			{
 				DrawEspPillTag(draw, glWidth * 0.5f, glHeight * 0.19f, ICON_FA_EXCLAMATION_TRIANGLE,

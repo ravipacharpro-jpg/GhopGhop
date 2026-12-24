@@ -817,15 +817,23 @@ static void GhopApplyImGuiStyleAndFonts()
     ImGuiIO &io = ImGui::GetIO();
     static const ImWchar icons_ranges[] = {ICON_MIN_FA, ICON_MAX_FA, 0};
 
+    ImFontConfig base_cfg;
+    base_cfg.FontDataOwnedByAtlas = false;
+
     ImFontConfig font_cfg;
+    font_cfg.FontDataOwnedByAtlas = false;
+
     ImFontConfig icons_config;
     icons_config.MergeMode = true;
     icons_config.PixelSnapH = true;
-    icons_config.OversampleH = 2.5f;
-    icons_config.OversampleV = 2.5f;
+    icons_config.OversampleH = 2;
+    icons_config.OversampleV = 2;
+    icons_config.FontDataOwnedByAtlas = false;
 
-    io.Fonts->AddFontFromMemoryTTF((void *)Custom_data, Custom_size, 20.0f, NULL, io.Fonts->GetGlyphRangesDefault());
+    ImFont *mainFnt = io.Fonts->AddFontFromMemoryTTF((void *)Custom_data, Custom_size, 20.0f, &base_cfg, io.Fonts->GetGlyphRangesDefault());
     io.Fonts->AddFontFromMemoryTTF((void *)fontAwesome, sizeof(fontAwesome), 18.0f, &icons_config, icons_ranges);
+    if (mainFnt)
+        io.FontDefault = mainFnt;
 
     font2 = io.Fonts->AddFontFromMemoryTTF((void *)voidespfont, sizeof(voidespfont), 10.0f, &font_cfg);
 
@@ -1260,6 +1268,7 @@ if (tab == 1)
                 GhopToggle(OBFUSCATE("Show Redzone"), &RedzoneESP);
                 GhopToggle(OBFUSCATE("Show Safe Zone"), &SafezoneESP);
                 GhopToggle(OBFUSCATE("Dynamic Island Counter"), &TotalEnemy);
+                GhopToggle(OBFUSCATE("Spectator Warning"), &PlayerSpectator);
             }
             ImGui::EndChild();
 
@@ -1798,6 +1807,7 @@ ImGui::EndChild();
                             GhopToggle(OBFUSCATE("No Fog"), &NoFog, 1);
                             GhopToggle(OBFUSCATE("No Grass"), &NoGrass, 1);
                             GhopToggle(OBFUSCATE("X Effect"), &XEffect, 1);
+                            GhopToggle(OBFUSCATE("Universal Holo Camo"), &HoloCamo, 1);
                         }
                         ImGui::EndChild();
 
@@ -2582,6 +2592,7 @@ void *OverlayThread(void *)
     android::AImGui::Options options;
     options.activity       = g_App->activity;
     options.skipScreenshot = HideESP;
+    options.onContextReady = GhopApplyImGuiStyleAndFonts;
     android::AImGui overlay(options);
 
     uint64_t lastGen = 0;
@@ -2621,7 +2632,6 @@ void *OverlayThread(void *)
         if (curGen != 0 && curGen != lastGen)
         {
             lastGen = curGen;
-            GhopApplyImGuiStyleAndFonts();
             initImGui = true;
             GhopDebug::log(1, "OverlayThread: context gen=%llu StreamMode=%s",
                            (unsigned long long)curGen, HideESP ? "ON" : "OFF");
@@ -3619,6 +3629,210 @@ void RunMemoryFeatures()
             s_lastVeh = nullptr;
             s_stuckSinceSec = 0.0;
         }
+    }
+
+    // Spectator Watcher Counter (GameThread throttled @ 300ms)
+    {
+        static double s_lastSpecPollSec = 0.0;
+        double nowSpecSec = GhopOverlay::GetMonotonicSeconds();
+        if (nowSpecSec - s_lastSpecPollSec >= 0.30)
+        {
+            s_lastSpecPollSec = nowSpecSec;
+            int specCount = 0;
+            if (PlayerSpectator && !g_PlayerCharacter->bDead)
+            {
+                USpectatorComponent *specComp = g_PlayerCharacter->SpectatorComponent;
+                if (!Tools::IsPtrValid(specComp))
+                    specComp = g_PlayerController->SpectatorComponent;
+                if (Tools::IsPtrValid(specComp) && !isObjectInvalid(specComp))
+                {
+                    auto observers = specComp->GetOwnerObservers();
+                    specCount = std::max(0, std::min(64, observers.Num()));
+                    if (specCount == 0 && (g_PlayerCharacter->IsBeSpectated() || specComp->IsOwnerBeSpectated()))
+                        specCount = 1;
+                }
+                else if (g_PlayerCharacter->IsBeSpectated())
+                {
+                    specCount = 1;
+                }
+            }
+            GhopOverlay::g_SpectatorCount.store(specCount, std::memory_order_relaxed);
+        }
+    }
+
+    // Client-Side Universal Holo Camo (suit, armor/helmet, weapon+attachments, current vehicle)
+    struct HoloSlotCache
+    {
+        UMeshComponent *mesh = nullptr;
+        int slot = 0;
+        UMaterialInterface *origMat = nullptr;
+        UMaterialInstanceDynamic *mid = nullptr;
+        std::vector<FName> vecParams;
+        std::vector<FName> scalarParams;
+        float hueSeed = 0.0f;
+    };
+    static std::vector<HoloSlotCache> s_holoCache;
+    static bool s_holoWasOn = false;
+    static double s_lastHoloScanSec = 0.0;
+    static double s_lastHoloAnimSec = 0.0;
+
+    if (HoloCamo)
+    {
+        s_holoWasOn = true;
+        double nowHoloSec = GhopOverlay::GetMonotonicSeconds();
+        if (nowHoloSec - s_lastHoloScanSec >= 0.35)
+        {
+            s_lastHoloScanSec = nowHoloSec;
+            // Prune destroyed meshes/materials or externally replaced slots
+            s_holoCache.erase(
+                std::remove_if(s_holoCache.begin(), s_holoCache.end(), [](const HoloSlotCache &e) {
+                    if (!Tools::IsPtrValid(e.mesh) || isObjectInvalid(e.mesh) || isObjectInvalid(e.mid))
+                        return true;
+                    return e.mesh->GetMaterial(e.slot) != e.mid;
+                }),
+                s_holoCache.end());
+
+            std::vector<UMeshComponent *> targets;
+            auto avatarMeshes = g_PlayerCharacter->GetAvatarAndWeaponMeshComponents();
+            for (int i = 0; i < avatarMeshes.Num(); ++i)
+            {
+                UMeshComponent *mc = avatarMeshes[i];
+                if (Tools::IsPtrValid(mc) && !isObjectInvalid(mc))
+                    targets.push_back(mc);
+            }
+            if (Tools::IsPtrValid(g_PlayerCharacter->Mesh) && !isObjectInvalid(g_PlayerCharacter->Mesh))
+                targets.push_back(g_PlayerCharacter->Mesh);
+            if (!isObjectInvalid(g_PlayerCharacter->CurrentVehicle) &&
+                Tools::IsPtrValid(g_PlayerCharacter->CurrentVehicle->Mesh) &&
+                !isObjectInvalid(g_PlayerCharacter->CurrentVehicle->Mesh))
+                targets.push_back(g_PlayerCharacter->CurrentVehicle->Mesh);
+
+            auto matchesTag = [](const char *s, bool vec) -> bool {
+                if (!s || !s[0]) return false;
+                std::string low(s);
+                for (char &ch : low) ch = (char)tolower((unsigned char)ch);
+                if (vec)
+                {
+                    return low.find("color") != std::string::npos ||
+                           low.find("tint") != std::string::npos ||
+                           low.find("emissive") != std::string::npos ||
+                           low.find("fresnel") != std::string::npos ||
+                           low.find("rim") != std::string::npos ||
+                           low.find("glow") != std::string::npos ||
+                           low.find("albedo") != std::string::npos ||
+                           low.find("diffuse") != std::string::npos ||
+                           low.find("specular") != std::string::npos;
+                }
+                return low.find("emissive") != std::string::npos ||
+                       low.find("fresnel") != std::string::npos ||
+                       low.find("metallic") != std::string::npos;
+            };
+
+            static const FName kFallbackVecs[] = {
+                FName("BaseColorTint"), FName("EmissiveColor"), FName("TintColor"),
+                FName("FresnelColor"), FName("Color")
+            };
+
+            for (UMeshComponent *mc : targets)
+            {
+                if (s_holoCache.size() >= 96) break;
+                int nMats = std::min(12, mc->GetNumMaterials());
+                for (int sl = 0; sl < nMats; ++sl)
+                {
+                    if (s_holoCache.size() >= 96) break;
+                    bool exists = false;
+                    for (const auto &e : s_holoCache)
+                    {
+                        if (e.mesh == mc && e.slot == sl) { exists = true; break; }
+                    }
+                    if (exists) continue;
+
+                    UMaterialInterface *origMat = mc->GetMaterial(sl);
+                    if (!Tools::IsPtrValid(origMat) || isObjectInvalid(origMat))
+                        continue;
+
+                    std::vector<FName> vParams, sParams;
+                    UMaterialInterface *walk = origMat;
+                    for (int hop = 0; hop < 3 && Tools::IsPtrValid(walk) && !isObjectInvalid(walk); ++hop)
+                    {
+                        if (!walk->IsA(UMaterialInstance::StaticClass()))
+                            break;
+                        auto *mi = static_cast<UMaterialInstance *>(walk);
+                        int nv = mi->VectorParameterValues.Num();
+                        if (nv > 0 && nv < 64 && Tools::IsPtrValid(const_cast<void *>(static_cast<const void *>(&mi->VectorParameterValues[0]))))
+                        {
+                            for (int v = 0; v < nv; ++v)
+                            {
+                                const FName &pn = mi->VectorParameterValues[v].ParameterName;
+                                if (pn.ComparisonIndex > 0 && matchesTag(pn.GetName(), true))
+                                    vParams.push_back(pn);
+                            }
+                        }
+                        int ns = mi->ScalarParameterValues.Num();
+                        if (ns > 0 && ns < 64 && Tools::IsPtrValid(const_cast<void *>(static_cast<const void *>(&mi->ScalarParameterValues[0]))))
+                        {
+                            for (int s = 0; s < ns; ++s)
+                            {
+                                const FName &pn = mi->ScalarParameterValues[s].ParameterName;
+                                if (pn.ComparisonIndex > 0 && matchesTag(pn.GetName(), false))
+                                    sParams.push_back(pn);
+                            }
+                        }
+                        walk = mi->Parent;
+                    }
+                    if (vParams.empty())
+                    {
+                        for (const auto &fn : kFallbackVecs)
+                            vParams.push_back(fn);
+                    }
+
+                    UMaterialInstanceDynamic *mid = mc->CreateAndSetMaterialInstanceDynamic(sl);
+                    if (!Tools::IsPtrValid(mid) || isObjectInvalid(mid))
+                        continue;
+
+                    HoloSlotCache entry;
+                    entry.mesh = mc;
+                    entry.slot = sl;
+                    entry.origMat = origMat;
+                    entry.mid = mid;
+                    entry.vecParams = std::move(vParams);
+                    entry.scalarParams = std::move(sParams);
+                    entry.hueSeed = fmodf((float)(((uintptr_t)mc >> 4) + (sl * 47)), 360.0f) / 360.0f;
+                    s_holoCache.push_back(std::move(entry));
+                }
+            }
+        }
+
+        if (nowHoloSec - s_lastHoloAnimSec >= 0.06 && !s_holoCache.empty())
+        {
+            s_lastHoloAnimSec = nowHoloSec;
+            float baseHue = fmodf((float)(nowHoloSec * 0.28), 1.0f);
+            for (const auto &e : s_holoCache)
+            {
+                if (!Tools::IsPtrValid(e.mid) || isObjectInvalid(e.mid)) continue;
+                float h = fmodf(baseHue + e.hueSeed, 1.0f);
+                float r = 0.0f, g = 0.0f, b = 0.0f;
+                ImGui::ColorConvertHSVtoRGB(h, 0.85f, 1.0f, r, g, b);
+                FLinearColor col(r, g, b, 1.0f);
+                for (const auto &pn : e.vecParams)
+                    e.mid->SetVectorParameterValue(pn, col);
+                for (const auto &sn : e.scalarParams)
+                    e.mid->SetScalarParameterValue(sn, 1.35f);
+            }
+        }
+    }
+    else if (s_holoWasOn)
+    {
+        s_holoWasOn = false;
+        for (const auto &e : s_holoCache)
+        {
+            if (Tools::IsPtrValid(e.mesh) && !isObjectInvalid(e.mesh) &&
+                Tools::IsPtrValid(e.origMat) && !isObjectInvalid(e.origMat))
+            {
+                e.mesh->SetMaterial(e.slot, e.origMat);
+            }
+        }
+        s_holoCache.clear();
     }
 
     static bool s_flyPlayerWasOn = false;

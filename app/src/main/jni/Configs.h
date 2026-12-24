@@ -28,6 +28,7 @@ void SaveConfig()
     ini.SetBoolValue("ESP", "Show items", ItemsESP);
     ini.SetBoolValue("ESP", "Show vehicle", VehicleESP);
     ini.SetBoolValue("ESP", "Show armor", PlayerArmor);
+    ini.SetBoolValue("ESP", "Show Spectator", PlayerSpectator);
     ini.SetBoolValue("ESP", "Bullet trajectory", BulletTrajectory);
     ini.SetBoolValue("ESP", "Show Nearest Weapon(AR)", WeaponLine);
     ini.SetBoolValue("ESP", "Show grande location", GrenadeWarningESP);
@@ -176,6 +177,7 @@ void SaveConfig()
     ini.SetBoolValue("Memory", "Instant Hit", InstantHit);
     ini.SetBoolValue("Memory", "Fast Parachute", FastParachute);
     ini.SetBoolValue("Memory", "X Effect", XEffect);
+    ini.SetBoolValue("Memory", "Universal Holo Camo", HoloCamo);
     ini.SetBoolValue("Memory", "Rgb X Effect", RgbXEffect);
     ini.SetBoolValue("Memory", "Rgb Cross", RgbCross);
     ini.SetBoolValue("Memory", "Overlay Crosshair", OverlayCrosshair);
@@ -264,6 +266,7 @@ void LoadConfig()
     ItemsESP = ini.GetBoolValue("ESP", "Show items", false);
     VehicleESP = ini.GetBoolValue("ESP", "Show vehicle", false);
     PlayerArmor = ini.GetBoolValue("ESP", "Show armor", true);
+    PlayerSpectator = ini.GetBoolValue("ESP", "Show Spectator", true);
     BulletTrajectory = ini.GetBoolValue("ESP", "Bullet trajectory", true);
     GrenadeWarningESP = ini.GetBoolValue("ESP", "Show grande location", false);
     CountStyle = ini.GetDoubleValue("ESP", "Count Style", 1);
@@ -421,6 +424,7 @@ void LoadConfig()
     SmallCrosshair = ini.GetBoolValue("Memory", "Small Crosshair", false);
     RgbXEffect = ini.GetBoolValue("Memory", "Rgb X Effect", false);
     XEffect = ini.GetBoolValue("Memory", "X Effect", false);
+    HoloCamo = ini.GetBoolValue("Memory", "Universal Holo Camo", false);
     FastParachute = ini.GetBoolValue("Memory", "Fast Parachute", false);
     InstantHit = ini.GetBoolValue("Memory", "Instant Hit", false);
     MagicBullet = ini.GetBoolValue("Memory", "Magic Bullet", false);
@@ -488,6 +492,7 @@ void UnloadConfig()
     GrenadeWarningESP = false;
     PlayerID = false;
     PlayerArmor = true;
+    PlayerSpectator = true;
     BulletTrajectory = true;
     SafezoneESP = false;
     ItemsESP = false;
@@ -520,6 +525,7 @@ void UnloadConfig()
     InstantHit = false;
     FastParachute = false;
     XEffect = false;
+    HoloCamo = false;
     RgbXEffect = false;
     RgbCross = false;
     ShowDamage = false;
