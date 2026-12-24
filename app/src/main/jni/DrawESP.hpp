@@ -1803,6 +1803,83 @@ if (CheckAccess && CheckAccess2 == 1)
 					draw->AddLine(ImVec2(cx, cy + gap), ImVec2(cx, cy + gap + len), crossCol, 1.6f);
 					draw->AddCircleFilled(ImVec2(cx, cy), 1.8f, crossCol);
 				}
+
+				if (XEffect && draw)
+				{
+					double hitTime = GhopOverlay::g_HitFxTime.load(std::memory_order_acquire);
+					double hitAge = (hitTime > 0.0) ? (espTime - hitTime) : -1.0;
+					if (hitAge >= 0.0 && hitAge <= 0.60)
+					{
+						float p = (float)(hitAge / 0.60);
+						float fade = std::max(0.0f, 1.0f - p * p);
+						int alphaMain = std::max(0, std::min(255, (int)(255.0f * fade)));
+						float punch = 1.0f + 0.25f * expf(-p * 9.0f);
+						float armLen = (24.0f + (float)std::max(1, XEffectSizez) * 0.95f) * punch;
+						float gap = armLen * 0.24f;
+						float cx = (float)screenWidth * 0.5f;
+						float cy = (float)screenHeight * 0.5f;
+						bool waveRgb = (GhopOverlay::g_HitFxHead.load(std::memory_order_relaxed) ? HeadRandom : BodyRandom) || RgbXEffect;
+						float wavePhase = (float)(espTime * (double)std::max(1.0f, XEffectSpeed) * 0.55);
+
+						auto pickArmCol = [&](float offset, int alpha) -> ImU32 {
+							if (waveRgb)
+							{
+								float h = fmodf(wavePhase + offset, 1.0f);
+								if (h < 0.0f) h += 1.0f;
+								return GhopOverlay::PureHsvToCol32(h, 0.92f, 1.0f, alpha);
+							}
+							const float *c = GhopOverlay::g_HitFxHead.load(std::memory_order_relaxed) ? testfuckencolor : testfuckencolor2;
+							return IM_COL32((int)(c[0] * 255.f), (int)(c[1] * 255.f), (int)(c[2] * 255.f), alpha);
+						};
+
+						// Expanding wave shockwave ripple rings
+						float r1 = armLen * (0.40f + 0.58f * p);
+						float r2 = armLen * (0.68f + 0.72f * p);
+						int ringAlpha1 = std::max(0, std::min(220, (int)(175.0f * fade)));
+						int ringAlpha2 = std::max(0, std::min(180, (int)(110.0f * (1.0f - p))));
+						draw->AddCircle(ImVec2(cx, cy), r1, pickArmCol(0.15f, ringAlpha1), 40, 2.2f);
+						draw->AddCircle(ImVec2(cx, cy), r2, pickArmCol(0.55f, ringAlpha2), 40, 1.4f);
+
+						// 4 diagonal multi-segment RGB wave arms
+						static const float kDirs[4][2] = {
+							{-0.70710678f, -0.70710678f},
+							{ 0.70710678f, -0.70710678f},
+							{-0.70710678f,  0.70710678f},
+							{ 0.70710678f,  0.70710678f}
+						};
+						const int kSegs = 5;
+						float coreThick = std::max(2.6f, std::min(5.2f, armLen * 0.045f));
+						for (int a = 0; a < 4; ++a)
+						{
+							for (int s = 0; s < kSegs; ++s)
+							{
+								float t0 = (float)s / (float)kSegs;
+								float t1 = (float)(s + 1) / (float)kSegs;
+								float d0 = gap + armLen * t0;
+								float d1 = gap + armLen * t1;
+								ImVec2 p0(cx + kDirs[a][0] * d0, cy + kDirs[a][1] * d0);
+								ImVec2 p1(cx + kDirs[a][0] * d1, cy + kDirs[a][1] * d1);
+								float hueOff = (float)a * 0.22f + t0 * 0.28f;
+								draw->AddLine(p0, p1, pickArmCol(hueOff, (int)(alphaMain * 0.38f)), coreThick * 2.4f);
+								draw->AddLine(p0, p1, pickArmCol(hueOff, alphaMain), coreThick);
+							}
+						}
+
+						// Floating crisp damage pop
+						float dmgVal = GhopOverlay::g_HitFxDmg.load(std::memory_order_relaxed);
+						if (dmgVal > 0.5f)
+						{
+							char dmgBuf[32];
+							bool isHead = GhopOverlay::g_HitFxHead.load(std::memory_order_relaxed);
+							snprintf(dmgBuf, sizeof(dmgBuf), isHead ? "-%.0f HEAD" : "-%.0f HIT", dmgVal);
+							float tx = cx + gap + armLen * 0.58f;
+							float ty = cy - gap - armLen * 0.45f - p * 26.0f;
+							float fsz = std::max(14.0f, std::min(22.0f, armLen * 0.20f));
+							draw->AddText(nullptr, fsz, ImVec2(tx + 1.5f, ty + 1.5f), IM_COL32(0, 0, 0, alphaMain), dmgBuf);
+							draw->AddText(nullptr, fsz, ImVec2(tx, ty), pickArmCol(0.35f, alphaMain), dmgBuf);
+						}
+					}
+				}
 			} // end !HideESP
 		     	} // localPlayer Finish
 		     	else

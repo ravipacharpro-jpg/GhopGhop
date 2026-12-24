@@ -1833,6 +1833,7 @@ ImGui::EndChild();
                             GhopToggle(OBFUSCATE("No Grass"), &NoGrass, 1);
                             GhopToggle(OBFUSCATE("X Effect"), &XEffect, 1);
                             GhopToggle(OBFUSCATE("Universal Holo Camo"), &HoloCamo, 1);
+                            GhopToggle(OBFUSCATE("Smart Loot"), &SmartLoot, 2);
                         }
                         ImGui::EndChild();
 
@@ -2071,13 +2072,13 @@ ImGui::EndChild();
 
                         if (XEffect)
                         {
-                            if (ImGui::TreeNode("X Effect"))
+                            if (ImGui::TreeNode("X Effect (RGB Wave)"))
                             {
                                 ImGui::Text("Head hit color:");
                                 ImGui::SameLine();
                                 ImGui::ColorEdit4("##Head", testfuckencolor, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel);
                                 ImGui::SameLine();
-                                ImGui::Text("    Random");
+                                ImGui::Text("   Wave RGB");
                                 ImGui::SameLine();
                                 ImGui::Checkbox("##Random1", &HeadRandom);
 
@@ -2085,17 +2086,22 @@ ImGui::EndChild();
                                 ImGui::SameLine();
                                 ImGui::ColorEdit4("##Body", testfuckencolor2, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel);
                                 ImGui::SameLine();
-                                ImGui::Text("    Random");
+                                ImGui::Text("   Wave RGB");
                                 ImGui::SameLine();
                                 ImGui::Checkbox("##Random2", &BodyRandom);
 
                                 ImGui::Text("Scale:");
                                 ImGui::SameLine();
-                                ImGui::SliderInt("##XEfct", &XEffectSizez, 1, 200, "x%.0f");
+                                ImGui::SliderInt("##XEfct", &XEffectSizez, 10, 220, "%d");
 
-                                ImGui::Text("Speed:");
+                                ImGui::Text("Wave Speed:");
                                 ImGui::SameLine();
                                 ImGui::SliderFloat("##SpeedsXX", &XEffectSpeed, 1, 20, "x%.0f");
+
+                                if (ImGui::Button(OBFUSCATE("Test Wave Preview"), ImVec2(210, 28)))
+                                {
+                                    GhopOverlay::TriggerHitFx(44.0f, false);
+                                }
                                 ImGui::TreePop();
                             }
                         }
@@ -3293,6 +3299,7 @@ void RunMemoryFeatures()
     static UShootWeaponEntity *s_cachedWeaponEntity = nullptr;
     static float s_origShootInterval = 0.098f;
     static float s_origBulletFireSpeed = 88000.f;
+    static UCurveFloat *s_origSpeedCurve = nullptr;
     static float s_origLaunchGravityScale = 1.f;
     static float s_origMaxDamageRate = 1.f;
     static float s_origWeaponAimInTime = 1.f;
@@ -3312,6 +3319,8 @@ void RunMemoryFeatures()
     static float s_origAccVRecoil = 1.f;
     static float s_origAccHRecoil = 1.f;
     static float s_origAccRecovery = 1.f;
+    static FSRecoilInfo s_origRecoilInfo{};
+    static FSDeviation s_origDevInfo{};
     static bool s_noRecoilWasOn = false;
     static bool s_noSpreadWasOn = false;
     static bool s_smallCrossWasOn = false;
@@ -3352,6 +3361,7 @@ void RunMemoryFeatures()
                         s_cachedWeaponEntity = ShootWeaponEntityComp;
                         s_origShootInterval = ShootWeaponEntityComp->ShootInterval;
                         s_origBulletFireSpeed = ShootWeaponEntityComp->BulletFireSpeed;
+                        s_origSpeedCurve = ShootWeaponEntityComp->BulletFireSpeedDistanceCurve;
                         s_origLaunchGravityScale = ShootWeaponEntityComp->LaunchGravityScale;
                         s_origMaxDamageRate = ShootWeaponEntityComp->MaxDamageRate;
                         s_origWeaponAimInTime = ShootWeaponEntityComp->WeaponAimInTime;
@@ -3371,6 +3381,8 @@ void RunMemoryFeatures()
                         s_origAccVRecoil = ShootWeaponEntityComp->AccessoriesVRecoilFactor;
                         s_origAccHRecoil = ShootWeaponEntityComp->AccessoriesHRecoilFactor;
                         s_origAccRecovery = ShootWeaponEntityComp->AccessoriesRecoveryFactor;
+                        s_origRecoilInfo = ShootWeaponEntityComp->RecoilInfo;
+                        s_origDevInfo = ShootWeaponEntityComp->DeviationInfo;
                     }
                     // Do not mutate ShootWeaponEntityComp->BulletTrackDistanceFix (triggers server "Stop Session, reason:7").
                     // FixFakeDamage is safely enforced via VerifyConfig + pre-shot LineOfSightTo validation.
@@ -3390,6 +3402,16 @@ void RunMemoryFeatures()
                         ShootWeaponEntityComp->AccessoriesVRecoilFactor = 0.0f;
                         ShootWeaponEntityComp->AccessoriesHRecoilFactor = 0.0f;
                         ShootWeaponEntityComp->AccessoriesRecoveryFactor = 0.0f;
+                        ShootWeaponEntityComp->RecoilInfo.RecoilValueClimb = 0.0f;
+                        ShootWeaponEntityComp->RecoilInfo.RecoilValueFail = 0.0f;
+                        ShootWeaponEntityComp->RecoilInfo.VerticalRecoilVariation = 0.0f;
+                        ShootWeaponEntityComp->RecoilInfo.VerticalRecoilMin = 0.0f;
+                        ShootWeaponEntityComp->RecoilInfo.VerticalRecoilMax = 0.0f;
+                        ShootWeaponEntityComp->RecoilInfo.LeftMax = 0.0f;
+                        ShootWeaponEntityComp->RecoilInfo.RightMax = 0.0f;
+                        ShootWeaponEntityComp->RecoilInfo.RecoilModifierStand = 0.0f;
+                        ShootWeaponEntityComp->RecoilInfo.RecoilModifierCrouch = 0.0f;
+                        ShootWeaponEntityComp->RecoilInfo.RecoilModifierProne = 0.0f;
                     }
                     else if (s_noRecoilWasOn)
                     {
@@ -3400,6 +3422,7 @@ void RunMemoryFeatures()
                         ShootWeaponEntityComp->AccessoriesVRecoilFactor = s_origAccVRecoil;
                         ShootWeaponEntityComp->AccessoriesHRecoilFactor = s_origAccHRecoil;
                         ShootWeaponEntityComp->AccessoriesRecoveryFactor = s_origAccRecovery;
+                        ShootWeaponEntityComp->RecoilInfo = s_origRecoilInfo;
                         if (!NoSpread)
                         {
                             ShootWeaponEntityComp->VehicleWeaponDeviationAngle = s_origVehDevAngle;
@@ -3421,11 +3444,17 @@ void RunMemoryFeatures()
                         ShootWeaponEntityComp->ShotGunCenterPerc = 0.0f;
                         ShootWeaponEntityComp->ShotGunVerticalSpread = 0.0f;
                         ShootWeaponEntityComp->ShotGunHorizontalSpread = 0.0f;
+                        ShootWeaponEntityComp->DeviationInfo.DeviationBase = 0.0f;
+                        ShootWeaponEntityComp->DeviationInfo.DeviationRecoilGain = 0.0f;
+                        ShootWeaponEntityComp->DeviationInfo.DeviationMax = 0.0f;
+                        ShootWeaponEntityComp->DeviationInfo.DeviationBaseADS = 0.0f;
+                        ShootWeaponEntityComp->DeviationInfo.DeviationRecoilGainADS = 0.0f;
                     }
                     else if (s_noSpreadWasOn)
                     {
                         s_noSpreadWasOn = false;
                         ShootWeaponEntityComp->GameDeviationFactor = s_origGameDevFactor;
+                        ShootWeaponEntityComp->DeviationInfo = s_origDevInfo;
                         if (!NoRecoil)
                         {
                             ShootWeaponEntityComp->GameDeviationAccuracy = s_origGameDevAccuracy;
@@ -3482,6 +3511,7 @@ void RunMemoryFeatures()
                     {
                         s_instantHitWasOn = true;
                         ShootWeaponEntityComp->LaunchGravityScale = 0.0f;
+                        ShootWeaponEntityComp->BulletFireSpeedDistanceCurve = nullptr;
                         float boostedSpeed = std::max(s_origBulletFireSpeed, (float)InstantHitValue * 100.0f);
                         ShootWeaponEntityComp->BulletFireSpeed = boostedSpeed;
                         ShootWeaponEntityComp->MaxDamageRate = 5.f;
@@ -3490,6 +3520,7 @@ void RunMemoryFeatures()
                     {
                         s_instantHitWasOn = false;
                         ShootWeaponEntityComp->LaunchGravityScale = s_origLaunchGravityScale;
+                        ShootWeaponEntityComp->BulletFireSpeedDistanceCurve = s_origSpeedCurve;
                         ShootWeaponEntityComp->BulletFireSpeed = s_origBulletFireSpeed;
                         ShootWeaponEntityComp->MaxDamageRate = s_origMaxDamageRate;
                     }
@@ -3711,7 +3742,7 @@ void RunMemoryFeatures()
         }
     }
 
-    // Client-Side Universal Holo Camo (suit, armor/helmet, weapon+attachments, current vehicle)
+    // Client-Side Universal Holo Camo (outfits, helmets, bags, weapons+scopes+attachments, all vehicles; preserves bare face/skin)
     struct HoloSlotCache
     {
         UMeshComponent *mesh = nullptr;
@@ -3734,7 +3765,7 @@ void RunMemoryFeatures()
         if (nowHoloSec - s_lastHoloScanSec >= 0.35)
         {
             s_lastHoloScanSec = nowHoloSec;
-            // Prune destroyed meshes/materials or externally replaced slots
+            // Prune destroyed or externally replaced meshes cleanly
             s_holoCache.erase(
                 std::remove_if(s_holoCache.begin(), s_holoCache.end(), [](const HoloSlotCache &e) {
                     if (!Tools::IsPtrValid(e.mesh) || isObjectInvalid(e.mesh) || isObjectInvalid(e.mid))
@@ -3744,20 +3775,124 @@ void RunMemoryFeatures()
                 s_holoCache.end());
 
             std::vector<UMeshComponent *> targets;
-            auto avatarMeshes = g_PlayerCharacter->GetAvatarAndWeaponMeshComponents();
-            for (int i = 0; i < avatarMeshes.Num(); ++i)
-            {
-                UMeshComponent *mc = avatarMeshes[i];
-                if (Tools::IsPtrValid(mc) && !isObjectInvalid(mc))
+            std::unordered_set<UMeshComponent *> seenTargets;
+            auto pushMesh = [&](UMeshComponent *mc) {
+                if (Tools::IsPtrValid(mc) && !isObjectInvalid(mc) && seenTargets.insert(mc).second)
                     targets.push_back(mc);
-            }
-            if (Tools::IsPtrValid(g_PlayerCharacter->Mesh) && !isObjectInvalid(g_PlayerCharacter->Mesh))
-                targets.push_back(g_PlayerCharacter->Mesh);
-            if (!isObjectInvalid(g_PlayerCharacter->CurrentVehicle) &&
-                Tools::IsPtrValid(g_PlayerCharacter->CurrentVehicle->Mesh) &&
-                !isObjectInvalid(g_PlayerCharacter->CurrentVehicle->Mesh))
-                targets.push_back(g_PlayerCharacter->CurrentVehicle->Mesh);
+            };
+            auto pushActorMeshes = [&](AActor *actor) {
+                if (isObjectInvalid(actor))
+                    return;
+                UClass *mcCls = UMeshComponent::StaticClass();
+                if (mcCls)
+                {
+                    auto comps = actor->GetComponentsByClass(mcCls);
+                    int n = comps.Num();
+                    if (n > 0 && n < 128 && Tools::IsPtrValid(&comps[0]))
+                    {
+                        for (int i = 0; i < n; ++i)
+                        {
+                            UActorComponent *c = comps[i];
+                            if (!isObjectInvalid(c) && c->IsA(mcCls))
+                                pushMesh(static_cast<UMeshComponent *>(c));
+                        }
+                    }
+                }
+                if (Tools::IsPtrValid(actor->RootComponent) && mcCls)
+                {
+                    TArray<USceneComponent *> children;
+                    actor->RootComponent->GetChildrenComponents(true, &children);
+                    int cn = children.Num();
+                    if (cn > 0 && cn < 128 && Tools::IsPtrValid(&children[0]))
+                    {
+                        for (int i = 0; i < cn; ++i)
+                        {
+                            USceneComponent *ch = children[i];
+                            if (!isObjectInvalid(ch) && ch->IsA(mcCls))
+                                pushMesh(static_cast<UMeshComponent *>(ch));
+                        }
+                    }
+                }
+            };
 
+            // 1. Outfits, helmets, armor, bags (from avatar + character components, excluding bare body mesh)
+            auto avatarMeshes = g_PlayerCharacter->GetAvatarAndWeaponMeshComponents();
+            if (avatarMeshes.Num() > 0 && avatarMeshes.Num() < 128 && Tools::IsPtrValid(&avatarMeshes[0]))
+            {
+                for (int i = 0; i < avatarMeshes.Num(); ++i)
+                {
+                    if (avatarMeshes[i] != g_PlayerCharacter->Mesh)
+                        pushMesh(avatarMeshes[i]);
+                }
+            }
+            if (UMeshComponent::StaticClass())
+            {
+                auto charComps = g_PlayerCharacter->GetComponentsByClass(UMeshComponent::StaticClass());
+                int n = charComps.Num();
+                if (n > 0 && n < 128 && Tools::IsPtrValid(&charComps[0]))
+                {
+                    for (int i = 0; i < n; ++i)
+                    {
+                        UActorComponent *c = charComps[i];
+                        if (!isObjectInvalid(c) && c != g_PlayerCharacter->Mesh && c->IsA(UMeshComponent::StaticClass()))
+                            pushMesh(static_cast<UMeshComponent *>(c));
+                    }
+                }
+            }
+
+            // 2. Held Weapon + Scopes + Attachments
+            auto WMC = g_PlayerCharacter->WeaponManagerComponent;
+            if (Tools::IsPtrValid(WMC))
+            {
+                if (!isObjectInvalid(WMC->CurrentWeaponReplicated))
+                    pushActorMeshes(WMC->CurrentWeaponReplicated);
+                if (!isObjectInvalid(WMC->TemporaryWeaponReplicated))
+                    pushActorMeshes(WMC->TemporaryWeaponReplicated);
+            }
+
+            // 3. Current Vehicle + Nearby Vehicles (up to 8 nearest within 120m)
+            if (!isObjectInvalid(g_PlayerCharacter->CurrentVehicle))
+                pushActorMeshes(g_PlayerCharacter->CurrentVehicle);
+            UClass *vehCls = ASTExtraVehicleBase::StaticClass();
+            if (vehCls)
+            {
+                int vehCount = 0;
+                for (auto Actor : GetActors())
+                {
+                    if (vehCount >= 8) break;
+                    if (isObjectInvalid(Actor) || Actor == g_PlayerCharacter->CurrentVehicle || !Actor->IsA(vehCls))
+                        continue;
+                    if (Actor->GetDistanceTo(g_PlayerCharacter) <= 12000.0f)
+                    {
+                        pushActorMeshes(Actor);
+                        ++vehCount;
+                    }
+                }
+            }
+
+            auto containsCI = [](const char *hay, const char *needle) -> bool {
+                if (!hay || !hay[0]) return false;
+                std::string s(hay);
+                for (char &ch : s) ch = (char)tolower((unsigned char)ch);
+                return s.find(needle) != std::string::npos;
+            };
+            auto isBareFaceOrSkin = [&](const char *slotName, const char *matName) -> bool {
+                auto isEquip = [&](const char *n) {
+                    return containsCI(n, "helmet") || containsCI(n, "mask") || containsCI(n, "hat") ||
+                           containsCI(n, "hood") || containsCI(n, "glass") || containsCI(n, "armor") ||
+                           containsCI(n, "vest") || containsCI(n, "suit") || containsCI(n, "cloth") ||
+                           containsCI(n, "bag") || containsCI(n, "hair") || containsCI(n, "weapon") ||
+                           containsCI(n, "scope");
+                };
+                if (isEquip(slotName) || isEquip(matName)) return false;
+                auto isSkin = [&](const char *n) {
+                    return containsCI(n, "face") || containsCI(n, "head") || containsCI(n, "eye") ||
+                           containsCI(n, "skin") || containsCI(n, "brow") || containsCI(n, "lash") ||
+                           containsCI(n, "tooth") || containsCI(n, "teeth") || containsCI(n, "tongue") ||
+                           containsCI(n, "mouth") || containsCI(n, "body");
+                };
+                return isSkin(slotName) || isSkin(matName);
+            };
             auto matchesTag = [](const char *s, bool vec) -> bool {
                 if (!s || !s[0]) return false;
                 std::string low(s);
@@ -3772,25 +3907,40 @@ void RunMemoryFeatures()
                            low.find("glow") != std::string::npos ||
                            low.find("albedo") != std::string::npos ||
                            low.find("diffuse") != std::string::npos ||
-                           low.find("specular") != std::string::npos;
+                           low.find("specular") != std::string::npos ||
+                           low.find("paint") != std::string::npos ||
+                           low.find("bloom") != std::string::npos;
                 }
                 return low.find("emissive") != std::string::npos ||
                        low.find("fresnel") != std::string::npos ||
-                       low.find("metallic") != std::string::npos;
+                       low.find("rim") != std::string::npos ||
+                       low.find("glow") != std::string::npos ||
+                       low.find("bloom") != std::string::npos ||
+                       low.find("tint") != std::string::npos;
             };
 
             static const FName kFallbackVecs[] = {
-                FName("BaseColorTint"), FName("EmissiveColor"), FName("TintColor"),
-                FName("FresnelColor"), FName("Color")
+                FName("BaseColor"), FName("BaseColorTint"), FName("DiffuseColor"), FName("AlbedoColor"),
+                FName("AlbedoTint"), FName("ColorTint"), FName("TintColor"), FName("EmissiveColor"),
+                FName("Emissive"), FName("EmissiveTint"), FName("FresnelColor"), FName("RimColor"),
+                FName("RimLightColor"), FName("GlowColor"), FName("HighlightColor"), FName("MainColor"),
+                FName("SubColor"), FName("Color"), FName("ArmorColor"), FName("MetalColor"),
+                FName("PaintColor"), FName("Color0"), FName("Color1")
+            };
+            static const FName kFallbackScalars[] = {
+                FName("EmissiveIntensity"), FName("EmissivePower"), FName("EmissiveScale"),
+                FName("EmissiveStrength"), FName("FresnelIntensity"), FName("FresnelScale"),
+                FName("GlowIntensity"), FName("BloomScale"), FName("TintStrength")
             };
 
             for (UMeshComponent *mc : targets)
             {
-                if (s_holoCache.size() >= 96) break;
+                if (s_holoCache.size() >= 160) break;
                 int nMats = std::min(12, mc->GetNumMaterials());
+                auto slotNames = mc->GetMaterialSlotNames();
                 for (int sl = 0; sl < nMats; ++sl)
                 {
-                    if (s_holoCache.size() >= 96) break;
+                    if (s_holoCache.size() >= 160) break;
                     bool exists = false;
                     for (const auto &e : s_holoCache)
                     {
@@ -3802,9 +3952,14 @@ void RunMemoryFeatures()
                     if (!Tools::IsPtrValid(origMat) || isObjectInvalid(origMat))
                         continue;
 
+                    const char *slotNm = (sl < slotNames.Num() && Tools::IsPtrValid(&slotNames[0])) ? slotNames[sl].GetName() : "";
+                    std::string matNm = origMat->GetName();
+                    if (isBareFaceOrSkin(slotNm, matNm.c_str()))
+                        continue;
+
                     std::vector<FName> vParams, sParams;
                     UMaterialInterface *walk = origMat;
-                    for (int hop = 0; hop < 3 && Tools::IsPtrValid(walk) && !isObjectInvalid(walk); ++hop)
+                    for (int hop = 0; hop < 5 && Tools::IsPtrValid(walk) && !isObjectInvalid(walk); ++hop)
                     {
                         if (!walk->IsA(UMaterialInstance::StaticClass()))
                             break;
@@ -3831,11 +3986,10 @@ void RunMemoryFeatures()
                         }
                         walk = mi->Parent;
                     }
-                    if (vParams.empty())
-                    {
-                        for (const auto &fn : kFallbackVecs)
-                            vParams.push_back(fn);
-                    }
+                    for (const auto &fn : kFallbackVecs)
+                        vParams.push_back(fn);
+                    for (const auto &sn : kFallbackScalars)
+                        sParams.push_back(sn);
 
                     UMaterialInstanceDynamic *mid = mc->CreateAndSetMaterialInstanceDynamic(sl);
                     if (!Tools::IsPtrValid(mid) || isObjectInvalid(mid))
@@ -3857,18 +4011,18 @@ void RunMemoryFeatures()
         if (nowHoloSec - s_lastHoloAnimSec >= 0.06 && !s_holoCache.empty())
         {
             s_lastHoloAnimSec = nowHoloSec;
-            float baseHue = fmodf((float)(nowHoloSec * 0.28), 1.0f);
+            float baseHue = fmodf((float)(nowHoloSec * 0.34), 1.0f);
             for (const auto &e : s_holoCache)
             {
                 if (!Tools::IsPtrValid(e.mid) || isObjectInvalid(e.mid)) continue;
                 float h = fmodf(baseHue + e.hueSeed, 1.0f);
                 float r = 0.0f, g = 0.0f, b = 0.0f;
-                ImGui::ColorConvertHSVtoRGB(h, 0.85f, 1.0f, r, g, b);
-                FLinearColor col(r, g, b, 1.0f);
+                ImGui::ColorConvertHSVtoRGB(h, 0.92f, 1.0f, r, g, b);
+                FLinearColor col(r * 2.6f, g * 2.6f, b * 2.6f, 1.0f);
                 for (const auto &pn : e.vecParams)
                     e.mid->SetVectorParameterValue(pn, col);
                 for (const auto &sn : e.scalarParams)
-                    e.mid->SetScalarParameterValue(sn, 1.35f);
+                    e.mid->SetScalarParameterValue(sn, 2.6f);
             }
         }
     }
@@ -3884,6 +4038,74 @@ void RunMemoryFeatures()
             }
         }
         s_holoCache.clear();
+    }
+
+    // Smart Loot (throttled priority ground pickup within natural 2.6m reach when safe)
+    if (SmartLoot && !g_PlayerCharacter->bDead &&
+        isObjectInvalid(g_PlayerCharacter->CurrentVehicle) &&
+        !g_PlayerCharacter->bIsGunADS && !g_PlayerCharacter->bIsWeaponFiring &&
+        Tools::IsPtrValid(g_PlayerController->BackpackComponent))
+    {
+        static double s_lastSmartLootSec = 0.0;
+        double nowLootSec = GhopOverlay::GetMonotonicSeconds();
+        if (nowLootSec - s_lastSmartLootSec >= 0.45)
+        {
+            s_lastSmartLootSec = nowLootSec;
+            static UFunction *fnPickup = UObject::FindObject<UFunction>("Function ShadowTrackerExtra.BackpackUtils.PickupFromGround");
+            UClass *wrapCls = APickUpWrapperActor::StaticClass();
+            UBackpackComponent *bc = g_PlayerController->BackpackComponent;
+            if (fnPickup && wrapCls)
+            {
+                auto isSmartPriorityItem = [&](int itemId) -> bool {
+                    switch (itemId)
+                    {
+                        // Lv2 / Lv3 Armor, Helmets, Bags
+                        case 501002: case 501003: case 501006:
+                        case 502002: case 502003:
+                        case 503002: case 503003:
+                        // Top Tier Weapons & Flare / Magnum Ammo
+                        case 101001: case 101004: case 101005: case 101006: case 101008:
+                        case 103001: case 103002: case 103003: case 103007:
+                        case 306001:
+                        // High-Tier Scopes, Suppressors, Ext QD Mags, Stock, Grip
+                        case 201003: case 201007: case 201009: case 201011:
+                        case 202002: case 203004: case 203005: case 203014: case 203015:
+                        case 204009: case 204011: case 204013: case 205002:
+                            return true;
+                        // Meds with sane bag caps
+                        case 601006: return UBackpackUtils::GetItemCountByResID(bc, 601006) < 2;
+                        case 601005: return UBackpackUtils::GetItemCountByResID(bc, 601005) < 5;
+                        case 601002: return UBackpackUtils::GetItemCountByResID(bc, 601002) < 2;
+                        case 601003: return UBackpackUtils::GetItemCountByResID(bc, 601003) < 4;
+                        case 601001: return UBackpackUtils::GetItemCountByResID(bc, 601001) < 6;
+                        default: return false;
+                    }
+                };
+
+                for (auto Actor : GetActors())
+                {
+                    if (isObjectInvalid(Actor) || !Actor->IsA(wrapCls))
+                        continue;
+                    auto *wrap = static_cast<APickUpWrapperActor *>(Actor);
+                    if (!wrap->bCanBePickUp || wrap->bHasBeenPickedUp || wrap->bIsInBox || wrap->bForceDestroy)
+                        continue;
+                    if (wrap->GetDistanceTo(g_PlayerCharacter) > 260.0f)
+                        continue;
+                    if (isSmartPriorityItem(wrap->DefineID.TypeSpecificID))
+                    {
+                        FBattleItemUseTarget emptyTarget{};
+                        UBackpackUtils::PickupFromGround(
+                            bc,
+                            wrap,
+                            emptyTarget,
+                            true,
+                            std::max(1, wrap->Count),
+                            EBattleItemClientPickupType::EBattleItemClientPickupType__Defalut);
+                        break;
+                    }
+                }
+            }
+        }
     }
 
     static bool s_flyPlayerWasOn = false;
@@ -4304,33 +4526,60 @@ void RunMemoryFeatures()
     }
 
     static bool s_fastRunWasOn = false;
+    static USTCharacterMovementComponent *s_lastWalkComp = nullptr;
+    static ASTExtraPlayerCharacter *s_lastFastChar = nullptr;
     static float s_origWalkCurveScale = 1.0f;
     static float s_origMaxWalkSpeed = 480.f;
     static float s_origMaxWalkSpeedCrouched = 300.f;
-    static bool s_walkCaptured = false;
+    static float s_origMaxAccel = 2048.f;
+    static float s_origHighWalkSpeed = 600.f;
+    static float s_origMaxCrouchSpeed = 300.f;
+    static float s_origMaxSprintSpeed = 600.f;
+    static float s_origMaxSprintCrouchSpeed = 400.f;
+    static float s_origSpeedRate = 1.0f;
     USTCharacterMovementComponent *STCharMove = g_PlayerCharacter->STCharacterMovement;
-    if (Tools::IsPtrValid(STCharMove) && !s_walkCaptured)
+    if (Tools::IsPtrValid(STCharMove) && (s_lastWalkComp != STCharMove || s_lastFastChar != g_PlayerCharacter))
     {
-        s_origWalkCurveScale = STCharMove->WalkSpeedCurveScale;
-        s_origMaxWalkSpeed = STCharMove->MaxWalkSpeed;
-        s_origMaxWalkSpeedCrouched = STCharMove->MaxWalkSpeedCrouched;
-        s_walkCaptured = true;
+        s_lastWalkComp = STCharMove;
+        s_lastFastChar = g_PlayerCharacter;
+        s_fastRunWasOn = false;
+        s_origWalkCurveScale = (STCharMove->WalkSpeedCurveScale > 0.1f) ? STCharMove->WalkSpeedCurveScale : 1.0f;
+        s_origMaxWalkSpeed = (STCharMove->MaxWalkSpeed > 100.0f) ? STCharMove->MaxWalkSpeed : 480.0f;
+        s_origMaxWalkSpeedCrouched = (STCharMove->MaxWalkSpeedCrouched > 50.0f) ? STCharMove->MaxWalkSpeedCrouched : 300.0f;
+        s_origMaxAccel = (STCharMove->MaxAcceleration > 100.0f) ? STCharMove->MaxAcceleration : 2048.0f;
+        s_origHighWalkSpeed = (g_PlayerCharacter->HighWalkSpeed > 100.0f) ? g_PlayerCharacter->HighWalkSpeed : 600.0f;
+        s_origMaxCrouchSpeed = (g_PlayerCharacter->MaxCrouchSpeed > 50.0f) ? g_PlayerCharacter->MaxCrouchSpeed : 300.0f;
+        s_origMaxSprintSpeed = (g_PlayerCharacter->MaxSprintSpeed > 100.0f) ? g_PlayerCharacter->MaxSprintSpeed : 600.0f;
+        s_origMaxSprintCrouchSpeed = (g_PlayerCharacter->MaxSprintCrouchSpeed > 50.0f) ? g_PlayerCharacter->MaxSprintCrouchSpeed : 400.0f;
+        s_origSpeedRate = (g_PlayerCharacter->SpeedRate > 0.1f) ? g_PlayerCharacter->SpeedRate : 1.0f;
     }
     bool applyFastRun = FastRun && (FastRunMode == 0 || (FastRunMode == 1 && isCrouch));
-    if (applyFastRun && Tools::IsPtrValid(STCharMove) && s_walkCaptured)
+    if (applyFastRun && Tools::IsPtrValid(STCharMove) && s_lastWalkComp == STCharMove)
     {
         s_fastRunWasOn = true;
         float mult = std::max(1.0f, FastRunValue);
         STCharMove->WalkSpeedCurveScale = s_origWalkCurveScale * mult;
         STCharMove->MaxWalkSpeed = s_origMaxWalkSpeed * mult;
         STCharMove->MaxWalkSpeedCrouched = s_origMaxWalkSpeedCrouched * mult;
+        STCharMove->MaxAcceleration = s_origMaxAccel * mult;
+        g_PlayerCharacter->HighWalkSpeed = s_origHighWalkSpeed * mult;
+        g_PlayerCharacter->MaxCrouchSpeed = s_origMaxCrouchSpeed * mult;
+        g_PlayerCharacter->MaxSprintSpeed = s_origMaxSprintSpeed * mult;
+        g_PlayerCharacter->MaxSprintCrouchSpeed = s_origMaxSprintCrouchSpeed * mult;
+        g_PlayerCharacter->SpeedRate = s_origSpeedRate * mult;
     }
-    else if (s_fastRunWasOn && Tools::IsPtrValid(STCharMove) && s_walkCaptured)
+    else if (s_fastRunWasOn && Tools::IsPtrValid(STCharMove) && s_lastWalkComp == STCharMove)
     {
         s_fastRunWasOn = false;
         STCharMove->WalkSpeedCurveScale = s_origWalkCurveScale;
         STCharMove->MaxWalkSpeed = s_origMaxWalkSpeed;
         STCharMove->MaxWalkSpeedCrouched = s_origMaxWalkSpeedCrouched;
+        STCharMove->MaxAcceleration = s_origMaxAccel;
+        g_PlayerCharacter->HighWalkSpeed = s_origHighWalkSpeed;
+        g_PlayerCharacter->MaxCrouchSpeed = s_origMaxCrouchSpeed;
+        g_PlayerCharacter->MaxSprintSpeed = s_origMaxSprintSpeed;
+        g_PlayerCharacter->MaxSprintCrouchSpeed = s_origMaxSprintCrouchSpeed;
+        g_PlayerCharacter->SpeedRate = s_origSpeedRate;
     }
 
     static bool s_flashV1WasOn = false;
@@ -4605,7 +4854,7 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
         return ret;
     }
 
-    if (!isObjectInvalid(g_PlayerCharacter) && !isObjectInvalid(g_PlayerController) && ShowDamage &&
+    if (!isObjectInvalid(g_PlayerCharacter) && !isObjectInvalid(g_PlayerController) && (ShowDamage || XEffect) &&
         pFunc->GetFullName().find("ClientOnDamageToOther") != std::string::npos)
     {
         ASTExtraPlayerController *localController = (ASTExtraPlayerController *)pObj;
@@ -4614,8 +4863,16 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
         {
             auto damage = Params->_DamageToOther;
             auto HUD = (ASurviveHUD *)localController->MyHUD;
+            bool isHead = (damage >= 42.0f);
             if (!isObjectInvalid(HUD))
-                HUD->AddHitDamageNumberWithConfig(damage, g_PlayerCharacter, g_PlayerController, 0, 1, 1, 1);
+            {
+                if (HUD->HitPerform.IsHeadShot)
+                    isHead = true;
+                if (ShowDamage)
+                    HUD->AddHitDamageNumberWithConfig(damage, g_PlayerCharacter, g_PlayerController, 0, 1, 1, 1);
+            }
+            if (XEffect)
+                GhopOverlay::TriggerHitFx(damage, isHead);
         }
     }
 }

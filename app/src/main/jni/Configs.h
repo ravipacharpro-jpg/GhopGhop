@@ -178,6 +178,7 @@ void SaveConfig()
     ini.SetBoolValue("Memory", "Fast Parachute", FastParachute);
     ini.SetBoolValue("Memory", "X Effect", XEffect);
     ini.SetBoolValue("Memory", "Universal Holo Camo", HoloCamo);
+    ini.SetBoolValue("Memory", "Smart Loot", SmartLoot);
     ini.SetBoolValue("Memory", "Rgb X Effect", RgbXEffect);
     ini.SetBoolValue("Memory", "Rgb Cross", RgbCross);
     ini.SetBoolValue("Memory", "Overlay Crosshair", OverlayCrosshair);
@@ -425,6 +426,7 @@ void LoadConfig()
     RgbXEffect = ini.GetBoolValue("Memory", "Rgb X Effect", false);
     XEffect = ini.GetBoolValue("Memory", "X Effect", false);
     HoloCamo = ini.GetBoolValue("Memory", "Universal Holo Camo", false);
+    SmartLoot = ini.GetBoolValue("Memory", "Smart Loot", false);
     FastParachute = ini.GetBoolValue("Memory", "Fast Parachute", false);
     InstantHit = ini.GetBoolValue("Memory", "Instant Hit", false);
     MagicBullet = ini.GetBoolValue("Memory", "Magic Bullet", false);
@@ -449,7 +451,7 @@ void LoadConfig()
     SlowMode = ini.GetDoubleValue("Memory", "Slow Mode", 0);
     FastRunMode = ini.GetDoubleValue("Memory", "Fast Run Mode", 0);
     FastRunValue = ini.GetDoubleValue("Memory", "Fast Run Value", 1.500f);
-    XEffectSizez = ini.GetDoubleValue("Memory", "X Effect Value", 1);
+    XEffectSizez = ini.GetDoubleValue("Memory", "X Effect Value", 60);
     IpadViewValue = ini.GetDoubleValue("Memory", "Ipad View Value", 115);
     InstantHitValue = ini.GetDoubleValue("Memory", "Instant Hit Value", 3000);
     MagicValue = ini.GetDoubleValue("Memory", "Magic Bullet Value", 50);
@@ -526,6 +528,9 @@ void UnloadConfig()
     FastParachute = false;
     XEffect = false;
     HoloCamo = false;
+    SmartLoot = false;
+    HeadRandom = true;
+    BodyRandom = true;
     RgbXEffect = false;
     RgbCross = false;
     ShowDamage = false;
@@ -562,7 +567,7 @@ void UnloadConfig()
     MagicValue = 50;
     InstantHitValue = 3000;
     IpadViewValue = 115;
-    XEffectSizez = 1;
+    XEffectSizez = 60;
     FastRunMode = 0;
     FastRunValue = 1.500f;
     FastShootValue = 35;

@@ -121,10 +121,11 @@ bool ManuelSlow;
 int TeleportValue;
 
 // Memory Value
-bool HeadRandom;
-bool BodyRandom;
+bool HeadRandom = true;
+bool BodyRandom = true;
 bool XEffectSpin;
 bool HoloCamo = false;
+bool SmartLoot = false;
 bool RGBCrosshair;
 float XEffectSpeed = 1.f;
 float testfuckencolor[4] = {1.0f, 0.0f, 0.0f, 1.0f};
@@ -137,7 +138,7 @@ float SlowMotionValue = 0.450f;
 int SlowMode = 0;
 int InstantHitValue = 3000;
 int IpadViewValue = 115;
-int XEffectSizez = 1;
+int XEffectSizez = 60;
 int FastShootValue = 35;
 int FastRunMode = 0;
 float FastRunValue = 1.500f;

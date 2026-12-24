@@ -517,6 +517,16 @@ namespace GhopOverlay
     inline std::unordered_set<int>      g_PendingHelmIds;
     inline std::unordered_set<int>      g_PendingArmorIds;
     inline std::atomic<int>           g_SpectatorCount{0};
+    inline std::atomic<double>        g_HitFxTime{0.0};
+    inline std::atomic<float>         g_HitFxDmg{0.0f};
+    inline std::atomic<bool>          g_HitFxHead{false};
+
+    inline void TriggerHitFx(float dmg, bool isHead)
+    {
+        g_HitFxDmg.store(dmg, std::memory_order_relaxed);
+        g_HitFxHead.store(isHead, std::memory_order_relaxed);
+        g_HitFxTime.store(GetMonotonicSeconds(), std::memory_order_release);
+    }
 
     inline int FastStaticHelmLv(int itemId)
     {
