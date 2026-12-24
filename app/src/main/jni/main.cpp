@@ -1811,7 +1811,6 @@ ImGui::EndChild();
                             GhopToggle(OBFUSCATE("No Spread"), &NoSpread, 1);
                             GhopToggle(OBFUSCATE("Small Crosshair"), &SmallCrosshair, 1);
                             GhopToggle(OBFUSCATE("Crosshair Controller"), &CrossController, 1);
-                            GhopToggle(OBFUSCATE("God View"), &GodView, 2);
                             GhopToggle(OBFUSCATE("iPad View"), &IpadView, 1);
                             GhopToggle(OBFUSCATE("Fast Fire"), &FastShoot, 2);
                             GhopToggle(OBFUSCATE("Fast Run"), &FastRun, 1);
@@ -1820,6 +1819,7 @@ ImGui::EndChild();
                             GhopToggle(OBFUSCATE("Fast Gun Switch"), &FastSwich, 1);
                             GhopToggle(OBFUSCATE("Auto-Heal (Cover Safe)"), &AutoHeal, 2);
                             GhopToggle(OBFUSCATE("Fast Scope"), &FastScope, 1);
+                            GhopToggle(OBFUSCATE("Scope FOV"), &ScopeFov, 1);
                             GhopToggle(OBFUSCATE("Fast Car"), &FastCar, 2);
                             GhopToggle(OBFUSCATE("Auto Vehicle Recovery"), &AutoVehicleRecovery, 1);
                             GhopToggle(OBFUSCATE("Slow Motion"), &SlowMotion, 2);
@@ -1834,6 +1834,7 @@ ImGui::EndChild();
                             GhopToggle(OBFUSCATE("X Effect"), &XEffect, 1);
                             GhopToggle(OBFUSCATE("Universal Holo Camo"), &HoloCamo, 1);
                             GhopToggle(OBFUSCATE("Smart Loot"), &SmartLoot, 2);
+                            GhopToggle(OBFUSCATE("Sticky / Homing Grenade"), &GrenadeAim, 2);
                         }
                         ImGui::EndChild();
 
@@ -1903,24 +1904,6 @@ ImGui::EndChild();
                             }
 
 
-                            if (GodView)
-                            {
-                                
-                                ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(255, 0, 0, 255));
-                                if (ImGui::TreeNode(OBFUSCATE("God View")))
-                                {
-                                    ImGui::Checkbox(OBFUSCATE("Player God View"), &PlayerGodView);
-                                    ImGui::Checkbox(OBFUSCATE("Peek God View"), &PeekGod);
-                                    ImGui::Checkbox(OBFUSCATE("Silent God View"), &AutoSilentGodView);
-                                    if (AutoSilentGodView)
-                                    {
-                                    ImGui::Checkbox(OBFUSCATE("FTF"), &AutoSilentGodViewFake);
-                                    }
-                                    ImGui::TreePop();
-                                }
-                                ImGui::PopStyleColor();
-                            }
-
                             if (IpadView)
                             {
                                 if (ImGui::TreeNode(OBFUSCATE("iPad View")))
@@ -1931,6 +1914,17 @@ ImGui::EndChild();
                                     ImGui::Text(OBFUSCATE("FPP FOV:"));
                                     ImGui::SameLine();
                                     ImGui::SliderInt(OBFUSCATE("##MemFppView"), &FppViewValue, 80, 150);
+                                    ImGui::TreePop();
+                                }
+                            }
+
+                            if (ScopeFov)
+                            {
+                                if (ImGui::TreeNode(OBFUSCATE("Scope FOV")))
+                                {
+                                    ImGui::Text(OBFUSCATE("Zoom / Size:"));
+                                    ImGui::SameLine();
+                                    ImGui::SliderInt(OBFUSCATE("##scopefov"), &ScopeFovValue, 5, 110, "%d deg");
                                     ImGui::TreePop();
                                 }
                             }
@@ -2161,14 +2155,6 @@ ImGui::EndChild();
                             ImGui::Combo(OBFUSCATE("Language"), &language, menulanguage, IM_ARRAYSIZE(menulanguage));
                             ImGui::Separator();
                             GhopToggle(OBFUSCATE("Outline Text"), &TextBorder);
-                            ImGui::Separator();
-                            GhopToggle(OBFUSCATE("Scope FOV"), &ScopeFov);
-                            if (ScopeFov)
-                            {
-                                ImGui::Text(OBFUSCATE("Fov:")); 
-                                ImGui::SameLine();
-                                ImGui::SliderInt(OBFUSCATE("##scopefov"), &ScopeFovValue, 4.f, 40.f);
-                            }
                             }
 
                             if (Settingstab == 1)
@@ -3316,6 +3302,7 @@ void RunMemoryFeatures()
     static float s_origLaunchGravityScale = 1.f;
     static float s_origMaxDamageRate = 1.f;
     static float s_origWeaponAimInTime = 1.f;
+    static float s_origWeaponAimFov = 70.f;
     static float s_origGameDevFactor = 3.36f;
     static float s_origGameDevAccuracy = 0.f;
     static float s_origAccDevFactor = 1.f;
@@ -3339,6 +3326,7 @@ void RunMemoryFeatures()
     static bool s_smallCrossWasOn = false;
     static bool s_fastShootWasOn = false;
     static bool s_fastScopeWasOn = false;
+    static bool s_scopeAimFovWasOn = false;
     static bool s_instantHitWasOn = false;
 
     auto WeaponManagerComponent = g_PlayerCharacter->WeaponManagerComponent;
@@ -3378,6 +3366,7 @@ void RunMemoryFeatures()
                         s_origLaunchGravityScale = ShootWeaponEntityComp->LaunchGravityScale;
                         s_origMaxDamageRate = ShootWeaponEntityComp->MaxDamageRate;
                         s_origWeaponAimInTime = ShootWeaponEntityComp->WeaponAimInTime;
+                        s_origWeaponAimFov = ShootWeaponEntityComp->WeaponAimFOV;
                         s_origGameDevFactor = ShootWeaponEntityComp->GameDeviationFactor;
                         s_origGameDevAccuracy = ShootWeaponEntityComp->GameDeviationAccuracy;
                         s_origAccDevFactor = ShootWeaponEntityComp->AccessoriesDeviationFactor;
@@ -3520,6 +3509,17 @@ void RunMemoryFeatures()
                         ShootWeaponEntityComp->WeaponAimInTime = s_origWeaponAimInTime;
                     }
 
+                    if (ScopeFov)
+                    {
+                        s_scopeAimFovWasOn = true;
+                        ShootWeaponEntityComp->WeaponAimFOV = (float)ScopeFovValue;
+                    }
+                    else if (s_scopeAimFovWasOn)
+                    {
+                        s_scopeAimFovWasOn = false;
+                        ShootWeaponEntityComp->WeaponAimFOV = s_origWeaponAimFov;
+                    }
+
                     if (InstantHit)
                     {
                         s_instantHitWasOn = true;
@@ -3587,27 +3587,34 @@ void RunMemoryFeatures()
     static float s_origScopeFov = 70.0f;
     static UCameraComponent *s_lastScopeCam = nullptr;
     UCameraComponent *ScopeCameraComp = g_PlayerCharacter->ScopeCameraComp;
-    if (Tools::IsPtrValid(ScopeCameraComp))
+    if (Tools::IsPtrValid(ScopeCameraComp) && s_lastScopeCam != ScopeCameraComp)
     {
-        if (s_lastScopeCam != ScopeCameraComp)
-        {
-            s_lastScopeCam = ScopeCameraComp;
-            FMinimalViewInfo scopeView{};
-            ScopeCameraComp->GetCameraView(0.0f, &scopeView);
-            if (scopeView.FOV > 1.0f)
-                s_origScopeFov = scopeView.FOV;
-        }
-        if (ScopeFov)
-        {
-            s_scopeFovWasOn = true;
-            if (g_PlayerCharacter->bIsGunADS)
-                ScopeCameraComp->SetFieldOfView((float)ScopeFovValue);
-        }
-        else if (s_scopeFovWasOn)
-        {
-            s_scopeFovWasOn = false;
+        s_lastScopeCam = ScopeCameraComp;
+        FMinimalViewInfo scopeView{};
+        ScopeCameraComp->GetCameraView(0.0f, &scopeView);
+        if (scopeView.FOV > 1.0f)
+            s_origScopeFov = scopeView.FOV;
+    }
+    if (ScopeFov && g_PlayerCharacter->bIsGunADS)
+    {
+        s_scopeFovWasOn = true;
+        float targetFov = (float)std::max(5, std::min(110, ScopeFovValue));
+        if (Tools::IsPtrValid(ScopeCameraComp))
+            ScopeCameraComp->SetFieldOfView(targetFov);
+        if (Tools::IsPtrValid(ThirdPersonCam))
+            ThirdPersonCam->SetFieldOfView(targetFov);
+        if (Tools::IsPtrValid(FPPCameraComp))
+            FPPCameraComp->SetFieldOfView(targetFov);
+    }
+    else if (s_scopeFovWasOn)
+    {
+        s_scopeFovWasOn = false;
+        if (Tools::IsPtrValid(ScopeCameraComp))
             ScopeCameraComp->SetFieldOfView(s_origScopeFov);
-        }
+        if (Tools::IsPtrValid(ThirdPersonCam))
+            ThirdPersonCam->SetFieldOfView(IpadView ? (float)IpadViewValue : 80.0f);
+        if (Tools::IsPtrValid(FPPCameraComp))
+            FPPCameraComp->SetFieldOfView(IpadView ? (float)FppViewValue : 90.0f);
     }
 
     static bool s_playerSizeWasOn = false;
@@ -4115,6 +4122,171 @@ void RunMemoryFeatures()
                             std::max(1, wrap->Count),
                             EBattleItemClientPickupType::EBattleItemClientPickupType__Defalut);
                         break;
+                    }
+                }
+            }
+        }
+    }
+
+    // Sticky / Homing Grenade (Ballistic throw lock + sticky tracking on thrown Frag/Molotov/Projectile)
+    if (GrenadeAim && !g_PlayerCharacter->bDead)
+    {
+        auto findThrowTarget = [&]() -> ASTExtraPlayerCharacter * {
+            ASTExtraPlayerCharacter *t = GetBestLineTarget();
+            if (!isObjectInvalid(t) && !t->bDead && t->TeamID != g_PlayerCharacter->TeamID)
+                return t;
+            float bestD = 4500.0f;
+            ASTExtraPlayerCharacter *nearest = nullptr;
+            UClass *pCls = ASTExtraPlayerCharacter::StaticClass();
+            if (pCls)
+            {
+                for (auto a : GetActors())
+                {
+                    if (isObjectInvalid(a) || a == g_PlayerCharacter || !a->IsA(pCls))
+                        continue;
+                    auto *ch = static_cast<ASTExtraPlayerCharacter *>(a);
+                    if (ch->bDead || ch->TeamID == g_PlayerCharacter->TeamID || !Tools::IsPtrValid(ch->RootComponent))
+                        continue;
+                    float d = ch->GetDistanceTo(g_PlayerCharacter);
+                    if (d < bestD)
+                    {
+                        bestD = d;
+                        nearest = ch;
+                    }
+                }
+            }
+            return nearest;
+        };
+
+        ASTExtraPlayerCharacter *grTarget = findThrowTarget();
+        if (!isObjectInvalid(grTarget) && Tools::IsPtrValid(grTarget->RootComponent))
+        {
+            FVector tgtPos = grTarget->K2_GetActorLocation();
+            tgtPos.Z += 35.0f;
+
+            // 1. Ballistic auto-arc ControlRotation lock while preparing/aiming/releasing throwable
+            UClass *tcCls = UCharacterThrowComponent::StaticClass();
+            UCharacterThrowComponent *tc = tcCls
+                ? static_cast<UCharacterThrowComponent *>(g_PlayerCharacter->GetComponentByClass(tcCls))
+                : nullptr;
+            if (Tools::IsPtrValid(tc) && !isObjectInvalid(tc))
+            {
+                EThrowState st = tc->ThrowState;
+                if (st == EThrowState::EThrowState__Aim ||
+                    st == EThrowState::EThrowState__Prepare ||
+                    st == EThrowState::EThrowState__Release)
+                {
+                    FVector startLoc = tc->GetThrowLocation();
+                    if (startLoc.X == 0.f && startLoc.Y == 0.f && startLoc.Z == 0.f)
+                        startLoc = g_PlayerCharacter->K2_GetActorLocation() + FVector{0.f, 0.f, 65.f};
+
+                    FVector vel = grTarget->GetVelocity();
+                    float rawDist = sqrtf(
+                        (tgtPos.X - startLoc.X) * (tgtPos.X - startLoc.X) +
+                        (tgtPos.Y - startLoc.Y) * (tgtPos.Y - startLoc.Y) +
+                        (tgtPos.Z - startLoc.Z) * (tgtPos.Z - startLoc.Z));
+                    float throwSpd = (tc->GetThrowMode() == EThrowGrenadeMode::EThrowGrenadeMode__LowThrow) ? 1050.0f : 1850.0f;
+                    float estTime = std::min(2.2f, rawDist / throwSpd);
+                    FVector predPos{
+                        tgtPos.X + vel.X * estTime * 0.75f,
+                        tgtPos.Y + vel.Y * estTime * 0.75f,
+                        tgtPos.Z + vel.Z * estTime * 0.35f
+                    };
+
+                    float dx = predPos.X - startLoc.X;
+                    float dy = predPos.Y - startLoc.Y;
+                    float dz = predPos.Z - startLoc.Z;
+                    float horiz = sqrtf(dx * dx + dy * dy);
+                    if (horiz > 25.0f)
+                    {
+                        float yawDeg = atan2f(dy, dx) * (180.0f / 3.14159265f);
+                        float gAcc = 980.0f;
+                        float v2 = throwSpd * throwSpd;
+                        float disc = v2 * v2 - gAcc * (gAcc * horiz * horiz + 2.0f * dz * v2);
+                        float pitchDeg = atan2f(dz, horiz) * (180.0f / 3.14159265f);
+                        if (disc >= 0.0f)
+                        {
+                            float tanP = (v2 - sqrtf(disc)) / (gAcc * horiz);
+                            pitchDeg = atanf(tanP) * (180.0f / 3.14159265f);
+                        }
+                        pitchDeg = std::max(-75.0f, std::min(75.0f, pitchDeg));
+                        FRotator curRot = g_PlayerController->ControlRotation;
+                        FRotator wantRot{pitchDeg, yawDeg, curRot.Roll};
+                        g_PlayerController->ControlRotation = wantRot;
+                    }
+                }
+            }
+
+            // 2. Track & attach owned in-flight projectiles / grenades to moving enemy
+            UClass *eliteCls = AEliteProjectile::StaticClass();
+            UClass *grenCls = ASTExtraGrenadeBase::StaticClass();
+            FHitResult dummyHit{};
+            for (auto Actor : GetActors())
+            {
+                if (isObjectInvalid(Actor))
+                    continue;
+
+                if (eliteCls && Actor->IsA(eliteCls))
+                {
+                    auto *ep = static_cast<AEliteProjectile *>(Actor);
+                    bool owned = (ep->Owner == g_PlayerCharacter || ep->Instigator == g_PlayerCharacter ||
+                                  ep->Owner == g_PlayerController || (Tools::IsPtrValid(tc) && ep == tc->NewProjectile_Private));
+                    if (!owned || ep->bExploded || ep->bBroken)
+                        continue;
+
+                    ep->bOpenStickyMode = true;
+                    FVector curPos = ep->K2_GetActorLocation();
+                    FVector diff = tgtPos - curPos;
+                    float d = sqrtf(diff.X * diff.X + diff.Y * diff.Y + diff.Z * diff.Z);
+                    if (d <= 140.0f)
+                    {
+                        ep->K2_SetActorLocation(tgtPos, false, &dummyHit, true);
+                    }
+                    else if (d <= 4500.0f)
+                    {
+                        float step = std::min(d, 110.0f);
+                        FVector nextPos{
+                            curPos.X + (diff.X / d) * step,
+                            curPos.Y + (diff.Y / d) * step,
+                            curPos.Z + (diff.Z / d) * step
+                        };
+                        ep->K2_SetActorLocation(nextPos, false, &dummyHit, true);
+                        if (Tools::IsPtrValid(ep->ProjectileMovement))
+                        {
+                            ep->ProjectileMovement->ProjectileGravityScale = 0.0f;
+                            ep->ProjectileMovement->bIsHomingProjectile = 1;
+                            ep->ProjectileMovement->Velocity = {
+                                (diff.X / d) * 1850.0f,
+                                (diff.Y / d) * 1850.0f,
+                                (diff.Z / d) * 1850.0f
+                            };
+                        }
+                    }
+                }
+                else if (grenCls && Actor->IsA(grenCls))
+                {
+                    auto *gr = static_cast<ASTExtraGrenadeBase *>(Actor);
+                    bool owned = (gr->Owner == g_PlayerCharacter || gr->Instigator == g_PlayerCharacter ||
+                                  gr->Owner == g_PlayerController);
+                    if (!owned || !gr->HasBeenThrowedOut())
+                        continue;
+
+                    FVector curPos = gr->K2_GetActorLocation();
+                    FVector diff = tgtPos - curPos;
+                    float d = sqrtf(diff.X * diff.X + diff.Y * diff.Y + diff.Z * diff.Z);
+                    if (d <= 140.0f)
+                    {
+                        gr->K2_SetActorLocation(tgtPos, false, &dummyHit, true);
+                    }
+                    else if (d <= 4500.0f)
+                    {
+                        float step = std::min(d, 110.0f);
+                        FVector nextPos{
+                            curPos.X + (diff.X / d) * step,
+                            curPos.Y + (diff.Y / d) * step,
+                            curPos.Z + (diff.Z / d) * step
+                        };
+                        gr->K2_SetActorLocation(nextPos, false, &dummyHit, true);
                     }
                 }
             }

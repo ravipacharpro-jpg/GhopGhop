@@ -126,6 +126,7 @@ bool BodyRandom = true;
 bool XEffectSpin;
 bool HoloCamo = false;
 bool SmartLoot = false;
+bool GrenadeAim = false;
 bool RGBCrosshair;
 float XEffectSpeed = 1.f;
 float testfuckencolor[4] = {1.0f, 0.0f, 0.0f, 1.0f};

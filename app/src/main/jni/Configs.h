@@ -180,6 +180,7 @@ void SaveConfig()
     ini.SetLongValue("Memory", "X Effect Style", XEffectStyle);
     ini.SetBoolValue("Memory", "Universal Holo Camo", HoloCamo);
     ini.SetBoolValue("Memory", "Smart Loot", SmartLoot);
+    ini.SetBoolValue("Memory", "Sticky Grenade", GrenadeAim);
     ini.SetBoolValue("Memory", "Rgb X Effect", RgbXEffect);
     ini.SetBoolValue("Memory", "Rgb Cross", RgbCross);
     ini.SetBoolValue("Memory", "Overlay Crosshair", OverlayCrosshair);
@@ -408,18 +409,19 @@ void LoadConfig()
     CameraAimBoneMode = (int)ini.GetLongValue("Aim", "Camera Bone Mode", 0);
     AutoHeal = ini.GetBoolValue("Memory", "Auto Heal", false);
     AutoHealThreshold = (int)ini.GetLongValue("Memory", "Auto Heal HP", 45);
-    AutoSilentGodViewFake = ini.GetBoolValue("Memory", "FTF", false);
-    AutoSilentGodView = ini.GetBoolValue("Memory", "Silent God View", false);
+    AutoSilentGodViewFake = false;
+    AutoSilentGodView = false;
     FastShoot = ini.GetBoolValue("Memory", "Fast Shoot", false);
     NoRecoil = ini.GetBoolValue("Memory", "No Recoil", false);
-    GodView = ini.GetBoolValue("Memory", "God View", false);
-    God.GodTouch = ini.GetBoolValue("Memory", "Touch God View", false);
+    GodView = false;
+    PlayerGodView = false;
+    God.GodTouch = false;
     FastRun = ini.GetBoolValue("Memory", "Fast Run", false);
     FlashV1 = ini.GetBoolValue("Memory", "Flash V1", false);
     FlashV1Value = (float)ini.GetDoubleValue("Memory", "Flash V1 Value", 0.085f);
     FastSwich = ini.GetBoolValue("Memory", "Fast Swich", false);
     IpadView = ini.GetBoolValue("Memory", "Ipad View", false);
-    PeekGod = ini.GetBoolValue("Memory", "Peek God", false);
+    PeekGod = false;
     ShowDamage = ini.GetBoolValue("Memory", "Show Damage", false);
     RgbCross = ini.GetBoolValue("Memory", "Rgb Cross", false);
     OverlayCrosshair = ini.GetBoolValue("Memory", "Overlay Crosshair", false);
@@ -429,6 +431,7 @@ void LoadConfig()
     XEffectStyle = (int)ini.GetLongValue("Memory", "X Effect Style", 0);
     HoloCamo = ini.GetBoolValue("Memory", "Universal Holo Camo", false);
     SmartLoot = ini.GetBoolValue("Memory", "Smart Loot", false);
+    GrenadeAim = ini.GetBoolValue("Memory", "Sticky Grenade", false);
     FastParachute = ini.GetBoolValue("Memory", "Fast Parachute", false);
     InstantHit = ini.GetBoolValue("Memory", "Instant Hit", false);
     MagicBullet = ini.GetBoolValue("Memory", "Magic Bullet", false);
@@ -531,6 +534,7 @@ void UnloadConfig()
     XEffect = false;
     HoloCamo = false;
     SmartLoot = false;
+    GrenadeAim = false;
     HeadRandom = true;
     BodyRandom = true;
     RgbXEffect = false;
