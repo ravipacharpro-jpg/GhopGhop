@@ -331,7 +331,7 @@ ASTExtraPlayerCharacter *GetBestLineTarget()
         }
     }
 
-    auto Actors = GetActors();
+    const auto &Actors = GetFrameActors();
     for (auto Actor : Actors)
     {
         if (isObjectInvalid(Actor) || !Actor->IsA(ASTExtraPlayerCharacter::StaticClass()))
@@ -1838,12 +1838,10 @@ ImGui::EndChild();
                             GhopToggle(OBFUSCATE("No Recoil"), &NoRecoil, 1);
                             GhopToggle(OBFUSCATE("Instant Hit"), &InstantHit, 2);
                             GhopToggle(OBFUSCATE("No Spread"), &NoSpread, 1);
-                            GhopToggle(OBFUSCATE("Small Crosshair"), &SmallCrosshair, 1);
                             GhopToggle(OBFUSCATE("Crosshair Controller"), &CrossController, 1);
                             GhopToggle(OBFUSCATE("iPad View"), &IpadView, 1);
                             GhopToggle(OBFUSCATE("Fast Fire"), &FastShoot, 2);
                             GhopToggle(OBFUSCATE("Fast Run"), &FastRun, 1);
-                            GhopToggle(OBFUSCATE("Flash v1"), &FlashV1, 2);
                             GhopToggle(OBFUSCATE("Fast Parachute"), &FastParachute, 1);
                             GhopToggle(OBFUSCATE("Fast Gun Switch"), &FastSwich, 1);
                             GhopToggle(OBFUSCATE("Auto-Heal (Cover Safe)"), &AutoHeal, 2);
@@ -1902,6 +1900,7 @@ ImGui::EndChild();
                             {
                                 if (ImGui::TreeNode(OBFUSCATE("Crosshair Controller")))
                                 {
+                                    ImGui::Checkbox(OBFUSCATE("Compact / Small Crosshair"), &SmallCrosshair);
                                     ImGui::Checkbox(OBFUSCATE("Overlay Crosshair"), &OverlayCrosshair);
                                     if (OverlayCrosshair)
                                     {
@@ -1988,17 +1987,6 @@ ImGui::EndChild();
                                 }
                             }
 
-                            if (FlashV1)
-                            {
-                                if (ImGui::TreeNode(OBFUSCATE("Flash v1")))
-                                {
-                                    ImGui::Text(OBFUSCATE("Boost:"));
-                                    ImGui::SameLine();
-                                    ImGui::SliderFloat(OBFUSCATE("##flashv1val"), &FlashV1Value, 0.030f, 0.140f, "%.3f");
-                                    ImGui::TreePop();
-                                }
-                            }
-                            
                             if (FastCar)
                             {
                                 if (ImGui::TreeNode(OBFUSCATE("Fast Car")))
@@ -3131,8 +3119,7 @@ void RunMemoryFeatures()
                     if (nowCamSec >= s_switchGraceUntilSec)
                     {
                         float bestAngScore = fovConeDeg;
-                        auto Actors = GetActors();
-                        for (auto Actor : Actors)
+                        for (auto Actor : GetFrameActors())
                         {
                             if (isObjectInvalid(Actor) || !Actor->IsA(ASTExtraPlayerCharacter::StaticClass()))
                                 continue;
@@ -4222,7 +4209,7 @@ void RunMemoryFeatures()
             UClass *pCls = ASTExtraPlayerCharacter::StaticClass();
             if (pCls)
             {
-                for (auto a : GetActors())
+                for (auto a : GetFrameActors())
                 {
                     if (isObjectInvalid(a) || a == g_PlayerCharacter || !a->IsA(pCls))
                         continue;
@@ -4610,7 +4597,7 @@ void RunMemoryFeatures()
             s_lastSlowScanMs = nowMs;
             const auto &Actors = GetFrameActors();
             UClass *landscapeCls = (NoGrass || s_noGrassWasOn) ? ALandscapeProxy::StaticClass() : nullptr;
-            UClass *fogCls = NoFog ? AExponentialHeightFog::StaticClass() : nullptr;
+            UClass *fogCls = (NoFog || s_noFogWasOn) ? AExponentialHeightFog::StaticClass() : nullptr;
             UClass *smokeRangeCls = (NoSmoke || s_noSmokeWasOn) ? AASTExtraSmokeRangeActor::StaticClass() : nullptr;
             UClass *emitterCls = (NoSmoke || s_noSmokeWasOn) ? AEmitter::StaticClass() : nullptr;
             UClass *grenadeCls = (NoSmoke || s_noSmokeWasOn) ? ASTExtraGrenadeBase::StaticClass() : nullptr;
@@ -4628,10 +4615,10 @@ void RunMemoryFeatures()
                     auto FogActor = (AExponentialHeightFog *)Actor;
                     if (Tools::IsPtrValid(FogActor->Component) && !isObjectInvalid(FogActor->Component))
                     {
-                        FogActor->Component->SetFogMaxOpacity(0.0f);
-                        FogActor->Component->SetFogDensity(0.0f);
-                        FogActor->Component->SetFogHeightFalloff(0.0f);
-                        FogActor->Component->SetFogCutoffDistance(0.0f);
+                        FogActor->Component->SetFogMaxOpacity(NoFog ? 0.0f : 1.0f);
+                        FogActor->Component->SetFogDensity(NoFog ? 0.0f : 0.02f);
+                        FogActor->Component->SetFogHeightFalloff(NoFog ? 0.0f : 0.2f);
+                        FogActor->Component->SetFogCutoffDistance(NoFog ? 0.0f : 65536.0f);
                         FogActor->Component->SetStartDistance(0.0f);
                     }
                 }

@@ -722,19 +722,8 @@ if (CheckAccess && CheckAccess2 == 1)
                          {
                              // Matte directional compass chevron (non-blinking)
                              bool HAXBEYAlert360 = false;
-                             FVector MyPosition{0, 0, 0}, EntityPosition{0, 0, 0};
-                             ASTExtraVehicleBase* CurrentVehicle = Player->CurrentVehicle;
-                             if (CurrentVehicle && CurrentVehicle->RootComponent) {
-                                 MyPosition = CurrentVehicle->RootComponent->RelativeLocation;
-                             } else if (Player->RootComponent) {
-                                 MyPosition = Player->RootComponent->RelativeLocation;
-                             }
-                             ASTExtraVehicleBase* CurrentVehicleAI = localPlayer->CurrentVehicle;
-                             if (CurrentVehicleAI && CurrentVehicleAI->RootComponent) {
-                                 EntityPosition = CurrentVehicleAI->RootComponent->RelativeLocation;
-                             } else if (localPlayer->RootComponent) {
-                                 EntityPosition = localPlayer->RootComponent->RelativeLocation;
-                             }
+                             FVector MyPosition = Player->K2_GetActorLocation();
+                             FVector EntityPosition = localPlayer->K2_GetActorLocation();
                              FVector EntityPos = WorldToRadar(localController->PlayerCameraManager->CameraCache.POV.Rotation.Yaw, MyPosition, EntityPosition, NULL, NULL, Vector3(glWidth, glHeight, 0), HAXBEYAlert360);
                              FVector angle = FVector();
                              Vector3 toEntity = Vector3((float)(glWidth / 2) - EntityPos.X, (float)(glHeight / 2) - EntityPos.Y, 0.0f);
@@ -765,17 +754,25 @@ if (CheckAccess && CheckAccess2 == 1)
                          }
 											
 						
-						auto rootc = Player->RootComponent;
-						FVector PlayerPos = *(FVector *)((uintptr_t)rootc + 0x1E4);
-						//FVector PlayerPos = Actor->K2_GetActorLocation();
+						FVector PlayerPos = Player->K2_GetActorLocation();
 						if (!WorldToScreenPlayer(PlayerPos, Screen, &distanceX, ViewMatrix))
 							continue;
 									
 
 						if (EnemyisAimingAtYou && playerstatus(Player->CurrentStates) == "Aiming")
 						{
-							if (Distance < bestAimWarnDist)
-								bestAimWarnDist = Distance;
+							FRotator er = Player->K2_GetActorRotation();
+							float yawR = DEG2RAD(er.Yaw);
+							FVector myLoc = localPlayer->K2_GetActorLocation();
+							float dx = myLoc.X - PlayerPos.X;
+							float dy = myLoc.Y - PlayerPos.Y;
+							float d2 = sqrtf(dx * dx + dy * dy);
+							if (d2 > 1.0f)
+							{
+								float dot2D = (dx * cosf(yawR) + dy * sinf(yawR)) / d2;
+								if (dot2D >= 0.72f && Distance < bestAimWarnDist)
+									bestAimWarnDist = Distance;
+							}
 						}
 
 						// Unified frosted VisionOS micro-nameplate ([Team] Name • 45m)
@@ -1011,76 +1008,62 @@ if (CheckAccess && CheckAccess2 == 1)
 						
 						if (PlayerSkeleton)
 						{
-						FVector HeadPos = Player->GetBonePos("Head", {});
-						FVector ChestPos = Player->GetBonePos("neck_01", {});
-						FVector PelvisPos = Player->GetBonePos("pelvis", {});
-						FVector lSholderPos = Player->GetBonePos("upperarm_l", {});
-						FVector rSholderPos = Player->GetBonePos("upperarm_r", {});
-						FVector lElbowPos = Player->GetBonePos("lowerarm_l", {});
-						FVector rElbowPos = Player->GetBonePos("lowerarm_r", {});
-						FVector lWristPos = Player->GetBonePos("hand_l", {});
-						FVector rWristPos = Player->GetBonePos("hand_r", {});
-						FVector lThighPos = Player->GetBonePos("thigh_l", {});
-						FVector rThighPos = Player->GetBonePos("thigh_r", {});
-						FVector lKneePos = Player->GetBonePos("calf_l", {});
-						FVector rKneePos = Player->GetBonePos("calf_r", {});
-						FVector lAnklePos = Player->GetBonePos("foot_l", {});
-						FVector rAnklePos = Player->GetBonePos("foot_r", {});
-						
-							HeadPos = HeadPos;
+							FVector HeadPos = Player->GetBonePos("Head", {});
+							FVector ChestPos = Player->GetBonePos("neck_01", {});
+							FVector PelvisPos = Player->GetBonePos("pelvis", {});
+							FVector lSholderPos = Player->GetBonePos("upperarm_l", {});
+							FVector rSholderPos = Player->GetBonePos("upperarm_r", {});
+							FVector lElbowPos = Player->GetBonePos("lowerarm_l", {});
+							FVector rElbowPos = Player->GetBonePos("lowerarm_r", {});
+							FVector lWristPos = Player->GetBonePos("hand_l", {});
+							FVector rWristPos = Player->GetBonePos("hand_r", {});
+							FVector lThighPos = Player->GetBonePos("thigh_l", {});
+							FVector rThighPos = Player->GetBonePos("thigh_r", {});
+							FVector lKneePos = Player->GetBonePos("calf_l", {});
+							FVector rKneePos = Player->GetBonePos("calf_r", {});
+							FVector lAnklePos = Player->GetBonePos("foot_l", {});
+							FVector rAnklePos = Player->GetBonePos("foot_r", {});
 							HeadPos.Z += 2;
-							if (!WorldToScreenBone(ViewMatrix, HeadPos, Head, &Distance))
-								continue;
-							if (!WorldToScreenBone(ViewMatrix, ChestPos, Chest, &Distance))
-								continue;
-							if (!WorldToScreenBone(ViewMatrix, PelvisPos, Pelvis, &Distance))
-								continue;
-							if (!WorldToScreenBone(ViewMatrix, lSholderPos, lSholder, &Distance))
-								continue;
-							if (!WorldToScreenBone(ViewMatrix, rSholderPos, rSholder, &Distance))
-								continue;
-							if (!WorldToScreenBone(ViewMatrix, lElbowPos, lElbow, &Distance))
-								continue;
-							if (!WorldToScreenBone(ViewMatrix, rElbowPos, rElbow, &Distance))
-								continue;
-							if (!WorldToScreenBone(ViewMatrix, lWristPos, lWrist, &Distance))
-								continue;
-							if (!WorldToScreenBone(ViewMatrix, rWristPos, rWrist, &Distance))
-								continue;
-							if (!WorldToScreenBone(ViewMatrix, lThighPos, lThigh, &Distance))
-								continue;
-							if (!WorldToScreenBone(ViewMatrix, rThighPos, rThigh, &Distance))
-								continue;
-							if (!WorldToScreenBone(ViewMatrix, lKneePos, lKnee, &Distance))
-								continue;
-							if (!WorldToScreenBone(ViewMatrix, rKneePos, rKnee, &Distance))
-								continue;
-							if (!WorldToScreenBone(ViewMatrix, lAnklePos, lAnkle, &Distance))
-								continue;
-							if (!WorldToScreenBone(ViewMatrix, rAnklePos, rAnkle, &Distance))
-								continue;
 
+							bool okHead = WorldToScreenBone(ViewMatrix, HeadPos, Head, &Distance);
+							bool okChest = WorldToScreenBone(ViewMatrix, ChestPos, Chest, &Distance);
+							bool okPelvis = WorldToScreenBone(ViewMatrix, PelvisPos, Pelvis, &Distance);
+							bool okLS = WorldToScreenBone(ViewMatrix, lSholderPos, lSholder, &Distance);
+							bool okRS = WorldToScreenBone(ViewMatrix, rSholderPos, rSholder, &Distance);
+							bool okLE = WorldToScreenBone(ViewMatrix, lElbowPos, lElbow, &Distance);
+							bool okRE = WorldToScreenBone(ViewMatrix, rElbowPos, rElbow, &Distance);
+							bool okLW = WorldToScreenBone(ViewMatrix, lWristPos, lWrist, &Distance);
+							bool okRW = WorldToScreenBone(ViewMatrix, rWristPos, rWrist, &Distance);
+							bool okLT = WorldToScreenBone(ViewMatrix, lThighPos, lThigh, &Distance);
+							bool okRT = WorldToScreenBone(ViewMatrix, rThighPos, rThigh, &Distance);
+							bool okLK = WorldToScreenBone(ViewMatrix, lKneePos, lKnee, &Distance);
+							bool okRK = WorldToScreenBone(ViewMatrix, rKneePos, rKnee, &Distance);
+							bool okLA = WorldToScreenBone(ViewMatrix, lAnklePos, lAnkle, &Distance);
+							bool okRA = WorldToScreenBone(ViewMatrix, rAnklePos, rAnkle, &Distance);
 
-								auto DrawBone = [&](const FVector &a, const FVector &b) {
-									draw->AddLine(ImVec2(a.X, a.Y), ImVec2(b.X, b.Y), IM_COL32(8, 10, 14, 175), Settings::ESP::Size::Skeleton + 1.4f);
-									draw->AddLine(ImVec2(a.X, a.Y), ImVec2(b.X, b.Y), (ImU32)PlayerBoxClrCf, Settings::ESP::Size::Skeleton);
-								};
+							auto DrawBone = [&](bool okA, const FVector &a, bool okB, const FVector &b) {
+								if (!okA || !okB) return;
+								draw->AddLine(ImVec2(a.X, a.Y), ImVec2(b.X, b.Y), IM_COL32(8, 10, 14, 175), Settings::ESP::Size::Skeleton + 1.4f);
+								draw->AddLine(ImVec2(a.X, a.Y), ImVec2(b.X, b.Y), (ImU32)PlayerBoxClrCf, Settings::ESP::Size::Skeleton);
+							};
+							if (okHead)
+							{
 								DrawCircle(Head.X, Head.Y, Screen.Z / 12, IM_COL32(8, 10, 14, 175), Settings::ESP::Size::Skeleton + 1.4f);
 								DrawCircle(Head.X, Head.Y, Screen.Z / 12, PlayerBoxClrCf, Settings::ESP::Size::Skeleton);
-								DrawBone(Chest, Pelvis);
-								DrawBone(Chest, lSholder);
-								DrawBone(Chest, rSholder);
-								DrawBone(lSholder, lElbow);
-								DrawBone(rSholder, rElbow);
-								DrawBone(lElbow, lWrist);
-								DrawBone(rElbow, rWrist);
-								DrawBone(Pelvis, lThigh);
-								DrawBone(Pelvis, rThigh);
-								DrawBone(lThigh, lKnee);
-								DrawBone(rThigh, rKnee);
-								DrawBone(lKnee, lAnkle);
-								DrawBone(rKnee, rAnkle);
-					
+							}
+							DrawBone(okChest, Chest, okPelvis, Pelvis);
+							DrawBone(okChest, Chest, okLS, lSholder);
+							DrawBone(okChest, Chest, okRS, rSholder);
+							DrawBone(okLS, lSholder, okLE, lElbow);
+							DrawBone(okRS, rSholder, okRE, rElbow);
+							DrawBone(okLE, lElbow, okLW, lWrist);
+							DrawBone(okRE, rElbow, okRW, rWrist);
+							DrawBone(okPelvis, Pelvis, okLT, lThigh);
+							DrawBone(okPelvis, Pelvis, okRT, rThigh);
+							DrawBone(okLT, lThigh, okLK, lKnee);
+							DrawBone(okRT, rThigh, okRK, rKnee);
+							DrawBone(okLK, lKnee, okLA, lAnkle);
+							DrawBone(okRK, rKnee, okRA, rAnkle);
 						}
 
                       }
@@ -1302,7 +1285,7 @@ if (CheckAccess && CheckAccess2 == 1)
 				}
 
 
-					if (VehicleESP)
+					if (VehicleESP && !Actor->bHidden)
 					{
 						std::string vehLabel;
 						const char *vehIcon = ICON_FA_CAR;
@@ -1311,6 +1294,9 @@ if (CheckAccess && CheckAccess2 == 1)
 						{
 							auto *veh = (ASTExtraVehicleBase *)Actor;
 							if (localPlayer->CurrentVehicle == veh)
+								continue;
+							// Skip blown-up / destroyed / uninitialized vehicles so dead wrecks never show as fake rides
+							if (Tools::IsPtrValid(veh->VehicleCommon) && veh->VehicleCommon->HP <= 0.0f)
 								continue;
 							switch (veh->VehicleShapeType)
 							{
@@ -1425,20 +1411,22 @@ if (CheckAccess && CheckAccess2 == 1)
 						}
 						else
 						{
-							vehLabel = GetVehicleType(Actor->GetName());
-							if (vehLabel == oxorany("Plane"))
+							// Match only actual flying planes/gliders outside ASTExtraVehicleBase (ignore decorative map props/wrecks)
+							const char *vn = Actor->NamePrivate.GetName();
+							if (vn && (strstr(vn, "AirDropPlane") != nullptr || strstr(vn, "Motorglider") != nullptr))
+							{
+								vehLabel = "Plane";
 								vehIcon = ICON_FA_PLANE;
-							else if (vehLabel == oxorany("Bike") || vehLabel == oxorany("Scooter") || vehLabel == oxorany("Snowbike") || vehLabel == oxorany("Snowmobile") || vehLabel == oxorany("Motorcycle"))
-								vehIcon = ICON_FA_MOTORCYCLE;
-							else if (vehLabel == oxorany("Boat") || vehLabel == oxorany("Aquarail") || vehLabel == oxorany("PG117"))
-								vehIcon = ICON_FA_SHIP;
+							}
 						}
 
 						if (!vehLabel.empty() && vehLabel.find("Unknown") == std::string::npos && Actor->RootComponent)
 						{
 							FVector PosV = Actor->K2_GetActorLocation();
+							bool validOrigin = !(fabsf(PosV.X) < 1.0f && fabsf(PosV.Y) < 1.0f && fabsf(PosV.Z) < 1.0f);
 							float Distance = Actor->GetDistanceTo(localPlayer) / 100.f;
-							if ((vehLabel == oxorany("Plane") || vehLabel == oxorany("UH60") || (Distance > 3.0f && Distance < 400.0f)) &&
+							if (validOrigin &&
+							    (vehLabel == oxorany("Plane") || vehLabel == oxorany("UH60") || (Distance > 3.0f && Distance < 400.0f)) &&
 							    WorldToScreen(PosV, Screen, &distanceX, ViewMatrix))
 							{
 								ImU32 vehCol = ImColor(Settings::ESP::Color::Vehicle[0], Settings::ESP::Color::Vehicle[1], Settings::ESP::Color::Vehicle[2], Settings::ESP::Color::Vehicle[3]);

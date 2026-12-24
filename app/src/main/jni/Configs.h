@@ -420,8 +420,8 @@ void LoadConfig()
     PlayerGodView = false;
     God.GodTouch = false;
     FastRun = ini.GetBoolValue("Memory", "Fast Run", false);
-    FlashV1 = ini.GetBoolValue("Memory", "Flash V1", false);
-    FlashV1Value = (float)ini.GetDoubleValue("Memory", "Flash V1 Value", 0.085f);
+    FlashV1 = false;
+    FlashV1Value = 0.085f;
     FastSwich = ini.GetBoolValue("Memory", "Fast Swich", false);
     IpadView = ini.GetBoolValue("Memory", "Ipad View", false);
     PeekGod = false;
