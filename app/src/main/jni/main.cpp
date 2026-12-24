@@ -3590,7 +3590,10 @@ void RunMemoryFeatures()
                 {
                     FVector loc = CurrentVehicle->K2_GetActorLocation();
                     loc.Z += 95.0f;
-                    FRotator uprightRot(0.0f, rot.Yaw, 0.0f);
+                    FRotator uprightRot{};
+                    uprightRot.Pitch = 0.0f;
+                    uprightRot.Yaw = rot.Yaw;
+                    uprightRot.Roll = 0.0f;
                     FHitResult hit{};
                     CurrentVehicle->K2_SetActorLocationAndRotation(loc, uprightRot, false, true, &hit);
                     UPrimitiveComponent *VehComp = !isObjectInvalid(CurrentVehicle->Mesh)
