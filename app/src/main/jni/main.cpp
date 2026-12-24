@@ -739,6 +739,67 @@ void ProcessEventModule(AHUD *HUD, int ScreenWidth, int ScreenHeight)
 
 #include "DrawESP.hpp"
 
+static bool g_TouchDidDragScroll = false;
+
+// Thumb-friendly swipe scroll inside scrollable child panels
+static void GhopApplyTouchScroll()
+{
+    ImGuiWindow *win = ImGui::GetCurrentWindow();
+    if (!win || win->ScrollMax.y <= 0.0f)
+        return;
+
+    static ImGuiID s_scrollWinId = 0;
+    static float s_touchStartX = 0.0f;
+    static float s_touchStartY = 0.0f;
+    static float s_scrollStartY = 0.0f;
+    static bool s_touchTracking = false;
+
+    ImGuiIO &io = ImGui::GetIO();
+    float sbW = ImGui::GetStyle().ScrollbarSize;
+    ImVec2 wMin = win->Pos;
+    ImVec2 wMax(win->Pos.x + win->Size.x - sbW, win->Pos.y + win->Size.y);
+    bool inBody = (io.MousePos.x >= wMin.x && io.MousePos.x <= wMax.x &&
+                   io.MousePos.y >= wMin.y && io.MousePos.y <= wMax.y);
+
+    if (ImGui::IsMouseClicked(0) && inBody &&
+        ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem))
+    {
+        s_scrollWinId = win->ID;
+        s_touchTracking = true;
+        g_TouchDidDragScroll = false;
+        s_touchStartX = io.MousePos.x;
+        s_touchStartY = io.MousePos.y;
+        s_scrollStartY = win->Scroll.y;
+    }
+
+    if (s_touchTracking && s_scrollWinId == win->ID)
+    {
+        if (ImGui::IsMouseDown(0))
+        {
+            float dy = io.MousePos.y - s_touchStartY;
+            float dx = io.MousePos.x - s_touchStartX;
+            if (!g_TouchDidDragScroll && fabsf(dy) > 10.0f && fabsf(dy) > fabsf(dx) * 1.25f)
+            {
+                g_TouchDidDragScroll = true;
+                ImGui::ClearActiveID();
+            }
+            if (g_TouchDidDragScroll)
+            {
+                float nextScroll = s_scrollStartY - dy;
+                if (nextScroll < 0.0f) nextScroll = 0.0f;
+                if (nextScroll > win->ScrollMax.y) nextScroll = win->ScrollMax.y;
+                ImGui::SetScrollY(nextScroll);
+            }
+        }
+        else if (!ImGui::IsMouseReleased(0))
+        {
+            s_touchTracking = false;
+            g_TouchDidDragScroll = false;
+            s_scrollWinId = 0;
+        }
+    }
+}
+
 // Modern Slate-Glass toggle switch with optional SAFE (1) / RISK (2) badge
 static bool GhopToggle(const char *label, bool *v, int safetyLevel = 0)
 {
@@ -750,7 +811,7 @@ static bool GhopToggle(const char *label, bool *v, int safetyLevel = 0)
     float r = h * 0.5f;
 
     bool clicked = ImGui::InvisibleButton("##sw", ImVec2(w, h));
-    if (clicked)
+    if (clicked && !g_TouchDidDragScroll)
         *v = !*v;
 
     ImU32 bgCol = *v ? IM_COL32(0, 229, 255, 255) : IM_COL32(37, 48, 66, 255);
@@ -804,8 +865,8 @@ EGLBoolean _eglSwapBuffers(EGLDisplay dpy, EGLSurface surface)
         ImGui::CreateContext();
         ImGuiStyle &style = ImGui::GetStyle();
 
-        style.ScrollbarSize = 8.0f;
-        style.ScrollbarRounding = 6.0f;
+        style.ScrollbarSize = 22.0f;
+        style.ScrollbarRounding = 10.0f;
         style.ScaleAllSizes(1.0f);
         style.WindowPadding = ImVec2(12, 12);
         style.WindowRounding = 12.0f;
@@ -828,6 +889,10 @@ EGLBoolean _eglSwapBuffers(EGLDisplay dpy, EGLSurface surface)
         style.Colors[ImGuiCol_WindowBg] = ImVec4(0.043f, 0.055f, 0.078f, 0.92f);
         style.Colors[ImGuiCol_ChildBg] = ImVec4(0.075f, 0.098f, 0.141f, 0.92f);
         style.Colors[ImGuiCol_PopupBg] = ImVec4(0.065f, 0.085f, 0.125f, 0.96f);
+        style.Colors[ImGuiCol_ScrollbarBg] = ImVec4(0.055f, 0.075f, 0.110f, 0.72f);
+        style.Colors[ImGuiCol_ScrollbarGrab] = ImVec4(0.000f, 0.720f, 0.880f, 0.75f);
+        style.Colors[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.000f, 0.898f, 1.000f, 0.92f);
+        style.Colors[ImGuiCol_ScrollbarGrabActive] = ImVec4(1.000f, 0.180f, 0.329f, 1.00f);
         style.Colors[ImGuiCol_Border] = ImVec4(0.149f, 0.196f, 0.282f, 0.90f);
         style.Colors[ImGuiCol_Separator] = ImVec4(0.137f, 0.184f, 0.267f, 0.85f);
 
@@ -892,6 +957,8 @@ EGLBoolean _eglSwapBuffers(EGLDisplay dpy, EGLSurface surface)
     DrawESP(ImGui::GetBackgroundDrawList(), glWidth, glHeight);
 
     ImGuiIO &Io = ImGui::GetIO();
+    if (!Io.MouseDown[0] && !Io.MouseReleased[0])
+        g_TouchDidDragScroll = false;
   
     if (DrawMenu)
 {
@@ -1277,10 +1344,12 @@ if (tab == 1)
 
     ImGui::BeginChild(OBFUSCATE("###AllEsp"), ImVec2(668, 542), true);
     {
+        GhopApplyTouchScroll();
         if (ESPtab == 0)
         {
             ImGui::BeginChild(OBFUSCATE("###Esp"), ImVec2(226, 518), true);
             {
+                GhopApplyTouchScroll();
                 GhopToggle(OBFUSCATE("Hide ESP"), &HideESP);
                 ImGui::Separator();
                 GhopToggle(OBFUSCATE("Enemy Line"), &PlayerLine);
@@ -1309,6 +1378,7 @@ if (tab == 1)
             
            ImGui::BeginChild(OBFUSCATE("###Espsettings"), ImVec2(410, 518), true);
 {
+    GhopApplyTouchScroll();
     if (ImGui::BeginTabBar(OBFUSCATE("###ESP_Tabs")))
     {
         // Player Tab - Main tab
@@ -1727,6 +1797,7 @@ ImGui::EndChild();
 
                         ImGui::BeginChild(OBFUSCATE("####Aim"), ImVec2(668, 542), true);
                         {
+                            GhopApplyTouchScroll();
 
                             if (Aimtab == 0)
                             {
@@ -1804,6 +1875,7 @@ ImGui::EndChild();
 
                         ImGui::BeginChild(OBFUSCATE("####Memory"), ImVec2(276, 542), true);
                         {
+                            GhopApplyTouchScroll();
                             ImGui::TextColored(ImVec4(0.424f, 0.478f, 0.576f, 1.0f), OBFUSCATE("Modifications"));
                             ImGui::Separator();
                             GhopToggle(OBFUSCATE("Magic Bullet"), &MagicBullet, 2);
@@ -1837,6 +1909,7 @@ ImGui::EndChild();
 
                         ImGui::BeginChild(OBFUSCATE("####memoeyset"), ImVec2(384, 542), true);
                         {
+                            GhopApplyTouchScroll();
                             ImGui::TextColored(ImVec4(0.424f, 0.478f, 0.576f, 1.0f), OBFUSCATE("Parameters & Fine-Tuning"));
                             ImGui::Separator();
                             ImGui::PushItemWidth(235);
@@ -2100,6 +2173,7 @@ ImGui::EndChild();
 
                         ImGui::BeginChild(OBFUSCATE("####SettingsClass"), ImVec2(668, 542), true);
                         {
+                            GhopApplyTouchScroll();
                             if (Settingstab == 0)
                             {
                             ImGui::PushItemWidth(248);
@@ -2160,6 +2234,7 @@ ImGui::EndChild();
 
                         ImGui::BeginChild(OBFUSCATE("####Configs"), ImVec2(668, 542), true);
                         {
+                            GhopApplyTouchScroll();
                             
                             if (load1)
                             {
@@ -2531,6 +2606,7 @@ ImGui::EndChild();
 
                                 ImGui::BeginChild(OBFUSCATE("###DebugLogScroll"), ImVec2(0, 0), true);
                                 {
+                                    GhopApplyTouchScroll();
                                     if (entries.empty())
                                     {
                                         ImGui::TextDisabled(OBFUSCATE("No events captured yet..."));

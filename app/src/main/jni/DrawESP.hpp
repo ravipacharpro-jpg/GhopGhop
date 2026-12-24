@@ -168,10 +168,12 @@ static DynamicIslandRect DrawDynamicIslandCounter(ImDrawList *dl, int screenW,
         ImVec2 botSz = fnt->CalcTextSizeA(badgeFontSz, FLT_MAX, 0.0f, botStr.c_str());
         dl->AddText(fnt, badgeFontSz, ImVec2(dotRight.x - dotRadius - 6.0f - botSz.x, center.y - botSz.y * 0.5f), IM_COL32(240, 245, 252, 255), botStr.c_str());
 
-        // Center live status (Ammo / Jump / Crouch / Move / Idle)
+        // Center animated mini character (moves left-right & up-down) + live status
         std::string centerStr;
         ImU32 centerCol = IM_COL32(200, 212, 228, 255);
         float centerYOffset = 0.0f;
+        float charWanderX = 0.0f;
+        float charBobY = 0.0f;
 
         if (curState == ISLAND_AIM)
         {
@@ -187,36 +189,88 @@ static DynamicIslandRect DrawDynamicIslandCounter(ImDrawList *dl, int screenW,
                 }
             }
             centerStr = (maxAmmo > 0)
-                ? (std::string(ICON_FA_CROSSHAIRS " ") + std::to_string(curAmmo) + "/" + std::to_string(maxAmmo))
-                : std::string(ICON_FA_CROSSHAIRS " AIM");
+                ? (std::to_string(curAmmo) + "/" + std::to_string(maxAmmo))
+                : std::string("AIM");
             centerCol = IM_COL32(255, 215, 70, 255);
+            charBobY = sinf(s_islandAnimTime * 10.0f) * 0.8f;
         }
         else if (curState == ISLAND_JUMP)
         {
-            centerYOffset = sinf(s_islandAnimTime * 8.0f) * 2.0f;
-            centerStr = ICON_FA_ARROW_UP " JUMP";
+            charBobY = sinf(s_islandAnimTime * 8.5f) * 3.5f - 1.5f;
+            centerYOffset = charBobY * 0.6f;
+            centerStr = "JUMP";
             centerCol = IM_COL32(0, 229, 255, 255);
         }
         else if (curState == ISLAND_CROUCH)
         {
-            centerStr = ICON_FA_ARROW_DOWN " CROUCH";
+            charBobY = 2.0f + sinf(s_islandAnimTime * 4.0f) * 0.6f;
+            centerStr = "CROUCH";
             centerCol = IM_COL32(170, 185, 205, 255);
         }
         else if (curState == ISLAND_WALK)
         {
-            int a = 185 + (int)(70.0f * fabsf(sinf(s_islandAnimTime * 4.0f)));
-            centerStr = ICON_FA_RUNNING " MOVE";
+            charWanderX = sinf(s_islandAnimTime * 2.4f) * 9.0f;
+            charBobY = -fabsf(cosf(s_islandAnimTime * 11.0f)) * 2.4f;
+            int a = 195 + (int)(60.0f * fabsf(sinf(s_islandAnimTime * 4.0f)));
+            centerStr = "WALK";
             centerCol = IM_COL32(0, 229, 255, a);
         }
         else
         {
-            centerStr = threatNear ? (ICON_FA_SKULL " ALERT") : (ICON_FA_SHIELD_ALT " CLEAR");
-            centerCol = threatNear ? IM_COL32(255, 95, 120, 255) : IM_COL32(130, 150, 175, 255);
+            charBobY = sinf(s_islandAnimTime * 3.2f) * 1.6f;
+            centerStr = threatNear ? "ALERT" : "IDLE";
+            centerCol = threatNear ? IM_COL32(255, 95, 120, 255) : IM_COL32(145, 165, 190, 255);
         }
 
-        float centerFontSz = 14.0f * curScale;
+        float centerFontSz = 13.5f * curScale;
         ImVec2 cSz = fnt->CalcTextSizeA(centerFontSz, FLT_MAX, 0.0f, centerStr.c_str());
-        dl->AddText(fnt, centerFontSz, ImVec2(center.x - cSz.x * 0.5f, center.y - cSz.y * 0.5f + centerYOffset), centerCol, centerStr.c_str());
+        float figW = 14.0f * curScale;
+        float gapPx = 7.0f * curScale;
+        float blockW = figW + gapPx + cSz.x;
+        float figCx = (center.x - blockW * 0.5f + figW * 0.5f) + charWanderX * 0.45f;
+        float figCy = center.y + charBobY;
+
+        // Animated mini vector character inside counter
+        float headR = 2.6f * curScale;
+        float torsoTopY = figCy - 2.6f * curScale + (curState == ISLAND_CROUCH ? 1.8f * curScale : 0.0f);
+        float hipY = figCy + (curState == ISLAND_CROUCH ? 4.8f * curScale : 3.4f * curScale);
+        float footY = figCy + (curState == ISLAND_CROUCH ? 6.8f * curScale : 8.2f * curScale);
+
+        dl->AddCircleFilled(ImVec2(figCx, torsoTopY - headR - 0.8f * curScale), headR, centerCol, 12);
+        dl->AddLine(ImVec2(figCx, torsoTopY), ImVec2(figCx, hipY), centerCol, 1.8f * curScale);
+
+        if (curState == ISLAND_WALK)
+        {
+            float stride = sinf(s_islandAnimTime * 11.0f) * 4.5f * curScale;
+            dl->AddLine(ImVec2(figCx, torsoTopY + 1.0f * curScale), ImVec2(figCx - stride * 0.8f, hipY + 0.5f * curScale), centerCol, 1.4f * curScale);
+            dl->AddLine(ImVec2(figCx, torsoTopY + 1.0f * curScale), ImVec2(figCx + stride * 0.8f, hipY + 0.5f * curScale), centerCol, 1.4f * curScale);
+            dl->AddLine(ImVec2(figCx, hipY), ImVec2(figCx + stride, footY), centerCol, 1.6f * curScale);
+            dl->AddLine(ImVec2(figCx, hipY), ImVec2(figCx - stride, footY), centerCol, 1.6f * curScale);
+        }
+        else if (curState == ISLAND_JUMP)
+        {
+            dl->AddLine(ImVec2(figCx, torsoTopY + 1.0f * curScale), ImVec2(figCx - 4.2f * curScale, torsoTopY - 3.2f * curScale), centerCol, 1.5f * curScale);
+            dl->AddLine(ImVec2(figCx, torsoTopY + 1.0f * curScale), ImVec2(figCx + 4.2f * curScale, torsoTopY - 3.2f * curScale), centerCol, 1.5f * curScale);
+            dl->AddLine(ImVec2(figCx, hipY), ImVec2(figCx - 3.4f * curScale, footY - 1.5f * curScale), centerCol, 1.6f * curScale);
+            dl->AddLine(ImVec2(figCx, hipY), ImVec2(figCx + 3.4f * curScale, footY - 1.5f * curScale), centerCol, 1.6f * curScale);
+        }
+        else if (curState == ISLAND_AIM)
+        {
+            dl->AddLine(ImVec2(figCx, torsoTopY + 1.2f * curScale), ImVec2(figCx + 6.5f * curScale, torsoTopY + 0.5f * curScale), IM_COL32(255, 46, 84, 255), 1.8f * curScale);
+            dl->AddLine(ImVec2(figCx, hipY), ImVec2(figCx - 2.6f * curScale, footY), centerCol, 1.6f * curScale);
+            dl->AddLine(ImVec2(figCx, hipY), ImVec2(figCx + 2.6f * curScale, footY), centerCol, 1.6f * curScale);
+        }
+        else
+        {
+            float idleSwing = sinf(s_islandAnimTime * 3.2f) * 1.4f * curScale;
+            dl->AddLine(ImVec2(figCx, torsoTopY + 1.0f * curScale), ImVec2(figCx - 3.0f * curScale, hipY + idleSwing * 0.4f), centerCol, 1.4f * curScale);
+            dl->AddLine(ImVec2(figCx, torsoTopY + 1.0f * curScale), ImVec2(figCx + 3.0f * curScale, hipY - idleSwing * 0.4f), centerCol, 1.4f * curScale);
+            dl->AddLine(ImVec2(figCx, hipY), ImVec2(figCx - 2.4f * curScale, footY), centerCol, 1.6f * curScale);
+            dl->AddLine(ImVec2(figCx, hipY), ImVec2(figCx + 2.4f * curScale, footY), centerCol, 1.6f * curScale);
+        }
+
+        float txtX = center.x - blockW * 0.5f + figW + gapPx;
+        dl->AddText(fnt, centerFontSz, ImVec2(txtX, center.y - cSz.y * 0.5f + centerYOffset), centerCol, centerStr.c_str());
     }
     else
     {
@@ -443,14 +497,14 @@ if (CheckAccess && CheckAccess2 == 1)
 					ViewPosY = localPlayer->GetBonePos("Head", {});
 					ViewPosY.Z += 10.f;
 				}
+				D3DMatrix ViewMatrix = GetMatrix(); // Hoisted once per frame for zero-lag ESP
+				float espTime = (float)ImGui::GetTime();
 
 				for (int i = 0; i < Actors.size(); i++)
 				{
 					auto Actor = Actors[i];
 					if (isObjectInvalid(Actor))
 						continue;
-
-					D3DMatrix ViewMatrix = GetMatrix(); // 512 Is Static
 
 
                                             
@@ -607,15 +661,13 @@ if (CheckAccess && CheckAccess2 == 1)
 
 		    			if (EnemyisAimingAtYou)
 			    		{
-                         WarnColor = blinkState ? IM_COL32(255, 255, 0, 255) : IM_COL32(255, 0, 0, 255);
-					 	 if (playerstatus(Player->CurrentStates) == "Aiming")
-				        {
-							   std::string aimingtext;
-							   aimingtext += "!";
-							   aimingtext += " ENEMY IS AIMING AT YOU ";
-							   aimingtext += "!";
-							   DrawBorderString(font2, 45,aimingtext, glWidth / 2, glHeight / 100 * 20.0f, WarnColor, true);
-					    	}
+							if (playerstatus(Player->CurrentStates) == "Aiming")
+							{
+								float pulseW = 0.5f + 0.5f * sinf(espTime * 10.0f);
+								WarnColor = IM_COL32(255, (int)(40 + 180 * pulseW), 60, 255);
+								DrawEspPillTag(draw, glWidth * 0.5f, glHeight * 0.19f, ICON_FA_EXCLAMATION_TRIANGLE,
+								               "ENEMY AIMING AT YOU", (int)Distance, WarnColor, 16.5f, true);
+							}
 				    	}
 																					
 																		
@@ -721,24 +773,25 @@ if (CheckAccess && CheckAccess2 == 1)
 						   
 						if (PlayerLine)
 						{
-						if (Player->Health > 0)
-						{
-						if (PlayerBox == true)
-						{
-				DrawLine(glWidth / 2, 0, Screen.X, Screen.Y, PlayerBoxClrCf, Settings::ESP::Size::Line);
-				        } else {
-			    DrawLine(glWidth / 2, 0, Screen.X, Screen.Y - 27, PlayerBoxClrCf, Settings::ESP::Size::Line);
+							if (Player->Health > 0)
+							{
+								float endY = (PlayerBox == true) ? Screen.Y : (Screen.Y - 27.0f);
+								float lineW = Settings::ESP::Size::Line;
+								if (!Player->bEnsure && Distance < 35.0f)
+								{
+									lineW += 0.6f;
+									draw->AddLine(ImVec2(glWidth * 0.5f, 0.0f), ImVec2(Screen.X, endY),
+									              (PlayerBoxClrCf & 0x00FFFFFF) | 0x44000000, lineW + 2.0f);
+								}
+								draw->AddLine(ImVec2(glWidth * 0.5f, 0.0f), ImVec2(Screen.X, endY), PlayerBoxClrCf, lineW);
+							}
 						}
-						}
-					    }
 
-
-					
 						if (EnemyWeapon)
 						{
 							int baseOffsetWp = 24;
 							if (HealthStyle == 1)
-								baseOffsetWp += 8;
+								baseOffsetWp += 10;
 
 							std::string weaponname = "Fist";
 							if (auto WeaponManagerComponent = Player->WeaponManagerComponent)
@@ -755,115 +808,109 @@ if (CheckAccess && CheckAccess2 == 1)
 
 							ImU32 wpCol;
 							const char *wpIcon = ICON_FA_CROSSHAIRS;
+							bool isReload = (playerstatus(Player->CurrentStates) == "RELOADING");
 							if (weaponname == "Fist")
 							{
 								wpCol = IM_COL32(25, 216, 117, 255);
 								wpIcon = ICON_FA_BOLT;
 							}
-							else if (playerstatus(Player->CurrentStates) == "RELOADING")
+							else if (isReload)
 							{
-								float pulse = 0.5f + 0.5f * sinf((float)ImGui::GetTime() * 8.0f);
-								wpCol = IM_COL32(255, (int)(40 + pulse * 60), 80, 255);
+								float pulse = 0.5f + 0.5f * sinf(espTime * 9.0f);
+								wpCol = IM_COL32(255, (int)(55 + pulse * 145), 45, 255);
+								weaponname += " [RLD]";
 							}
 							else
 							{
 								wpCol = ImColor(Settings::ESP::Color::EnemyWeapon[0], Settings::ESP::Color::EnemyWeapon[1], Settings::ESP::Color::EnemyWeapon[2], Settings::ESP::Color::EnemyWeapon[3]);
 							}
-							DrawEspPillTag(draw, Screen.X, Screen.Y - baseOffsetWp, wpIcon, weaponname, -1, wpCol, Settings::ESP::Size::EnemyWeapon, false);
+							DrawEspPillTag(draw, Screen.X, Screen.Y - baseOffsetWp, wpIcon, weaponname, -1, wpCol, Settings::ESP::Size::EnemyWeapon, isReload);
 						}
 
-
-						
 						if (PlayerHealth)
 						{
-						if (HealthStyle == 0)
+							if (HealthStyle == 0)
+							{
+								float barH = Screen.Z + 8.0f;
+								float bx = Screen.X - (Screen.Z / 4.0f) - 5.0f;
+								float by = Screen.Y - 4.0f;
+								float pct = 0.0f;
+								ImU32 hpCol;
+								if (Player->Health > 0.0f && Player->HealthMax > 0.0f)
 								{
-								DrawFilledRectangle(Screen.X - (Screen.Z / 4) - 4, (Screen.Y - 5) + (Screen.Z + 8), 3, (Screen.Z + 8), ImColor(0, 0, 0));
-
-								if (Player->Health > 70.0)
+									pct = std::max(0.0f, std::min(1.0f, Player->Health / Player->HealthMax));
+									hpCol = (Player->Health > 70.0f)
+										? ImColor(Settings::ESP::Color::Health1[0], Settings::ESP::Color::Health1[1], Settings::ESP::Color::Health1[2], Settings::ESP::Color::Health1[3])
+										: ((Player->Health > 30.0f)
+											? ImColor(Settings::ESP::Color::Health2[0], Settings::ESP::Color::Health2[1], Settings::ESP::Color::Health2[2], Settings::ESP::Color::Health2[3])
+											: ImColor(Settings::ESP::Color::Health3[0], Settings::ESP::Color::Health3[1], Settings::ESP::Color::Health3[2], Settings::ESP::Color::Health3[3]));
+								}
+								else
 								{
-									DrawFilledRectangle(Screen.X - (Screen.Z / 4) - 4, (Screen.Y - 5) + (Screen.Z + 8), 3, (Screen.Z + 8) * Player->Health / Player->HealthMax, ImColor(Settings::ESP::Color::Health1[0], Settings::ESP::Color::Health1[1], Settings::ESP::Color::Health1[2], Settings::ESP::Color::Health1[3]));
+									if (Tools::IsPtrValid(Player->NearDeatchComponent) && Player->NearDeatchComponent->BreathMax > 0.0f)
+										pct = std::max(0.0f, std::min(1.0f, Player->NearDeatchComponent->Breath / Player->NearDeatchComponent->BreathMax));
+									hpCol = ImColor(Settings::ESP::Color::Health3[0], Settings::ESP::Color::Health3[1], Settings::ESP::Color::Health3[2], Settings::ESP::Color::Health3[3]);
 								}
-								if (Player->Health > 30.0 && Player->Health <= 70.0)
-								{
-									DrawFilledRectangle(Screen.X - (Screen.Z / 4) - 4, (Screen.Y - 5) + (Screen.Z + 8), 3, (Screen.Z + 8) * Player->Health / Player->HealthMax, ImColor(Settings::ESP::Color::Health2[0], Settings::ESP::Color::Health2[1], Settings::ESP::Color::Health2[2], Settings::ESP::Color::Health2[3]));
-								}
-								if (Player->Health > 0.0 && Player->Health <= 30.0)
-								{
-									DrawFilledRectangle(Screen.X - (Screen.Z / 4) - 4, (Screen.Y - 5) + (Screen.Z + 8), 3, (Screen.Z + 8) * Player->Health / Player->HealthMax, ImColor(Settings::ESP::Color::Health3[0], Settings::ESP::Color::Health3[1], Settings::ESP::Color::Health3[2], Settings::ESP::Color::Health3[3]));
-								}
-								if (Player->Health <= 0)
-								{
-									DrawFilledRectangle(Screen.X - (Screen.Z / 4) - 4, (Screen.Y - 5) + (Screen.Z + 8), 3, (Screen.Z + 8) * Player->NearDeatchComponent->Breath / Player->NearDeatchComponent->BreathMax, ImColor(Settings::ESP::Color::Health3[0], Settings::ESP::Color::Health3[1], Settings::ESP::Color::Health3[2], Settings::ESP::Color::Health3[3]));
-								}
-								}
-
-
-							if (HealthStyle == 1) 
-                            {
-int CurHP = (int) std::max(0, std::min((int) Player->Health,(int) Player->HealthMax));
-int MaxHP = (int) Player->HealthMax;
-float healthPercentage = (float) CurHP / MaxHP;
-float barWidth = (density / 8.0f) - 58.6f;
-float barHeight = barWidth * 1.500f;
-barWidth += 45.6f;
-ImVec2 barStart = { Screen.X - (barWidth / 2.0f), Screen.Y - 10.0f };
-ImVec2 barEndFilled = { barStart.x + barWidth * healthPercentage, barStart.y + barHeight };
-ImVec2 barEndRect = { barStart.x + barWidth, barStart.y + barHeight };
-ImU32 barColor;
-
-draw->AddRectFilled(barStart, barEndFilled, IM_COL32(0, 0, 0, 255));
-
-if (Player->Health > 70.0)
-{
-  barColor = IM_COL32(0, 255, 0, 255);
-}
-if (Player->Health > 30.0 && Player->Health <= 70.0)
-{
-  barColor = IM_COL32(255, 255, 0, 255);
-}
-if (Player->Health > 0.0 && Player->Health <= 30.0)
-{
-  barColor = IM_COL32(255, 0, 0, 255);
-}
-if (Player->Health <= 0)
-{
-  barColor = IM_COL32(255, 0, 0, 255);
-}
-draw->AddRectFilled(barStart, barEndFilled, barColor);
-draw->AddRect(barStart, barEndRect, IM_COL32(0, 0, 0, 255), 0.0f, 0, 1.0f);
-                           }
-						
-								if (HealthStyle == 2)
-								{
-					    int baseOffset = 5.2;
-												
-							if (PlayerName)
-								baseOffset += 16;
-					    	if (PlayerTeamID)
-								baseOffset += 16;
-								
-			    Text = std::to_string((int)Player->Health) + " HP";
-DrawBorderString(font2, Settings::ESP::Size::TextHealth, Text, Screen.X, (Screen.Y + Screen.Z) + baseOffset, ImColor(Settings::ESP::Color::TextHealth[0], Settings::ESP::Color::TextHealth[1],Settings::ESP::Color::TextHealth[2], Settings::ESP::Color::TextHealth[3]), true);
-		
-								}
-								
-
-								
+								draw->AddRectFilled(ImVec2(bx, by), ImVec2(bx + 4.0f, by + barH), IM_COL32(11, 14, 20, 210), 2.0f);
+								if (pct > 0.0f)
+									draw->AddRectFilled(ImVec2(bx, by + barH * (1.0f - pct)), ImVec2(bx + 4.0f, by + barH), hpCol, 2.0f);
+								draw->AddRect(ImVec2(bx, by), ImVec2(bx + 4.0f, by + barH), IM_COL32(38, 50, 72, 220), 2.0f, 0, 1.0f);
 							}
-					
-						
 
-			
+							if (HealthStyle == 1)
+							{
+								float maxHp = (Player->HealthMax > 0.0f) ? Player->HealthMax : 100.0f;
+								float curHp = std::max(0.0f, std::min(Player->Health, maxHp));
+								float pct = curHp / maxHp;
+								float barWidth = std::max(44.0f, (density / 8.0f) - 13.0f);
+								float barHeight = 6.0f;
+								ImVec2 barStart(Screen.X - barWidth * 0.5f, Screen.Y - 12.0f);
+								ImVec2 barEndRect(barStart.x + barWidth, barStart.y + barHeight);
+								ImVec2 barEndFilled(barStart.x + barWidth * pct, barStart.y + barHeight);
+
+								ImU32 barColor;
+								if (curHp > 70.0f)
+									barColor = IM_COL32(25, 216, 117, 255);
+								else if (curHp > 30.0f)
+									barColor = IM_COL32(255, 195, 35, 255);
+								else
+								{
+									float pulseHp = 0.5f + 0.5f * sinf(espTime * 10.0f);
+									barColor = IM_COL32(255, (int)(35 + 45 * pulseHp), 70, 255);
+								}
+								draw->AddRectFilled(barStart, barEndRect, IM_COL32(11, 14, 20, 215), 3.0f);
+								if (pct > 0.0f)
+									draw->AddRectFilled(barStart, barEndFilled, barColor, 3.0f);
+								draw->AddRect(barStart, barEndRect, IM_COL32(38, 50, 72, 230), 3.0f, 0, 1.0f);
+							}
+
+							if (HealthStyle == 2)
+							{
+								int baseOffset = 5.2;
+								if (PlayerName) baseOffset += 16;
+								if (PlayerTeamID) baseOffset += 16;
+								Text = std::to_string((int)Player->Health) + " HP";
+								DrawBorderString(font2, Settings::ESP::Size::TextHealth, Text, Screen.X, (Screen.Y + Screen.Z) + baseOffset, ImColor(Settings::ESP::Color::TextHealth[0], Settings::ESP::Color::TextHealth[1], Settings::ESP::Color::TextHealth[2], Settings::ESP::Color::TextHealth[3]), true);
+							}
+						}
+
 						if (PlayerBox)
 						{
-					    	if (BoxVisibilty)
-			         			{		
-			     				DrawCorneredBox(Screen.X - (Screen.Z / 4) - 2, Screen.Y - 4, (Screen.Z / 2) + 3, Screen.Z + 5, PlayerBoxClrCf, Settings::ESP::Size::Box);
-								} else {							
-								DrawCorneredBox(Screen.X - (Screen.Z / 4) - 2, Screen.Y - 4, (Screen.Z / 2) + 3, Screen.Z + 5, ImColor(Settings::ESP::Color::Box[0], Settings::ESP::Color::Box[1], Settings::ESP::Color::Box[2], Settings::ESP::Color::Box[3]), Settings::ESP::Size::Box);																
-								}
+							ImU32 boxCol = BoxVisibilty
+								? (ImU32)PlayerBoxClrCf
+								: (ImU32)ImColor(Settings::ESP::Color::Box[0], Settings::ESP::Color::Box[1], Settings::ESP::Color::Box[2], Settings::ESP::Color::Box[3]);
+							float bx = Screen.X - (Screen.Z / 4.0f) - 2.0f;
+							float by = Screen.Y - 4.0f;
+							float bw = (Screen.Z / 2.0f) + 3.0f;
+							float bh = Screen.Z + 5.0f;
+							if (!Player->bEnsure && Distance < 35.0f && Player->Health > 0.0f)
+							{
+								float closePulse = 0.35f + 0.35f * sinf(espTime * 8.0f);
+								ImU32 haloCol = (boxCol & 0x00FFFFFF) | ((ImU32)(closePulse * 140.0f) << 24);
+								draw->AddRect(ImVec2(bx - 2.0f, by - 2.0f), ImVec2(bx + bw + 2.0f, by + bh + 2.0f), haloCol, 4.0f, 0, 2.0f);
 							}
+							DrawCorneredBox(bx, by, bw, bh, boxCol, Settings::ESP::Size::Box);
+						}
 											
 
 
