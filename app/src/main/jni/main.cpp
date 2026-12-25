@@ -39,6 +39,7 @@
 #include "Auth.h"
 #include "Configs.h"
 #include "BanFix.h"
+#include "GuestLogin.h"
 
 #define GNames_Offset 0x8D84FE8
 #define GEngine_Offset 0xF382E70 // UEngine (ULocal: 0xF35CE70)
@@ -277,6 +278,9 @@ static bool ComputeTargetAimPos(ASTExtraPlayerCharacter *Target, float BulletFir
     return true;
 }
 
+// Fix #60: Safe Mode (Trust Recovery) suppresses 360-degree angle bypass
+inline bool Allow360() { return BypassFovLimit && !SafeMode; }
+
 // Fix #55: Aim Humanization — tiny head-box jitter + bounded per-shot direction
 // change so silent/BT aim does not snap with identical machine-precise angles.
 // Only active for AimMode 1/2/3; never touches camera/ControlRotation.
@@ -310,6 +314,27 @@ static void ApplyAimHumanize(FVector &Origin, FVector &Target)
             }
         }
     }
+    // Fix #62: bound client->server BulletDir vs camera ControlRotation mismatch.
+    // Server ShootPoint/BulletDir validation compares the fired direction against
+    // the replicated camera rotation; clamping prevents off-camera direction leaks.
+    if (!isObjectInvalid(g_PlayerController)) {
+        const FRotator &cr = g_PlayerController->ControlRotation;
+        float rp = DEG2RAD(cr.Pitch), ry = DEG2RAD(cr.Yaw);
+        FVector cam{ std::cos(rp) * std::cos(ry), std::cos(rp) * std::sin(ry), std::sin(rp) };
+        float maxRad = DEG2RAD((float)std::max(3, std::min(45, AimDirClampDeg)));
+        float cosMax = std::cos(maxRad), sinMax = std::sin(maxRad);
+        float dot = d.X * cam.X + d.Y * cam.Y + d.Z * cam.Z;
+        if (dot < cosMax) {
+            FVector perp{ d.X - dot * cam.X, d.Y - dot * cam.Y, d.Z - dot * cam.Z };
+            float pl = sqrtf(perp.X * perp.X + perp.Y * perp.Y + perp.Z * perp.Z);
+            if (pl > 0.0001f) {
+                d = { cam.X * cosMax + (perp.X / pl) * sinMax,
+                      cam.Y * cosMax + (perp.Y / pl) * sinMax,
+                      cam.Z * cosMax + (perp.Z / pl) * sinMax };
+                Target = Origin + d * len;
+            }
+        }
+    }
     s_lastDir = d;
     s_lastT = t;
 }
@@ -332,7 +357,7 @@ ASTExtraPlayerCharacter *GetBestLineTarget()
     bool useFovCone = false;
     FVector camLoc{};
     FVector camFwd{1.f, 0.f, 0.f};
-    if (!BypassFovLimit && Tools::IsPtrValid(localController->PlayerCameraManager))
+    if (!Allow360() && Tools::IsPtrValid(localController->PlayerCameraManager))
     {
         const auto &pov = localController->PlayerCameraManager->CameraCache.POV;
         camLoc = pov.Location;
@@ -1211,36 +1236,41 @@ if (ImGui::Button(OBFUSCATE("Login"), {206.f, 31.f}))
                         ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
                         ImGui::BeginChild(OBFUSCATE("###Buttons"), ImVec2(158, 368), true);
                         {
+                            GhopApplyTouchScroll();
                             ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.08f, 0.5f));
                             ImGui::PushStyleColor(ImGuiCol_Button, tab == 0 ? active : inactive);
-                            if (ImGui::Button(OBFUSCATE(ICON_FA_NEWSPAPER "  Main"), ImVec2(138, 36)))
+                            if (ImGui::Button(OBFUSCATE(ICON_FA_NEWSPAPER "  Main"), ImVec2(138, 33)))
                                 tab = 0;
 
                             ImGui::PushStyleColor(ImGuiCol_Button, tab == 1 ? active : inactive);
-                            if (ImGui::Button(OBFUSCATE(ICON_FA_EYE "  Visuals"), ImVec2(138, 36)))
+                            if (ImGui::Button(OBFUSCATE(ICON_FA_EYE "  Visuals"), ImVec2(138, 33)))
                                 tab = 1;
 
                             ImGui::PushStyleColor(ImGuiCol_Button, tab == 2 ? active : inactive);
-                            if (ImGui::Button(OBFUSCATE(ICON_FA_CROSSHAIRS "  Aimbot"), ImVec2(138, 36)))
+                            if (ImGui::Button(OBFUSCATE(ICON_FA_CROSSHAIRS "  Aimbot"), ImVec2(138, 33)))
                                 tab = 2;
 
                             ImGui::PushStyleColor(ImGuiCol_Button, tab == 3 ? active : inactive);
-                            if (ImGui::Button(OBFUSCATE(ICON_FA_SKULL "  Memory"), ImVec2(138, 36)))
+                            if (ImGui::Button(OBFUSCATE(ICON_FA_SKULL "  Memory"), ImVec2(138, 33)))
                                 tab = 3;
 
                             ImGui::PushStyleColor(ImGuiCol_Button, tab == 4 ? active : inactive);
-                            if (ImGui::Button(OBFUSCATE(ICON_FA_COG "  Settings"), ImVec2(138, 36)))
+                            if (ImGui::Button(OBFUSCATE(ICON_FA_COG "  Settings"), ImVec2(138, 33)))
                                 tab = 4;
 
                             ImGui::PushStyleColor(ImGuiCol_Button, tab == 5 ? active : inactive);
-                            if (ImGui::Button(OBFUSCATE(ICON_FA_FILE_CODE "  Configs"), ImVec2(138, 36)))
+                            if (ImGui::Button(OBFUSCATE(ICON_FA_FILE_CODE "  Configs"), ImVec2(138, 33)))
                                 tab = 5;
 
                             ImGui::PushStyleColor(ImGuiCol_Button, tab == 6 ? active : inactive);
-                            if (ImGui::Button(OBFUSCATE(ICON_FA_BUG "  Debug"), ImVec2(138, 36)))
+                            if (ImGui::Button(OBFUSCATE(ICON_FA_BUG "  Debug"), ImVec2(138, 33)))
                                 tab = 6;
 
-                            ImGui::PopStyleColor(7);
+                            ImGui::PushStyleColor(ImGuiCol_Button, tab == 7 ? active : inactive);
+                            if (ImGui::Button(OBFUSCATE(ICON_FA_USER "  Guest"), ImVec2(138, 33)))
+                                tab = 7;
+
+                            ImGui::PopStyleColor(8);
                             ImGui::PopStyleVar();
                         }
                         ImGui::EndChild();
@@ -1848,6 +1878,8 @@ ImGui::EndChild();
                                 GhopToggle(OBFUSCATE("Show Line To Target"), &MethodAimLine);
                                 GhopToggle(OBFUSCATE("Aim Prediction"), &AimPrediction);
                                 GhopToggle(OBFUSCATE("Aim Humanize"), &AimHumanize);
+                                if (AimHumanize)
+                                    ImGui::SliderInt(OBFUSCATE("Dir Clamp (deg)"), &AimDirClampDeg, 3, 45);
                                 GhopToggle(OBFUSCATE("Risk Auto-Cooldown"), &RiskCooldown);
                                 ImGui::SameLine();
                                 ImGui::ColorEdit4(OBFUSCATE("###Aimlinexolor"), (float *)&Settings::ESP::Color::Aimline, ImGuiColorEditFlags_NoLabel | ImGuiColorEditFlags_NoInputs);
@@ -1939,6 +1971,7 @@ ImGui::EndChild();
                             GhopToggle(OBFUSCATE("Auto Speed Flash"), &AutoSpeedFlash, 1);
                             GhopToggle(OBFUSCATE("Weapon Safe Profile"), &WeaponSafeProfile);
                             GhopToggle(OBFUSCATE("Safe Status HUD"), &SafeStatusHUD);
+                            GhopToggle(OBFUSCATE("Safe Mode (Trust Recovery)"), &SafeMode, 0);
                         }
                         ImGui::EndChild();
 
@@ -2682,6 +2715,94 @@ ImGui::EndChild();
                         ImGui::EndChild();
                     }
 
+                    if (tab == 7)
+                    {
+                        ImGui::BeginChild(OBFUSCATE("###GuestHeader"), ImVec2(668, 46), true);
+                        {
+                            ImGui::SetCursorPos({14, 13});
+                            ImGui::TextColored(ImVec4(0.000f, 0.898f, 1.000f, 1.0f), OBFUSCATE(ICON_FA_USER "  BGMI Account & Guest Automation (com.pubg.imobile)"));
+                        }
+                        ImGui::EndChild();
+
+                        ImGui::SetCursorPos({180, 66});
+
+                        ImGui::BeginChild(OBFUSCATE("####GuestBody"), ImVec2(668, 542), true);
+                        {
+                            GhopApplyTouchScroll();
+
+                            std::string gUid, gName, gMsg;
+                            bool luaBound = false, luaInjected = false;
+                            GuestSys::GetStatusSnapshot(gUid, gName, gMsg, luaBound, luaInjected);
+
+                            ImGui::TextColored(ImVec4(0.424f, 0.478f, 0.576f, 1.0f), OBFUSCATE("Auto Guest Login (Default ON - Runs on Boot)"));
+                            ImGui::Separator();
+
+                            if (GhopToggle(OBFUSCATE("Auto Guest Login (Lua)"), &AutoGuestLogin))
+                                GuestSys::SyncToggleState();
+                            if (GhopToggle(OBFUSCATE("Skip Training / First-Login Screen"), &GuestSkipTraining))
+                                GuestSys::SyncToggleState();
+
+                            ImGui::Spacing();
+                            ImGui::TextColored(ImVec4(0.424f, 0.478f, 0.576f, 1.0f), OBFUSCATE("Live BGMI Guest Status"));
+                            ImGui::Separator();
+
+                            ImGui::Text(OBFUSCATE("Package:"));
+                            ImGui::SameLine(190.0f);
+                            ImGui::TextColored(ImVec4(0.25f, 1.0f, 0.45f, 1.0f), OBFUSCATE("com.pubg.imobile (BGMI Only)"));
+
+                            ImGui::Text(OBFUSCATE("Guest UID:"));
+                            ImGui::SameLine(190.0f);
+                            ImGui::Text(OBFUSCATE("%s"), gUid.empty() ? "Not generated / wiped" : gUid.c_str());
+
+                            ImGui::Text(OBFUSCATE("Nickname:"));
+                            ImGui::SameLine(190.0f);
+                            ImGui::Text(OBFUSCATE("%s"), gName.empty() ? "None" : gName.c_str());
+
+                            ImGui::Text(OBFUSCATE("Lua VM / Script:"));
+                            ImGui::SameLine(190.0f);
+                            ImGui::TextColored(luaInjected ? ImVec4(0.25f, 1.0f, 0.45f, 1.0f) : ImVec4(1.0f, 0.78f, 0.25f, 1.0f),
+                                               OBFUSCATE("%s | %s"),
+                                               luaBound ? "UE4 Lua Bound" : "Waiting UE4",
+                                               luaInjected ? "Guest Lua Active" : (AutoGuestLogin ? "Pending VM" : "Paused"));
+
+                            ImGui::Text(OBFUSCATE("Status:"));
+                            ImGui::SameLine(190.0f);
+                            ImGui::TextWrapped("%s", gMsg.c_str());
+
+                            ImGui::Spacing();
+                            ImGui::TextColored(ImVec4(0.424f, 0.478f, 0.576f, 1.0f), OBFUSCATE("Guest Reset & Control Actions"));
+                            ImGui::Separator();
+
+                            if (ImGui::Button(OBFUSCATE("New Guest ID (Reset Login)"), ImVec2(310, 42)))
+                            {
+                                GuestSys::ResetLoginNewIdentity();
+                                ImGui::InsertNotification({ImGuiToastType_Success, 2500, "New BGMI guest identity created.", ""});
+                            }
+                            ImGui::SameLine();
+                            if (ImGui::Button(OBFUSCATE("Reset Guest Data (Clear All)"), ImVec2(310, 42)))
+                            {
+                                GuestSys::ResetGuestAll();
+                                ImGui::InsertNotification({ImGuiToastType_Info, 2500, "BGMI guest data cleared. Restart game.", ""});
+                            }
+
+                            if (ImGui::Button(OBFUSCATE("Run Guest Login Now (Lua)"), ImVec2(310, 42)))
+                            {
+                                GuestSys::ForceRunLuaNow();
+                                ImGui::InsertNotification({ImGuiToastType_Success, 2000, "Queued Guest Login Lua script.", ""});
+                            }
+                            ImGui::SameLine();
+                            if (ImGui::Button(OBFUSCATE("Clear SharedPrefs UUID Only"), ImVec2(310, 42)))
+                            {
+                                GuestSys::ClearPrefsOnly();
+                                ImGui::InsertNotification({ImGuiToastType_Info, 2000, "BGMI guest SharedPrefs cleared.", ""});
+                            }
+
+                            ImGui::Spacing();
+                            ImGui::TextDisabled(OBFUSCATE("Tip: After Reset Guest Data, restart BGMI so Android creates a fresh session."));
+                        }
+                        ImGui::EndChild();
+                    }
+
                     ImGui::PopStyleVar();
                     ImGui::PopStyleColor();
                 }
@@ -3038,8 +3159,8 @@ void RunMemoryFeatures()
 
     // Fix #57: 10s auto-cooldown after a server ClientAdjustPosition correction
     // suspends risky mutations (all have clean restore branches) and resumes safely.
-    const bool riskCooling = RiskCooldown &&
-        (GhopOverlay::GetMonotonicSeconds() < g_SpeedSyncCooldownUntil.load(std::memory_order_relaxed));
+    const bool riskCooling = SafeMode || (RiskCooldown &&
+        (GhopOverlay::GetMonotonicSeconds() < g_SpeedSyncCooldownUntil.load(std::memory_order_relaxed)));
 
     if (isObjectInvalid(g_PlayerController) || isObjectInvalid(g_PlayerCharacter) ||
         !g_PlayerController->IsA(ASTExtraPlayerController::StaticClass()) ||
@@ -3066,7 +3187,7 @@ void RunMemoryFeatures()
                     s_origHitAngles.push_back(angles[j].Angle);
             }
         }
-        if (BypassFovLimit)
+        if (Allow360())
         {
             s_bypassFovWasOn = true;
             if (angles.Num() > 0 && Tools::IsPtrValid(&angles[0]))
@@ -3204,8 +3325,8 @@ void RunMemoryFeatures()
                     float BulletFireSpeed = CurrentWeapon->GetBulletFireSpeedFromEntity();
                     if (BulletFireSpeed <= 100.f) BulletFireSpeed = 88000.f;
 
-                    float fovConeDeg = BypassFovLimit ? 42.0f : std::max(4.0f, CameraAimFov);
-                    if (g_PlayerCharacter->bIsGunADS && !BypassFovLimit)
+                    float fovConeDeg = Allow360() ? 42.0f : std::max(4.0f, CameraAimFov);
+                    if (g_PlayerCharacter->bIsGunADS && !Allow360())
                         fovConeDeg *= 0.80f;
 
                     auto computeNaturalPos = [&](ASTExtraPlayerCharacter *tgt, FVector &outPos) -> bool {
@@ -3723,14 +3844,24 @@ void RunMemoryFeatures()
                         ShootWeaponEntityComp->WeaponAimFOV = s_origWeaponAimFov;
                     }
 
+                    // Fix #63 (Ghidra/SDK-verified): Instant Hit server-safe tuning.
+                    // libUE4 FNames BulletFireSpeed (0x41769a7), MaxDamageRate (0x407cd1e),
+                    // ShootVerifyConfig (0x418a9fb), EPrisonBreak::ClientDamageRate (0x425cf62)
+                    // are read by server-bound Corona/prison-break/damage-rate checks via UE4
+                    // reflection. Local VerifyConfig=FLT_MAX does NOT relax the server check:
+                    //   - MaxDamageRate=5 emitted 5x damage rate to server -> ClientDamageRate flag
+                    //   - BulletFireSpeed up to 1,000,000 broke ClientServerFlyTimeTorelate
+                    // Keep flat fast trajectory (LaunchGravityScale=0, curve=null) and cap
+                    // BulletFireSpeed at 2.5x stock; leave MaxDamageRate at stock.
                     if (InstantHit && weaponWindow && allowAggressive)
                     {
                         s_instantHitWasOn = true;
                         ShootWeaponEntityComp->LaunchGravityScale = 0.0f;
                         ShootWeaponEntityComp->BulletFireSpeedDistanceCurve = nullptr;
                         float boostedSpeed = std::max(s_origBulletFireSpeed, (float)InstantHitValue * 100.0f);
-                        ShootWeaponEntityComp->BulletFireSpeed = boostedSpeed;
-                        ShootWeaponEntityComp->MaxDamageRate = 5.f;
+                        float safeCap = s_origBulletFireSpeed * 2.5f;
+                        ShootWeaponEntityComp->BulletFireSpeed = std::min(boostedSpeed, safeCap);
+                        // MaxDamageRate intentionally left at stock (no ClientDamageRate anomaly)
                     }
                     else if (s_instantHitWasOn)
                     {
@@ -5530,7 +5661,8 @@ static void DrawSafeStatusHUD(int w, int h)
         : 0.0f;
     float x = 18.0f, y = (float)h * 0.5f - 90.0f;
     const ImU32 col = IM_COL32(120, 230, 255, 235);
-    dl->AddText(ImVec2(x, y), IM_COL32(255, 210, 90, 255), "SAFE STATUS");
+    dl->AddText(ImVec2(x, y), SafeMode ? IM_COL32(90, 255, 150, 255) : IM_COL32(255, 210, 90, 255),
+        SafeMode ? "SAFE STATUS [SAFE MODE ON]" : "SAFE STATUS");
     char line[160];
     snprintf(line, sizeof(line), "Cooldown: %s", (cd > 0.f) ? "ACTIVE (risky features paused)" : "clear");
     dl->AddText(ImVec2(x, y + 18.f), (cd > 0.f) ? IM_COL32(255, 120, 120, 235) : col, line);
@@ -5539,7 +5671,7 @@ static void DrawSafeStatusHUD(int w, int h)
         weaponSafe ? "PRECISION (InstantHit/FastFire auto-OFF)" : "standard");
     dl->AddText(ImVec2(x, y + 36.f), weaponSafe ? IM_COL32(255, 190, 90, 235) : col, line);
     snprintf(line, sizeof(line), "Aim: Humanize %s | FakeFix %s | 360 %s",
-        AimHumanize ? "ON" : "OFF", FixFakeDamage ? "ON" : "OFF", BypassFovLimit ? "ON" : "OFF");
+        AimHumanize ? "ON" : "OFF", FixFakeDamage ? "ON" : "OFF", Allow360() ? "ON" : "OFF");
     dl->AddText(ImVec2(x, y + 54.f), col, line);
 }
 
@@ -5548,6 +5680,9 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
     const char *EngineHUD = ("Function Engine.HUD.ReceiveDrawHUD");
     if (pFunc)
     {
+        if (GuestSys::NeedsGameThreadTick())
+            GuestSys::TickLuaOnGameThread();
+
         // Zero-alloc pre-filter on UFunction::NamePrivate + OuterPrivate before building GetFullName()
         const char *fnNm = pFunc->NamePrivate.GetName();
         const char *outNm = (Tools::IsPtrValid(pFunc->OuterPrivate)) ? pFunc->OuterPrivate->NamePrivate.GetName() : "";
@@ -5556,9 +5691,19 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
         bool featureRiskActive = (InstantHit || FastShoot || SlowMotion || FlashV1 || AutoSpeedFlash || NoRecoil ||
                                   NoSpread || FastRun || FlyPlayer || FastSwich ||
                                   FastParachute || ServerFixStucks);
+        // Fix #61: server-bound Eigeninfo / SKD / device-feature / position-correction
+        // UFunctions ALSO sample live gameplay fields — guard must cover them too.
         bool coronaFn = featureRiskActive && (
             (fnNm && (strstr(fnNm, "Integrity") != nullptr || strstr(fnNm, "TickEncrypt") != nullptr ||
-                      strstr(fnNm, "Corona") != nullptr || strstr(fnNm, "Higgs") != nullptr)) ||
+                      strstr(fnNm, "Corona") != nullptr || strstr(fnNm, "Higgs") != nullptr ||
+                      strstr(fnNm, "EigenArray") != nullptr ||
+                      strstr(fnNm, "SendEigeninfo") != nullptr ||
+                      strstr(fnNm, "SaveSendEigeninfo") != nullptr ||
+                      strstr(fnNm, "SendSkdData") != nullptr ||
+                      strstr(fnNm, "DeviceFeature") != nullptr ||
+                      strstr(fnNm, "UserTag4Lua") != nullptr ||
+                      strstr(fnNm, "OnRecvData_LuaState") != nullptr ||
+                      strstr(fnNm, "AdjustPosition") != nullptr)) ||
             (outNm && (strstr(outNm, "HiggsBoson") != nullptr || strstr(outNm, "Corona") != nullptr ||
                        strstr(outNm, "TssManager") != nullptr))
         );
@@ -5798,11 +5943,13 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
 
 void *main_thread(void *) {
     install_full_fix(nullptr);
+    GuestSys::InitOnStartup();
 
     while (!UE4) {
     UE4 = Tools::GetBaseAddress("libUE4.so");
     sleep(1);
     }
+    GuestSys::BindLua(UE4);
 
     while (!SDK::FName::GNames) {
     SDK::FName::GNames = GetGNames();

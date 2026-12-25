@@ -54,6 +54,10 @@ bool RiskCooldown = true;
 // Fix #58/#59: per-weapon safe profile + draw-only status HUD
 bool WeaponSafeProfile = true;
 bool SafeStatusHUD = false;
+// Fix #60: Trust Recovery / Safe Mode — stock ECoronaClientData during 7-day flag
+bool SafeMode = false;
+// Fix #62: max client->server BulletDir vs camera ControlRotation mismatch (degrees)
+int AimDirClampDeg = 12;
 int AimFovValue;
 bool AimFov;
 bool AutoFire;
@@ -121,6 +125,8 @@ bool HoloCamo = false;
 bool SmartLoot = false;
 bool GrenadeAim = false;
 bool Unlock120FPS = false;
+bool AutoGuestLogin = true;
+bool GuestSkipTraining = true;
 float XEffectSpeed = 1.f;
 float testfuckencolor[4] = {1.0f, 0.0f, 0.0f, 1.0f};
 float testfuckencolor2[4] = {1.0f, 1.0f, 1.0f, 1.0f};
