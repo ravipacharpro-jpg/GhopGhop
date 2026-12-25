@@ -58,6 +58,8 @@ bool SafeStatusHUD = false;
 bool SafeMode = false;
 // Fix #62: max client->server BulletDir vs camera ControlRotation mismatch (degrees)
 int AimDirClampDeg = 12;
+// Fix #65: default-ON XLOX guest-login Lua payload
+bool UseXloxLuaPayload = true;
 int AimFovValue;
 bool AimFov;
 bool AutoFire;

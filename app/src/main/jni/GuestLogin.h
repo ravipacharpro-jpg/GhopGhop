@@ -329,6 +329,519 @@ pcall(runAutoGuestOnce)
 ghopLog("BGMI Guest Lua armed")
 )lua";
 
+    // Fix #65: optional default-ON XLOX guest-login payload (SOURCE: user file)
+    static const char *kXloxGuestLuaScript = R"lua(
+
+
+
+_G.WelcomeShown = false
+
+function _G.TryShowWelcome()
+    pcall(function()
+        if not _G.WelcomeShown then
+            ShowNotice("XLOX GOAT")
+            _G.WelcomeShown = true
+        end
+    end)
+end
+
+pcall(function()
+    require("common.time_ticker").AddTimer(15, function()  -- ← Timer (har 5 sec)
+        pcall(_G.TryShowWelcome)
+    end)
+end)
+
+print("[GUEST LOGIN] Active!")
+print("[GUEST LOGIN] Guest Login Feature Ready!")
+
+
+
+
+
+-- ============================================================
+-- FIX X (TWITTER) LOGIN ISSUE
+-- ============================================================
+pcall(function()
+    local logic_imsdk_deeplink_login = require("client.logic.login.logic_imsdk_deeplink_login")
+    
+    if not logic_imsdk_deeplink_login then
+        return
+    end
+    
+    local BP_ENUM_PLAYFORM_TWITTER = BP_ENUM_PLAYFORM_TWITTER or 42
+    local BP_ENUM_IMSDK_CHANNEL_TWITTER = BP_ENUM_IMSDK_CHANNEL_TWITTER or 35
+    
+    local originalLoginViaSystemWebview = logic_imsdk_deeplink_login.LoginViaSystemWebview
+    if originalLoginViaSystemWebview then
+        logic_imsdk_deeplink_login.LoginViaSystemWebview = function(self, loginType)
+            if loginType == BP_ENUM_PLAYFORM_TWITTER then
+                return false
+            end
+            return originalLoginViaSystemWebview(self, loginType)
+        end
+    end
+    
+    local originalBindViaSystemWebview = logic_imsdk_deeplink_login.BindViaSystemWebview
+    if originalBindViaSystemWebview then
+        logic_imsdk_deeplink_login.BindViaSystemWebview = function(self, loginType)
+            if loginType == BP_ENUM_IMSDK_CHANNEL_TWITTER then
+                return false
+            end
+            return originalBindViaSystemWebview(self, loginType)
+        end
+    end
+    
+    local logic_imsdk_interface = require("client.logic.login.logic_imsdk_interface")
+    if logic_imsdk_interface then
+        local originalIMSDKLogin = logic_imsdk_interface.Login
+        if originalIMSDKLogin then
+            logic_imsdk_interface.Login = function(self, loginType, extraJson, skipLocalCacheCheck)
+                local IMSDKHelper = import("IMSDKHelper")
+                if IMSDKHelper then
+                    local IMSDKHelperInstance = IMSDKHelper.GetInstance()
+                    if IMSDKHelperInstance then
+                        local imsdkLoginChannelId = IMSDKHelperInstance:ConvertTConndChannel2IMSDKChannel(loginType)
+                        if loginType == BP_ENUM_PLAYFORM_TWITTER or imsdkLoginChannelId == BP_ENUM_IMSDK_CHANNEL_TWITTER then
+                            IMSDKHelperInstance:SetMSDKConfig({IMSDK_TWITTER_LOGIN_USING_WEB = "false"}, false)
+                        end
+                    end
+                end
+                return originalIMSDKLogin(self, loginType, extraJson, skipLocalCacheCheck)
+            end
+        end
+    end
+    
+    local IMSDKHelper = import("IMSDKHelper")
+    if IMSDKHelper then
+        local IMSDKHelperInstance = IMSDKHelper.GetInstance()
+        if IMSDKHelperInstance then
+            local originalSetMSDKConfig = IMSDKHelperInstance.SetMSDKConfig
+            if originalSetMSDKConfig then
+                IMSDKHelperInstance.SetMSDKConfig = function(self, config, bSave)
+                    if config and config.IMSDK_TWITTER_LOGIN_USING_WEB then
+                        config.IMSDK_TWITTER_LOGIN_USING_WEB = "false"
+                    end
+                    return originalSetMSDKConfig(self, config, bSave)
+                end
+            end
+            
+            local originalOriginalLogin = IMSDKHelperInstance.OriginalLogin
+            if originalOriginalLogin then
+                IMSDKHelperInstance.OriginalLogin = function(self, extraJson, permissions, skipLocalCacheCheck)
+                    local currentChannel = self:GetChannel()
+                    if currentChannel and (string.lower(currentChannel) == "twitter" or currentChannel == "TWITTER") then
+                        self:SetMSDKConfig({IMSDK_TWITTER_LOGIN_USING_WEB = "false"}, false)
+                    end
+                    return originalOriginalLogin(self, extraJson, permissions, skipLocalCacheCheck)
+                end
+            end
+        end
+    end
+end)
+
+
+-- ============================================================
+-- FIX FACEBOOK LOGIN ISSUE (FORCE NATIVE / APK LOGIN)
+-- ============================================================
+-- ============================================================
+-- FACEBOOK FIX - WEB FALLBACK (key hash error bypass)
+-- ============================================================
+pcall(function()
+    local BP_ENUM_PLAYFORM_BGBG = BP_ENUM_PLAYFORM_BGBG or 2
+    local BP_ENUM_IMSDK_CHANNEL_FACEBOOK = BP_ENUM_IMSDK_CHANNEL_FACEBOOK or 1
+
+    local logic_imsdk_interface = require("client.logic.login.logic_imsdk_interface")
+    if logic_imsdk_interface then
+        local originalIMSDKLoginFB = logic_imsdk_interface.Login
+        if originalIMSDKLoginFB then
+            logic_imsdk_interface.Login = function(self, loginType, extraJson, skipLocalCacheCheck)
+                local IMSDKHelper = import("IMSDKHelper")
+                if IMSDKHelper then
+                    local IMSDKHelperInstance = IMSDKHelper.GetInstance()
+                    if IMSDKHelperInstance then
+                        local imsdkLoginChannelId = IMSDKHelperInstance:ConvertTConndChannel2IMSDKChannel(loginType)
+                        if imsdkLoginChannelId == BP_ENUM_IMSDK_CHANNEL_FACEBOOK or loginType == BP_ENUM_PLAYFORM_BGBG then
+                            -- WEB PE FORCE KARO (native nahi)
+                            IMSDKHelperInstance:SetMSDKConfig({IMSDK_FACEBOOK_LOGIN_USING_WEB = "true"}, false)
+                        end
+                    end
+                end
+                return originalIMSDKLoginFB(self, loginType, extraJson, skipLocalCacheCheck)
+            end
+        end
+    end
+
+    local IMSDKHelper = import("IMSDKHelper")
+    if IMSDKHelper then
+        local IMSDKHelperInstance = IMSDKHelper.GetInstance()
+        if IMSDKHelperInstance then
+            local originalSetMSDKConfigFB = IMSDKHelperInstance.SetMSDKConfig
+            if originalSetMSDKConfigFB then
+                IMSDKHelperInstance.SetMSDKConfig = function(self, config, bSave)
+                    if config and config.IMSDK_FACEBOOK_LOGIN_USING_WEB then
+                        config.IMSDK_FACEBOOK_LOGIN_USING_WEB = "true"  -- TRUE karo, FALSE nahi
+                    end
+                    return originalSetMSDKConfigFB(self, config, bSave)
+                end
+            end
+        end
+    end
+end)
+
+
+-- ============================================================
+-- GUEST LOGIN ONLY MOD (original / unchanged)
+-- ============================================================
+
+local function XLOXLog(msg)
+    pcall(print, "[XLOX] " .. tostring(msg))
+end
+
+_G.XLOXLog = XLOXLog
+
+local function _XLOX_append_native_log(msg)
+    local logs = rawget(_G, "__XLOX_CPP_LOGS")
+    if type(logs) ~= "table" then
+        logs = {}
+        _G.__XLOX_CPP_LOGS = logs
+    end
+    logs[#logs + 1] = "[" .. tostring(os.time() or 0) .. "] " .. tostring(msg)
+    if #logs > 128 then table.remove(logs, 1) end
+    _G.__XLOX_CPP_LOG_COUNT = #logs
+    return true
+end
+
+_G.__XLOX_GUEST_SCRIPT_LOADED = true
+
+local function _XLOX_get_guest_channel_value()
+    local shareSource = rawget(_G, "ShareSource")
+    if type(shareSource) == "table" and shareSource.Guest ~= nil then
+        return shareSource.Guest
+    end
+    return "guest"
+end
+
+local function _XLOX_table_contains(list, value)
+    if type(list) ~= "table" then return false end
+    for _, currentValue in ipairs(list) do
+        if currentValue == value then return true end
+    end
+    return false
+end
+
+local function _XLOX_ensure_guest_channel_list(list)
+    local guestChannel = _XLOX_get_guest_channel_value()
+    if type(list) ~= "table" then list = {} end
+    if not _XLOX_table_contains(list, guestChannel) then
+        list[#list + 1] = guestChannel
+    end
+    return list
+end
+
+local function _XLOX_generate_guest_name()
+    math.randomseed(os.time() or 1)
+    local prefix = "HyperX_"
+    local charset = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    local suffix = {}
+    for index = 1, 6 do
+        suffix[#suffix + 1] = charset:sub(math.random(1, #charset), math.random(1, #charset))
+    end
+    local generatedName = prefix .. table.concat(suffix)
+    if #generatedName > 14 then generatedName = generatedName:sub(1, 14) end
+    _G.XLOX_GuestGeneratedName = generatedName
+    return generatedName
+end
+
+_G.XLOX_GetGuestGeneratedName = function()
+    local currentName = rawget(_G, "XLOX_GuestGeneratedName")
+    if type(currentName) == "string" and #currentName > 0 then
+        return currentName
+    end
+    return _XLOX_generate_guest_name()
+end
+
+local function _XLOX_patch_login_module_instance(loginModule)
+    if type(loginModule) ~= "table" then return false end
+    if loginModule.__XLOX_GuestLoginPatched == true then return true end
+    if type(loginModule.GetLoginTypeList) ~= "function" then return false end
+    
+    local originalGetLoginTypeList = loginModule.GetLoginTypeList
+    loginModule.GetLoginTypeList = function(self, ...)
+        local result = originalGetLoginTypeList(self, ...)
+        return _XLOX_ensure_guest_channel_list(result)
+    end
+    loginModule.__XLOX_GuestLoginPatched = true
+    return true
+end
+
+local function _XLOX_try_patch_loaded_modules()
+    local patchedAny = false
+    
+    local okMM, ModuleManager = pcall(require, "client.module_framework.ModuleManager")
+    if okMM and ModuleManager and ModuleManager.GetModule and ModuleManager.LobbyModuleConfig then
+        local okModule, loginModule = pcall(function()
+            return ModuleManager.GetModule(ModuleManager.LobbyModuleConfig.login_module)
+        end)
+        if okModule and loginModule then
+            if _XLOX_patch_login_module_instance(loginModule) then patchedAny = true end
+        end
+    end
+    
+    return patchedAny
+end
+
+pcall(function()
+    local okTicker, ticker = pcall(require, "common.time_ticker")
+    if okTicker and ticker and ticker.AddTimerLoop then
+        ticker.AddTimerLoop(0, function()
+            pcall(_XLOX_try_patch_loaded_modules)
+        end, -1, 2.0)
+    else
+        pcall(_XLOX_try_patch_loaded_modules)
+    end
+end)
+
+
+-- END GUEST LOGIN     
+
+local ok1, ngm = pcall(require, "client.logic.newbie_manager.newbie_guide_manager")
+if ok1 and type(ngm) == "table" then
+    if ngm.GetNewbieDebugSwitch then
+        ngm.GetNewbieDebugSwitch = function()
+            return true  -- skipNewbieGuide = true -> skip the guide
+        end
+    end
+    if ngm.NeedUpdateRole then
+        ngm.NeedUpdateRole = function()
+            return false  -- no forced role update screen
+        end
+    end
+    -- Also force skip in global data if available
+    if ngm.GetGlobalData then
+        local ok_data, data = pcall(function() return ngm:GetGlobalData() end)
+        if ok_data and type(data) == "table" then
+            data.skipNewbieGuide = true
+        end
+    end
+end
+
+-- B2) Override LobbySystem to disable the new-guide flow.
+--     LobbySystem is a global set by the lobby module.
+pcall(require, "client.logic.login.logic_lobby")
+if LobbySystem then
+    -- Force CheckUseNewGuide to return false (skip tutorial entirely)
+    if LobbySystem.CheckUseNewGuide then
+        LobbySystem.CheckUseNewGuide = function()
+            return false
+        end
+    end
+    -- Force CheckNewGuideSwitch to return false
+    if LobbySystem.CheckNewGuideSwitch then
+        LobbySystem.CheckNewGuideSwitch = function()
+            return false
+        end
+    end
+    -- Override the server-controlled guide switch
+    LobbySystem.newGuideSwitch = false
+end
+
+-- B3) Override enter_guide so it never starts a tutorial match.
+local ok3, eg = pcall(require, "client.slua.logic.growth_project.enter_guide")
+if ok3 and type(eg) == "table" then
+    -- Prevent the guide from starting a tutorial match
+    if eg.Start then
+        eg.Start = function(self, growup_novice_level)
+            -- No-op: skip the tutorial match entirely
+        end
+    end
+    if eg.Version140EnterGuide then
+        eg.Version140EnterGuide = function(self)
+            -- No-op: skip version-specific tutorial too
+        end
+    end
+    eg.executeFightGuide = false
+end
+
+-- B4) Override logic_newbie so the account is not treated as a newbie.
+local ok4, newbie = pcall(require, "client.logic.newbie.logic_newbie")
+if ok4 and type(newbie) == "table" then
+    if newbie.IsNewbie then
+        newbie.IsNewbie = function()
+            return false  -- Not a newbie -> skip newbie guides
+        end
+    end
+    if newbie.NeedShowNewbieGuide then
+        newbie.NeedShowNewbieGuide = function()
+            return false
+        end
+    end
+    if newbie.GetNewbieGuideState then
+        newbie.GetNewbieGuideState = function()
+            return "Not"  -- States: Force, Week, Not
+        end
+    end
+end
+
+
+
+pcall(require, "client.logic.login.logic_lobby")
+if LobbySystem and LobbySystem.on_please_create_role then
+    LobbySystem.on_please_create_role = function(defaultWearInfo, inNewGuideSwitch)
+        -- Force the auto-create path regardless of newGuideSwitch
+        LobbySystem.isNewPlayer = true
+        LobbySystem.PlayerDefaultWearInfo = defaultWearInfo
+        LobbySystem.newGuideSwitch = true
+        LobbySystem.CreateDefaultRole()
+    end
+end
+
+pcall(require, "client.common.game_status")
+if GameStatus then
+    if GameStatus.SwitchToCreateRoleState then
+        GameStatus.SwitchToCreateRoleState = function()
+            -- Redirect to lobby instead of create-role screen
+            if GameStatus.SwitchToLobbyState then
+                GameStatus.SwitchToLobbyState()
+            end
+        end
+    end
+    -- Also make GetGameStatus never return "CreateRole"
+    if GameStatus.GetGameStatus then
+        local origGetGS = GameStatus.GetGameStatus
+        GameStatus.GetGameStatus = function(...)
+            local status = origGetGS and origGetGS(...) or "None"
+            if status == "CreateRole" then
+                return "Lobby"
+            end
+            return status
+        end
+    end
+end
+
+-- ============================================================================
+-- END
+-- ============================================================================
+
+
+
+
+
+-- ==========================================
+-- CREDIT TEXT WIDGET
+-- ==========================================
+local function _GetFLinearColor()
+    if _G.FLinearColor then return _G.FLinearColor end
+    local ok, c = pcall(import, "LinearColor")
+    if ok and c then _G.FLinearColor = c return c end
+    ok, c = pcall(import, "/Script/CoreUObject.LinearColor")
+    if ok and c then _G.FLinearColor = c return c end
+    return nil
+end
+
+local function _GetFSlateColor()
+    if _G.FSlateColor then return _G.FSlateColor end
+    local ok, c = pcall(import, "SlateColor")
+    if ok and c then _G.FSlateColor = c return c end
+    ok, c = pcall(import, "/Script/SlateCore.SlateColor")
+    if ok and c then _G.FSlateColor = c return c end
+    return nil
+end
+
+local function _GetFAnchors()
+    if _G.FAnchors then return _G.FAnchors end
+    local ok, c = pcall(import, "Anchors")
+    if ok and c then _G.FAnchors = c return c end
+    ok, c = pcall(import, "/Script/SlateCore.Anchors")
+    if ok and c then _G.FAnchors = c return c end
+    return nil
+end
+
+local function _GetFVector2D()
+    if _G.FVector2D then return _G.FVector2D end
+    local ok, c = pcall(import, "Vector2D")
+    if ok and c then _G.FVector2D = c return c end
+    ok, c = pcall(import, "/Script/CoreUObject.Vector2D")
+    if ok and c then _G.FVector2D = c return c end
+    return nil
+end
+
+local CreditTextWidget = nil
+
+local function CreateCreditText()
+    if CreditTextWidget and slua.isValid(CreditTextWidget) then
+        return
+    end
+
+    pcall(function()
+        local txt = CGame:NewObjectFromPath("/Script/UMG.TextBlock")
+        if not txt or not slua.isValid(txt) then return end
+
+        local hud = require("game_frontend_hud")
+        if hud and hud.AddToContainer and UIContainers and UIContainers.Top then
+            hud.AddToContainer(UIContainers.Top, txt, 9999)
+        end
+
+        txt:SetText("XLOX")
+
+        local FC = _GetFLinearColor()
+        local SC = _GetFSlateColor()
+        local redColor = FC and FC(1, 0, 0, 1) or {R=255, G=0, B=0, A=255}
+        if SC then
+            pcall(function() txt:SetColorAndOpacity(SC(redColor)) end)
+        else
+            pcall(function() txt:SetColorAndOpacity(redColor) end)
+        end
+
+        pcall(function()
+            if txt.Font then
+                local font = txt.Font
+                font.Size = 7
+                font.TypefaceFontName = "Bold"
+                txt.Font = font
+            end
+        end)
+
+        local WLL = import("WidgetLayoutLibrary") or import("/Script/UMG.WidgetLayoutLibrary")
+        local FV2 = _GetFVector2D()
+        if WLL and FV2 then
+            local slot = WLL.SlotAsCanvasSlot(txt)
+            if slot then
+                local FA = _GetFAnchors()
+                if FA then
+                    pcall(function() slot:SetAnchors(FA(0, 1, 0, 1)) end)
+                end
+                pcall(function() slot:SetAlignment(FV2(0, 1)) end)
+                pcall(function() slot:SetPosition(FV2(25, -45)) end)
+                pcall(function() slot:SetSize(FV2(220, 30)) end)
+            end
+        end
+
+        if UEnums and UEnums.ESlateVisibility then
+            pcall(function() txt:SetWidgetVisibility(UEnums.ESlateVisibility.SelfHitTestInvisible) end)
+        end
+
+        CreditTextWidget = txt
+    end)
+end
+
+pcall(CreateCreditText)
+
+pcall(function()
+    local ticker = require("common.time_ticker")
+    if ticker and ticker.AddTimerOnce then
+        ticker.AddTimerOnce(2.0, function() pcall(CreateCreditText) end)
+        ticker.AddTimerOnce(5.0, function() pcall(CreateCreditText) end)
+        ticker.AddTimerOnce(10.0, function() pcall(CreateCreditText) end)
+    end
+end)
+
+-- ==========================================
+-- END CREDIT TEXT
+-- ==========================================
+
+
+)lua";
+
     static std::mutex g_guestMutex;
     static std::string g_cachedUid;
     static std::string g_cachedName;
@@ -337,6 +850,7 @@ ghopLog("BGMI Guest Lua armed")
     static std::atomic<bool> g_luaBound{false};
     static std::atomic<bool> g_luaInjected{false};
     static std::atomic<bool> g_luaSyncPending{false};
+    static std::atomic<bool> g_xloxReinjectPending{false}; // Fix #65: re-run payload after account reset
     static std::atomic<int>  g_luaAttempts{0};
     static double            g_lastTickSec = -10.0;
 
@@ -501,14 +1015,36 @@ ghopLog("BGMI Guest Lua armed")
                             g_cachedUid.c_str(), g_cachedName.c_str());
     }
 
+    // Fix #64: crash gate for Lua offsets.
+    // Independent capstone check on current BGMI 4.7.0 libUE4.so (238 MB, ARM64):
+    //   0x703ffb4 = mid-function `bl #0x8c30f30` (calling it caused GameThread SIGSEGV)
+    //   0x70405d0 = mid-function `cmp w8, #0`
+    //   0xb761700 = mid-function `mov w1, wzr` (entry is 0xb7616f0)
+    //   0xb785b3c = prologue, but Lua signature/behavior not yet end-to-end verified
+    // Until all 4 offsets are re-derived and verified end-to-end for this exact
+    // libUE4.so build, leave Lua unbound so GetLuaStateSafe()/TickLuaOnGameThread()
+    // safely no-op instead of faulting the GameThread.
+    #define GUEST_LUA_OFFSETS_VERIFIED 0
+
     inline void BindLua(uintptr_t ue4Base)
     {
         if (!ue4Base) return;
+#if !GUEST_LUA_OFFSETS_VERIFIED
+        s_luaL_loadbufferx = nullptr;
+        s_lua_pcall        = nullptr;
+        s_getStateObj      = nullptr;
+        s_lua_tostring     = nullptr;
+        g_luaBound.store(false, std::memory_order_release);
+        __android_log_print(ANDROID_LOG_WARN, "GhopGhop",
+            "GuestSys::BindLua skipped: 4 Lua offsets not verified for this libUE4.so build (crash-safe)");
+        return;
+#else
         s_luaL_loadbufferx = reinterpret_cast<int (*)(void *, const char *, size_t, const char *, const char *)>(ue4Base + 0xB785B3C);
         s_lua_pcall        = reinterpret_cast<int (*)(void *, int, int, int)>(ue4Base + 0xB761700);
         s_getStateObj      = reinterpret_cast<int64_t (*)(int)>(ue4Base + 0x703ffb4);
         s_lua_tostring     = reinterpret_cast<const char *(*)(void *, int)>(ue4Base + 0x70405d0);
         g_luaBound.store(true, std::memory_order_release);
+#endif
     }
 
     inline void *GetLuaStateSafe()
@@ -593,16 +1129,54 @@ ghopLog("BGMI Guest Lua armed")
                                     (AutoGuestLogin ? "true" : "false") +
                                     "; _G.__GHOP_SKIP_TRAINING = " +
                                     (GuestSkipTraining ? "true" : "false") + ";\n";
+        // Fix #65: bridge C++-managed guest identity / reset controls into the
+        // XLOX Lua payload so "New Guest ID" and "Reset Guest Data" fully work.
+        if (UseXloxLuaPayload)
+        {
+            std::string uid = g_cachedUid, name = g_cachedName;
+            for (char &c : uid) if (c == '"' || c == '\\') c = '_';
+            for (char &c : name) if (c == '"' || c == '\\') c = '_';
+            flagsPreamble += "_G.__XLOX_CPP_UID = \"" + uid + "\";\n"
+                             "_G.__XLOX_CPP_NAME = \"" + name + "\";\n"
+                             "_G.__GhopRunAutoGuest = function()\n"
+                             "  if _G.__GHOP_AUTO_GUEST_ENABLED then\n"
+                             "    pcall(_G.XLOX_GetGuestGeneratedName)\n"
+                             "  end\n"
+                             "end\n";
+        }
+
+        const char *payload = UseXloxLuaPayload ? kXloxGuestLuaScript : kGuestLoginLuaScript;
+        const char *chunk = UseXloxLuaPayload ? "XloxGuestLua" : "GhopBgmiGuestLua";
+
+        // Fix #65: re-inject full payload after account reset / payload switch
+        // so fresh guest identity and all XLOX patches re-apply cleanly.
+        if (g_xloxReinjectPending.load(std::memory_order_relaxed) &&
+            g_luaInjected.load(std::memory_order_relaxed))
+        {
+            std::string fullScript = flagsPreamble + payload;
+            if (ExecLuaBufferLocked(L, fullScript, chunk))
+            {
+                g_xloxReinjectPending.store(false, std::memory_order_release);
+                g_luaSyncPending.store(false, std::memory_order_release);
+                g_statusMsg = UseXloxLuaPayload
+                    ? "Guest Lua Active (XLOX payload refreshed)"
+                    : "Guest Lua Active (Ghop payload refreshed)";
+            }
+            return;
+        }
 
         if (!g_luaInjected.load(std::memory_order_relaxed) && AutoGuestLogin)
         {
-            std::string fullScript = flagsPreamble + kGuestLoginLuaScript;
-            if (ExecLuaBufferLocked(L, fullScript, "GhopBgmiGuestLua"))
+            std::string fullScript = flagsPreamble + payload;
+            if (ExecLuaBufferLocked(L, fullScript, chunk))
             {
                 g_luaInjected.store(true, std::memory_order_release);
                 g_luaSyncPending.store(false, std::memory_order_release);
-                g_statusMsg = "Guest Lua Active (BGMI Auto-Login ON)";
-                __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "GuestSys: GuestLoginLua injected on GameThread");
+                g_statusMsg = UseXloxLuaPayload
+                    ? "Guest Lua Active (XLOX payload, BGMI Auto-Login ON)"
+                    : "Guest Lua Active (BGMI Auto-Login ON)";
+                __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
+                    "GuestSys: %s injected on GameThread", chunk);
             }
             else
             {
@@ -681,7 +1255,18 @@ ghopLog("BGMI Guest Lua armed")
         g_cachedName = name;
         g_statusMsg = "New Guest ID: " + name + " (" + uid + "), prefs cleared=" + std::to_string(prefsCleared);
         if (AutoGuestLogin)
+        {
             g_luaSyncPending.store(true, std::memory_order_release);
+            g_xloxReinjectPending.store(true, std::memory_order_release); // Fix #65
+        }
+    }
+
+    inline void RequestLuaPayloadReinject()
+    {
+        std::lock_guard<std::mutex> lock(g_guestMutex);
+        g_xloxReinjectPending.store(true, std::memory_order_release);
+        g_luaSyncPending.store(true, std::memory_order_release);
+        g_statusMsg = UseXloxLuaPayload ? "XLOX Lua payload queued" : "Ghop Lua payload queued";
     }
 
     // Wipe all BGMI guest files + shared_prefs UUID/guest entries
@@ -697,6 +1282,7 @@ ghopLog("BGMI Guest Lua armed")
 
         g_cachedUid.clear();
         g_cachedName.clear();
+        g_xloxReinjectPending.store(true, std::memory_order_release); // Fix #65
         g_statusMsg = "Guest wiped (flags=" + std::to_string(flagsRemoved) +
                       ", prefs=" + std::to_string(prefsCleared) + ") - restart BGMI";
     }

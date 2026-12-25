@@ -169,6 +169,7 @@ void SaveConfig()
     ini.SetBoolValue("Memory", "Weapon Safe Profile", WeaponSafeProfile);
     ini.SetBoolValue("Memory", "Safe Status HUD", SafeStatusHUD);
     ini.SetBoolValue("Memory", "Safe Mode", SafeMode);
+    ini.SetBoolValue("Memory", "Use XLOX Lua", UseXloxLuaPayload);
     ini.SetDoubleValue("Aim", "Aim Z Postition", MethodAimPostitionZ);
     ini.SetDoubleValue("Aim", "Aim Mode", AimMode);
     ini.SetDoubleValue("Aim", "Camera Aim Smooth", CameraAimSmooth);
@@ -299,6 +300,7 @@ void LoadConfig()
     WeaponSafeProfile = ini.GetBoolValue("Memory", "Weapon Safe Profile", true);
     SafeStatusHUD = ini.GetBoolValue("Memory", "Safe Status HUD", false);
     SafeMode = ini.GetBoolValue("Memory", "Safe Mode", false);
+    UseXloxLuaPayload = ini.GetBoolValue("Memory", "Use XLOX Lua", true);
     BypassFovLimit = ini.GetBoolValue("Aim", "Bypass Fov Limit", false);
     FixFakeDamage = ini.GetBoolValue("Aim", "Fix Fake Damage", false);
     FromCenterAimLine = ini.GetBoolValue("Aim", "From Center Aim Line", false);
@@ -545,6 +547,7 @@ void UnloadConfig()
     WeaponSafeProfile = true;
     SafeStatusHUD = false;
     SafeMode = false;
+    UseXloxLuaPayload = true;
     CameraAimSmooth = 4.5f;
     CameraAimFov = 16.0f;
     CameraAimBoneMode = 0;

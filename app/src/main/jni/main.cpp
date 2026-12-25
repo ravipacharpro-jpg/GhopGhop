@@ -2741,6 +2741,8 @@ ImGui::EndChild();
                                 GuestSys::SyncToggleState();
                             if (GhopToggle(OBFUSCATE("Skip Training / First-Login Screen"), &GuestSkipTraining))
                                 GuestSys::SyncToggleState();
+                            if (GhopToggle(OBFUSCATE("Use XLOX Guest Lua (Default ON)"), &UseXloxLuaPayload))
+                                GuestSys::RequestLuaPayloadReinject();
 
                             ImGui::Spacing();
                             ImGui::TextColored(ImVec4(0.424f, 0.478f, 0.576f, 1.0f), OBFUSCATE("Live BGMI Guest Status"));
