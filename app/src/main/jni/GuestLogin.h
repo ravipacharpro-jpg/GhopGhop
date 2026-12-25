@@ -941,14 +941,24 @@ namespace GuestSys
             }
         }
 
-        if (!manual && g_loginAttempts.load(std::memory_order_relaxed) >= 2)
+        // Fix #75 (live-log verified): IMSDK already holds openId -> NEVER call
+        // Login(5) again. Re-calling on an existing session produces IMSDK
+        // "logout success" + "Not authorized, login fail 101113" (Problem B).
+        if (Tools::IsPtrValid(imsdk) && g_cache.fnImsdkGetOpenId &&
+            !GetImsdkOpenIdSafe(imsdk).empty())
+        {
+            g_guestLoggedIn.store(true, std::memory_order_release);
+            g_manualTrigger.store(false, std::memory_order_release);
+            g_statusMsg = "Guest already signed in (OpenId synced - no re-login)";
+            return;
+        }
+
+        // Only ONE Guest login attempt per boot/reset.
+        if (!manual && g_loginAttempts.load(std::memory_order_relaxed) >= 1)
             return;
 
-        // Avoid re-firing Login(5) while an IMSDK/TConnd handshake is already in flight
-        // (re-calling every 5s triggered IMSDK "logout success" churn in live logs).
         static double s_lastLoginCallSec = -100.0;
-        double minCooldown = (g_loginAttempts.load(std::memory_order_relaxed) >= 1) ? 20.0 : 5.0;
-        if (!manual && (now - s_lastLoginCallSec) < minCooldown)
+        if (!manual && (now - s_lastLoginCallSec) < 5.0)
             return;
         s_lastLoginCallSec = now;
 
@@ -1062,11 +1072,25 @@ namespace GuestSys
     inline void ForceNativeGuestLoginNow()
     {
         AutoGuestLogin = true;
+        std::lock_guard<std::mutex> lock(g_guestMutex);
+        // Fix #75: do NOT re-fire Login(5) over an existing IMSDK OpenId
+        // (caused "logout success" / login fail 101113). Only queue a fresh
+        // Guest login when IMSDK has no active session; otherwise tell the
+        // user to use "New Guest ID (Reset Login)" which clears local result first.
+        SDK::UIMSDKHelper *imsdk = GetImsdkSafe();
+        if (Tools::IsPtrValid(imsdk) && g_cache.fnImsdkGetOpenId &&
+            !GetImsdkOpenIdSafe(imsdk).empty())
+        {
+            g_guestLoggedIn.store(true, std::memory_order_release);
+            g_statusMsg = "Guest already logged in (use New Guest ID to switch)";
+            __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
+                "GuestSys: ForceNativeGuestLoginNow skipped - IMSDK OpenId still active");
+            return;
+        }
         g_enteredLobby.store(false, std::memory_order_release);
         g_guestLoggedIn.store(false, std::memory_order_release);
         g_loginAttempts.store(0, std::memory_order_relaxed);
         g_manualTrigger.store(true, std::memory_order_release);
-        std::lock_guard<std::mutex> lock(g_guestMutex);
         g_statusMsg = "Queued Native GuestLogin on GameThread...";
     }
 
