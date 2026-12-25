@@ -1557,7 +1557,7 @@ end)
         // started appearing only in builds that inject ZxR Guest Lua into the
         // Slua VM; set to 0 to run native-only login (which had full matches at
         // 18:29-18:54) and isolate whether Lua VM modification triggers reason:7.
-#define GUEST_ZXR_LUA_INJECTION 1
+#define GUEST_ZXR_LUA_INJECTION 0 // Fix #79: native-only Guest login A/B against server reason:7 / 101302
         double settledSec = now - g_hudFirstSeenSec;
 #if GUEST_ZXR_LUA_INJECTION
         // Inject ZxR Guest Lua hooks safely AFTER FrontendHUD is valid and UI settled >= 2.0s
