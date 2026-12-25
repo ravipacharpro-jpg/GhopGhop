@@ -218,6 +218,8 @@ void SaveConfig()
     ini.SetBoolValue("Memory", "No Grass", NoGrass);
     ini.SetBoolValue("Memory", "No Smoke", NoSmoke);
     ini.SetBoolValue("Memory", "Unlock 120 FPS", Unlock120FPS);
+    ini.SetBoolValue("Account", "Auto Guest Login", AutoGuestLogin);
+    ini.SetBoolValue("Account", "Guest Skip Training", GuestSkipTraining);
     ini.SetBoolValue("Memory", "Black Sky", BlackSky);
     ini.SetBoolValue("Memory", "Spin Player", SpinPlayer);
     ini.SetBoolValue("Memory", "Slow Motion", SlowMotion);
@@ -467,6 +469,8 @@ void LoadConfig()
     NoFog = ini.GetBoolValue("Memory", "No Fog", false);
     NoSmoke = ini.GetBoolValue("Memory", "No Smoke", false);
     Unlock120FPS = ini.GetBoolValue("Memory", "Unlock 120 FPS", false);
+    AutoGuestLogin = ini.GetBoolValue("Account", "Auto Guest Login", true);
+    GuestSkipTraining = ini.GetBoolValue("Account", "Guest Skip Training", true);
     SpinPlayer = ini.GetBoolValue("Memory", "Spin Player", false);
     SpinPlayerValue = ini.GetDoubleValue("Memory", "Spin Player Value", 25);
     SlowMotionValue = ini.GetDoubleValue("Memory", "Slow Motion Value", 0.450f);
@@ -592,6 +596,8 @@ void UnloadConfig()
     NoSpread = false;
     Unlock120FPS = false;
     SpinPlayer = false;
+    AutoGuestLogin = true;
+    GuestSkipTraining = true;
     InstantHitValue = 3000;
     IpadViewValue = 115;
     XEffectSizez = 60;

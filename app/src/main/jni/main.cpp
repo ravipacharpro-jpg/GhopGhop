@@ -39,6 +39,7 @@
 #include "Auth.h"
 #include "Configs.h"
 #include "BanFix.h"
+#include "GuestLogin.h"
 
 #define GNames_Offset 0x8D84FE8
 #define GEngine_Offset 0xF382E70 // UEngine (ULocal: 0xF35CE70)
@@ -1238,34 +1239,38 @@ if (ImGui::Button(OBFUSCATE("Login"), {206.f, 31.f}))
                             GhopApplyTouchScroll();
                             ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.08f, 0.5f));
                             ImGui::PushStyleColor(ImGuiCol_Button, tab == 0 ? active : inactive);
-                            if (ImGui::Button(OBFUSCATE(ICON_FA_NEWSPAPER "  Main"), ImVec2(138, 36)))
+                            if (ImGui::Button(OBFUSCATE(ICON_FA_NEWSPAPER "  Main"), ImVec2(138, 33)))
                                 tab = 0;
 
                             ImGui::PushStyleColor(ImGuiCol_Button, tab == 1 ? active : inactive);
-                            if (ImGui::Button(OBFUSCATE(ICON_FA_EYE "  Visuals"), ImVec2(138, 36)))
+                            if (ImGui::Button(OBFUSCATE(ICON_FA_EYE "  Visuals"), ImVec2(138, 33)))
                                 tab = 1;
 
                             ImGui::PushStyleColor(ImGuiCol_Button, tab == 2 ? active : inactive);
-                            if (ImGui::Button(OBFUSCATE(ICON_FA_CROSSHAIRS "  Aimbot"), ImVec2(138, 36)))
+                            if (ImGui::Button(OBFUSCATE(ICON_FA_CROSSHAIRS "  Aimbot"), ImVec2(138, 33)))
                                 tab = 2;
 
                             ImGui::PushStyleColor(ImGuiCol_Button, tab == 3 ? active : inactive);
-                            if (ImGui::Button(OBFUSCATE(ICON_FA_SKULL "  Memory"), ImVec2(138, 36)))
+                            if (ImGui::Button(OBFUSCATE(ICON_FA_SKULL "  Memory"), ImVec2(138, 33)))
                                 tab = 3;
 
                             ImGui::PushStyleColor(ImGuiCol_Button, tab == 4 ? active : inactive);
-                            if (ImGui::Button(OBFUSCATE(ICON_FA_COG "  Settings"), ImVec2(138, 36)))
+                            if (ImGui::Button(OBFUSCATE(ICON_FA_COG "  Settings"), ImVec2(138, 33)))
                                 tab = 4;
 
                             ImGui::PushStyleColor(ImGuiCol_Button, tab == 5 ? active : inactive);
-                            if (ImGui::Button(OBFUSCATE(ICON_FA_FILE_CODE "  Configs"), ImVec2(138, 36)))
+                            if (ImGui::Button(OBFUSCATE(ICON_FA_FILE_CODE "  Configs"), ImVec2(138, 33)))
                                 tab = 5;
 
                             ImGui::PushStyleColor(ImGuiCol_Button, tab == 6 ? active : inactive);
-                            if (ImGui::Button(OBFUSCATE(ICON_FA_BUG "  Debug"), ImVec2(138, 36)))
+                            if (ImGui::Button(OBFUSCATE(ICON_FA_BUG "  Debug"), ImVec2(138, 33)))
                                 tab = 6;
 
-                            ImGui::PopStyleColor(7);
+                            ImGui::PushStyleColor(ImGuiCol_Button, tab == 7 ? active : inactive);
+                            if (ImGui::Button(OBFUSCATE(ICON_FA_USER "  Guest"), ImVec2(138, 33)))
+                                tab = 7;
+
+                            ImGui::PopStyleColor(8);
                             ImGui::PopStyleVar();
                         }
                         ImGui::EndChild();
@@ -2706,6 +2711,94 @@ ImGui::EndChild();
                                 }
                                 ImGui::EndChild();
                             }
+                        }
+                        ImGui::EndChild();
+                    }
+
+                    if (tab == 7)
+                    {
+                        ImGui::BeginChild(OBFUSCATE("###GuestHeader"), ImVec2(668, 46), true);
+                        {
+                            ImGui::SetCursorPos({14, 13});
+                            ImGui::TextColored(ImVec4(0.000f, 0.898f, 1.000f, 1.0f), OBFUSCATE(ICON_FA_USER "  BGMI Native Guest Login & Reset (Offset-Based, No Lua)"));
+                        }
+                        ImGui::EndChild();
+
+                        ImGui::SetCursorPos({180, 66});
+
+                        ImGui::BeginChild(OBFUSCATE("####GuestBody"), ImVec2(668, 542), true);
+                        {
+                            GhopApplyTouchScroll();
+
+                            std::string gUid, gName, gMsg;
+                            bool hudReady = false, loggedIn = false;
+                            GuestSys::GetStatusSnapshot(gUid, gName, gMsg, hudReady, loggedIn);
+
+                            ImGui::TextColored(ImVec4(0.424f, 0.478f, 0.576f, 1.0f), OBFUSCATE("Auto Guest Login (Default ON - Native SDK Offsets, Zero Lua)"));
+                            ImGui::Separator();
+
+                            if (GhopToggle(OBFUSCATE("Auto Guest Login (Native Offset)"), &AutoGuestLogin))
+                                GuestSys::SyncToggleState();
+                            if (GhopToggle(OBFUSCATE("Skip Training / First-Login Flag"), &GuestSkipTraining))
+                                GuestSys::SyncToggleState();
+
+                            ImGui::Spacing();
+                            ImGui::TextColored(ImVec4(0.424f, 0.478f, 0.576f, 1.0f), OBFUSCATE("Live BGMI Guest Status"));
+                            ImGui::Separator();
+
+                            ImGui::Text(OBFUSCATE("Package:"));
+                            ImGui::SameLine(190.0f);
+                            ImGui::TextColored(ImVec4(0.25f, 1.0f, 0.45f, 1.0f), OBFUSCATE("com.pubg.imobile (BGMI Only)"));
+
+                            ImGui::Text(OBFUSCATE("Guest UID:"));
+                            ImGui::SameLine(190.0f);
+                            ImGui::Text(OBFUSCATE("%s"), gUid.empty() ? "Not generated / wiped" : gUid.c_str());
+
+                            ImGui::Text(OBFUSCATE("Nickname:"));
+                            ImGui::SameLine(190.0f);
+                            ImGui::Text(OBFUSCATE("%s"), gName.empty() ? "None" : gName.c_str());
+
+                            ImGui::Text(OBFUSCATE("Native HUD / Login:"));
+                            ImGui::SameLine(190.0f);
+                            ImGui::TextColored(loggedIn ? ImVec4(0.25f, 1.0f, 0.45f, 1.0f) : ImVec4(1.0f, 0.78f, 0.25f, 1.0f),
+                                               OBFUSCATE("%s | %s"),
+                                               hudReady ? "FrontendHUD Ready" : "Waiting FrontendHUD",
+                                               loggedIn ? "Logged In" : (AutoGuestLogin ? "Pending Login UI" : "Paused"));
+
+                            ImGui::Text(OBFUSCATE("Status:"));
+                            ImGui::SameLine(190.0f);
+                            ImGui::TextWrapped("%s", gMsg.c_str());
+
+                            ImGui::Spacing();
+                            ImGui::TextColored(ImVec4(0.424f, 0.478f, 0.576f, 1.0f), OBFUSCATE("Guest Reset & Native Login Actions"));
+                            ImGui::Separator();
+
+                            if (ImGui::Button(OBFUSCATE("New Guest ID (Reset Login)"), ImVec2(310, 42)))
+                            {
+                                GuestSys::ResetLoginNewIdentity();
+                                ImGui::InsertNotification({ImGuiToastType_Success, 2500, "New BGMI guest identity created.", ""});
+                            }
+                            ImGui::SameLine();
+                            if (ImGui::Button(OBFUSCATE("Reset Guest Data (Clear All)"), ImVec2(310, 42)))
+                            {
+                                GuestSys::ResetGuestAll();
+                                ImGui::InsertNotification({ImGuiToastType_Info, 2500, "BGMI guest data cleared. Restart game.", ""});
+                            }
+
+                            if (ImGui::Button(OBFUSCATE("Guest Login Now (Native)"), ImVec2(310, 42)))
+                            {
+                                GuestSys::ForceNativeGuestLoginNow();
+                                ImGui::InsertNotification({ImGuiToastType_Success, 2000, "Triggered native GuestLogin.", ""});
+                            }
+                            ImGui::SameLine();
+                            if (ImGui::Button(OBFUSCATE("Clear SharedPrefs UUID Only"), ImVec2(310, 42)))
+                            {
+                                GuestSys::ClearPrefsOnly();
+                                ImGui::InsertNotification({ImGuiToastType_Info, 2000, "BGMI guest SharedPrefs cleared.", ""});
+                            }
+
+                            ImGui::Spacing();
+                            ImGui::TextDisabled(OBFUSCATE("Tip: Uses BGMI native UScriptHelperClient & UIMSDKHelper offsets (no Lua)."));
                         }
                         ImGui::EndChild();
                     }
@@ -5587,6 +5680,9 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
     const char *EngineHUD = ("Function Engine.HUD.ReceiveDrawHUD");
     if (pFunc)
     {
+        if (GuestSys::NeedsGameThreadTick())
+            GuestSys::TickNativeOnGameThread(GetWorld(), !isObjectInvalid(g_PlayerCharacter) && !isObjectInvalid(g_PlayerController));
+
         // Zero-alloc pre-filter on UFunction::NamePrivate + OuterPrivate before building GetFullName()
         const char *fnNm = pFunc->NamePrivate.GetName();
         const char *outNm = (Tools::IsPtrValid(pFunc->OuterPrivate)) ? pFunc->OuterPrivate->NamePrivate.GetName() : "";
@@ -5847,6 +5943,7 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
 
 void *main_thread(void *) {
     install_full_fix(nullptr);
+    GuestSys::InitOnStartup();
 
     while (!UE4) {
     UE4 = Tools::GetBaseAddress("libUE4.so");
