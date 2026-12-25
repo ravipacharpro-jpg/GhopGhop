@@ -79,7 +79,9 @@ namespace GuestSys
     {
         struct RawFStr { const char16_t *Data; int32_t Count; int32_t Max; };
         static_assert(sizeof(SDK::FString) == sizeof(RawFStr), "FString size mismatch");
-        RawFStr raw{ lit, static_cast<int32_t>(N), static_cast<int32_t>(N) };
+        // Fix #85: UE4 FString Count excludes the terminating NUL (N-1), Max includes it (N).
+        // Passing Count=N sent "Guest\0" (len 6) to IMSDK SetChannel/SetLoginType/ConvertStrToIMSDKChannel.
+        RawFStr raw{ lit, static_cast<int32_t>(N - 1), static_cast<int32_t>(N) };
         SDK::FString out;
         std::memcpy(&out, &raw, sizeof(RawFStr));
         return out;

@@ -563,7 +563,7 @@ long hsub_ptrace(int request, int pid, void *addr, void *data) {
 // Set BANFIX_ENABLE_ALL 0 for a 100% vanilla native build (ZERO patches/hooks):
 //   - if 101307 still appears -> our binary patches are NOT the cause (device/server)
 //   - if it connects -> flip individual group switches 1 at a time to bisect.
-#define BANFIX_ENABLE_ALL          0 // Fix #84: VANILLA A/B — all native patches/hooks OFF
+#define BANFIX_ENABLE_ALL          1 // Fix #86: restore all verified shields after vanilla A/B (patches ruled out)
 #define BANFIX_ENABLE_UE4          1
 #define BANFIX_ENABLE_ANOGS_KILL   1
 #define BANFIX_ENABLE_ANOGS_SHIELDS 1
