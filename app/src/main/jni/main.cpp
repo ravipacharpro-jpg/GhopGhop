@@ -988,10 +988,39 @@ static void GhopApplyImGuiStyleAndFonts()
 
 static void DrawSafeStatusHUD(int w, int h);
 
+// Bounding boxes (in view pixel space) of active ImGui interactive UI so touches on the
+// menu or Dynamic Island toggle are consumed and never click through to game buttons behind.
+static std::atomic<bool> g_UiBlockIslandActive{false};
+static std::atomic<bool> g_UiBlockMenuActive{false};
+static float g_UiBlockIslandRect[4] = {0.f, 0.f, 0.f, 0.f};
+static float g_UiBlockMenuRect[4] = {0.f, 0.f, 0.f, 0.f};
+static std::mutex g_UiBlockMutex;
+
+static bool GhopPointInUiBlock(float tx, float ty)
+{
+    bool hasIsland = g_UiBlockIslandActive.load(std::memory_order_acquire);
+    bool hasMenu = g_UiBlockMenuActive.load(std::memory_order_acquire);
+    if (!hasIsland && !hasMenu)
+        return false;
+    std::lock_guard<std::mutex> lock(g_UiBlockMutex);
+    if (hasIsland &&
+        tx >= g_UiBlockIslandRect[0] && tx <= g_UiBlockIslandRect[2] &&
+        ty >= g_UiBlockIslandRect[1] && ty <= g_UiBlockIslandRect[3])
+        return true;
+    if (hasMenu &&
+        tx >= g_UiBlockMenuRect[0] && tx <= g_UiBlockMenuRect[2] &&
+        ty >= g_UiBlockMenuRect[1] && ty <= g_UiBlockMenuRect[3])
+        return true;
+    return false;
+}
+
 static void GhopRenderMenuAndHUD(int viewW, int viewH, const GhopIslandSnapshot &islandSnap,
                                  const GhopGameInfoSnapshot &giSnap, bool streamMode,
                                  float invScaleX, float invScaleY)
 {
+    g_UiBlockIslandActive.store(false, std::memory_order_release);
+    g_UiBlockMenuActive.store(false, std::memory_order_release);
+
     RenderGameInformationUI(giSnap, streamMode || !HideESP);
     if (streamMode || !HideESP)
         DrawSafeStatusHUD(viewW, viewH);
@@ -1014,7 +1043,17 @@ static void GhopRenderMenuAndHUD(int viewW, int viewH, const GhopIslandSnapshot 
         ImGui::SetNextWindowPos(ImVec2(Io.DisplaySize.x * 0.5f, Io.DisplaySize.y * 0.5f), ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
 
         if (ImGui::Begin(OBFUSCATE("Active hack"), &gayonan, activekey))
-        {        
+        {
+            {
+                ImVec2 wp = ImGui::GetWindowPos();
+                ImVec2 ws = ImGui::GetWindowSize();
+                std::lock_guard<std::mutex> lock(g_UiBlockMutex);
+                g_UiBlockMenuRect[0] = wp.x;
+                g_UiBlockMenuRect[1] = wp.y;
+                g_UiBlockMenuRect[2] = wp.x + ws.x;
+                g_UiBlockMenuRect[3] = wp.y + ws.y;
+                g_UiBlockMenuActive.store(true, std::memory_order_release);
+            }
             ImGui::Spacing();
             ImGui::Text(OBFUSCATE("Key:")); 
             ImGui::SameLine();
@@ -1142,7 +1181,17 @@ if (ImGui::Button(OBFUSCATE("Login"), {206.f, 31.f}))
 
             float hitW = islandGeo.width + 18.0f;
             float hitH = islandGeo.height + 16.0f;
-            ImGui::SetNextWindowPos(ImVec2(islandGeo.center.x - hitW * 0.5f, islandGeo.center.y - hitH * 0.5f), ImGuiCond_Always);
+            float islX = islandGeo.center.x - hitW * 0.5f;
+            float islY = islandGeo.center.y - hitH * 0.5f;
+            {
+                std::lock_guard<std::mutex> lock(g_UiBlockMutex);
+                g_UiBlockIslandRect[0] = islX;
+                g_UiBlockIslandRect[1] = islY;
+                g_UiBlockIslandRect[2] = islX + hitW;
+                g_UiBlockIslandRect[3] = islY + hitH;
+                g_UiBlockIslandActive.store(true, std::memory_order_release);
+            }
+            ImGui::SetNextWindowPos(ImVec2(islX, islY), ImGuiCond_Always);
             ImGui::SetNextWindowSize(ImVec2(hitW, hitH), ImGuiCond_Always);
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
             ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
@@ -1214,6 +1263,15 @@ if (ImGui::Button(OBFUSCATE("Login"), {206.f, 31.f}))
 
             ImGui::SetNextWindowSize(ImVec2(curMenuW, curMenuH), ImGuiCond_Always);
             ImGui::SetNextWindowPos(ImVec2(curMenuX, curMenuY), ImGuiCond_Always);
+            if (ShowMenu)
+            {
+                std::lock_guard<std::mutex> lock(g_UiBlockMutex);
+                g_UiBlockMenuRect[0] = curMenuX;
+                g_UiBlockMenuRect[1] = curMenuY;
+                g_UiBlockMenuRect[2] = curMenuX + curMenuW;
+                g_UiBlockMenuRect[3] = curMenuY + curMenuH;
+                g_UiBlockMenuActive.store(true, std::memory_order_release);
+            }
 
             if (ImGui::Begin(OBFUSCATE("#####GhopGhopBegin"), &opened, MenuFlags))
             {
@@ -3046,78 +3104,116 @@ EGLBoolean _eglSwapBuffers(EGLDisplay dpy, EGLSurface surface)
 int (*orig_AInputQueue_getEvent)(AInputQueue *queue, AInputEvent **outEvent);
 int hooked_AInputQueue_getEvent(AInputQueue *queue, AInputEvent **outEvent)
 {
-    int result = orig_AInputQueue_getEvent(queue, outEvent);
-    if (result >= 0 && *outEvent != nullptr)
+    static bool s_menuCapturedTouch = false;
+    while (true)
     {
-        if (GhopOverlay::g_SurfaceOverlayActive.load(std::memory_order_relaxed))
+        int result = orig_AInputQueue_getEvent(queue, outEvent);
+        if (result < 0 || *outEvent == nullptr)
+            return result;
+
+        AInputEvent *ev = *outEvent;
+        bool consume = false;
+
+        bool surfActive = GhopOverlay::g_SurfaceOverlayActive.load(std::memory_order_relaxed);
+        bool inlineActive = (!surfActive && initImGui && GhopOverlay::g_UseInlineFallback.load(std::memory_order_relaxed));
+
+        if (surfActive || inlineActive)
         {
-            AInputEvent *ev = *outEvent;
             int32_t evType = AInputEvent_getType(ev);
             if (evType == AINPUT_EVENT_TYPE_MOTION)
             {
                 int32_t action = AMotionEvent_getAction(ev);
+                int32_t masked = action & AMOTION_EVENT_ACTION_MASK;
                 int32_t ptrIdx = (action & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT;
                 int32_t toolType = AMotionEvent_getToolType(ev, ptrIdx);
                 if (toolType == AMOTION_EVENT_TOOL_TYPE_FINGER || toolType == AMOTION_EVENT_TOOL_TYPE_UNKNOWN)
                 {
                     float rawX = AMotionEvent_getRawX(ev, ptrIdx);
                     float rawY = AMotionEvent_getRawY(ev, ptrIdx);
-                    int ovW = GhopOverlay::g_OverlayW.load(std::memory_order_relaxed);
-                    int ovH = GhopOverlay::g_OverlayH.load(std::memory_order_relaxed);
-                    float tx = (screenWidth > 0 && ovW > 0) ? (rawX * (float)ovW / (float)screenWidth) : rawX;
-                    float ty = (screenHeight > 0 && ovH > 0) ? (rawY * (float)ovH / (float)screenHeight) : rawY;
-                    ImGui_SetTouchEvent(action, tx, ty);
+                    int targetW = surfActive ? GhopOverlay::g_OverlayW.load(std::memory_order_relaxed) : glWidth;
+                    int targetH = surfActive ? GhopOverlay::g_OverlayH.load(std::memory_order_relaxed) : glHeight;
+                    float tx = (screenWidth > 0 && targetW > 0) ? (rawX * (float)targetW / (float)screenWidth) : rawX;
+                    float ty = (screenHeight > 0 && targetH > 0) ? (rawY * (float)targetH / (float)screenHeight) : rawY;
+
+                    bool inUi = GhopPointInUiBlock(tx, ty);
+                    if (masked == AMOTION_EVENT_ACTION_DOWN || masked == AMOTION_EVENT_ACTION_POINTER_DOWN)
+                    {
+                        if (inUi)
+                            s_menuCapturedTouch = true;
+                    }
+                    if (s_menuCapturedTouch)
+                        consume = true;
+                    else if (inUi && (masked == AMOTION_EVENT_ACTION_HOVER_MOVE || masked == AMOTION_EVENT_ACTION_SCROLL))
+                        consume = true;
+
+                    if (masked == AMOTION_EVENT_ACTION_UP || masked == AMOTION_EVENT_ACTION_CANCEL)
+                        s_menuCapturedTouch = false;
+
+                    if (surfActive)
+                        ImGui_SetTouchEvent(action, tx, ty);
+                    else
+                        ImGui_ImplAndroid_HandleInputEvent(ev, {(float)screenWidth / (float)glWidth, (float)screenHeight / (float)glHeight});
                 }
             }
             else if (evType == AINPUT_EVENT_TYPE_KEY)
             {
-                int32_t keyCode = AKeyEvent_getKeyCode(ev);
-                int32_t keyAction = AKeyEvent_getAction(ev);
-                int32_t meta = AKeyEvent_getMetaState(ev);
-                if (keyAction == AKEY_EVENT_ACTION_DOWN || keyAction == AKEY_EVENT_ACTION_UP)
+                if (surfActive)
                 {
-                    unsigned int c = 0;
-                    if (keyAction == AKEY_EVENT_ACTION_DOWN)
+                    int32_t keyCode = AKeyEvent_getKeyCode(ev);
+                    int32_t keyAction = AKeyEvent_getAction(ev);
+                    int32_t meta = AKeyEvent_getMetaState(ev);
+                    if (keyAction == AKEY_EVENT_ACTION_DOWN || keyAction == AKEY_EVENT_ACTION_UP)
                     {
-                        bool shift = ((meta & AMETA_SHIFT_ON) != 0);
-                        if (keyCode >= AKEYCODE_A && keyCode <= AKEYCODE_Z)
-                            c = shift ? ('A' + (keyCode - AKEYCODE_A)) : ('a' + (keyCode - AKEYCODE_A));
-                        else if (keyCode >= AKEYCODE_0 && keyCode <= AKEYCODE_9)
-                            c = '0' + (keyCode - AKEYCODE_0);
-                        else
+                        unsigned int c = 0;
+                        if (keyAction == AKEY_EVENT_ACTION_DOWN)
                         {
-                            switch (keyCode)
+                            bool shift = ((meta & AMETA_SHIFT_ON) != 0);
+                            if (keyCode >= AKEYCODE_A && keyCode <= AKEYCODE_Z)
+                                c = shift ? ('A' + (keyCode - AKEYCODE_A)) : ('a' + (keyCode - AKEYCODE_A));
+                            else if (keyCode >= AKEYCODE_0 && keyCode <= AKEYCODE_9)
+                                c = '0' + (keyCode - AKEYCODE_0);
+                            else
                             {
-                                case AKEYCODE_SPACE: c = ' '; break;
-                                case AKEYCODE_PERIOD: c = '.'; break;
-                                case AKEYCODE_COMMA: c = ','; break;
-                                case AKEYCODE_MINUS: c = shift ? '_' : '-'; break;
-                                case AKEYCODE_EQUALS: c = shift ? '+' : '='; break;
-                                case AKEYCODE_PLUS: c = '+'; break;
-                                case AKEYCODE_AT: c = '@'; break;
-                                case AKEYCODE_POUND: c = '#'; break;
-                                case AKEYCODE_STAR: c = '*'; break;
-                                case AKEYCODE_SLASH: c = '/'; break;
-                                case AKEYCODE_BACKSLASH: c = '\\'; break;
-                                case AKEYCODE_SEMICOLON: c = shift ? ':' : ';'; break;
-                                case AKEYCODE_APOSTROPHE: c = '\''; break;
-                                case AKEYCODE_GRAVE: c = '`'; break;
-                                case AKEYCODE_LEFT_BRACKET: c = shift ? '{' : '['; break;
-                                case AKEYCODE_RIGHT_BRACKET: c = shift ? '}' : ']'; break;
-                                default: break;
+                                switch (keyCode)
+                                {
+                                    case AKEYCODE_SPACE: c = ' '; break;
+                                    case AKEYCODE_PERIOD: c = '.'; break;
+                                    case AKEYCODE_COMMA: c = ','; break;
+                                    case AKEYCODE_MINUS: c = shift ? '_' : '-'; break;
+                                    case AKEYCODE_EQUALS: c = shift ? '+' : '='; break;
+                                    case AKEYCODE_PLUS: c = '+'; break;
+                                    case AKEYCODE_AT: c = '@'; break;
+                                    case AKEYCODE_POUND: c = '#'; break;
+                                    case AKEYCODE_STAR: c = '*'; break;
+                                    case AKEYCODE_SLASH: c = '/'; break;
+                                    case AKEYCODE_BACKSLASH: c = '\\'; break;
+                                    case AKEYCODE_SEMICOLON: c = shift ? ':' : ';'; break;
+                                    case AKEYCODE_APOSTROPHE: c = '\''; break;
+                                    case AKEYCODE_GRAVE: c = '`'; break;
+                                    case AKEYCODE_LEFT_BRACKET: c = shift ? '{' : '['; break;
+                                    case AKEYCODE_RIGHT_BRACKET: c = shift ? '}' : ']'; break;
+                                    default: break;
+                                }
                             }
                         }
+                        ImGui_QueueKeyEvent(keyCode, keyAction, c);
                     }
-                    ImGui_QueueKeyEvent(keyCode, keyAction, c);
+                }
+                else
+                {
+                    ImGui_ImplAndroid_HandleInputEvent(ev, {(float)screenWidth / (float)glWidth, (float)screenHeight / (float)glHeight});
                 }
             }
         }
-        else if (initImGui && GhopOverlay::g_UseInlineFallback.load(std::memory_order_relaxed))
+
+        if (consume)
         {
-            ImGui_ImplAndroid_HandleInputEvent(*outEvent, {(float)screenWidth / (float)glWidth, (float)screenHeight / (float)glHeight});
+            AInputQueue_finishEvent(queue, ev, 1);
+            *outEvent = nullptr;
+            continue;
         }
+        return result;
     }
-    return result;
 }
 
 

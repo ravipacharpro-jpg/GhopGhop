@@ -915,15 +915,10 @@ namespace GuestSys
                              hud->IsUsingCDNUpdate;
         bool updDone = g_updateFinished.load(std::memory_order_relaxed);
 
-        // Wait until Dolphin/version check finishes & Login UI has mounted before firing
-        // Direct Guest Login, otherwise IMSDK completes before Lua's Login state listens!
+        // Wait until Dolphin/version check finishes & Login UI mounts (bounded to 8s
+        // so stale bIsWaitingUpdateStateData/IsUsingDolphinUpdate flags never freeze).
         if (!manual)
         {
-            if (stillUpdating)
-            {
-                g_statusMsg = "Waiting for BGMI version check...";
-                return;
-            }
             if (updDone)
             {
                 if ((now - g_updateFinishedSec) < 1.5)
@@ -932,10 +927,16 @@ namespace GuestSys
                     return;
                 }
             }
-            else if (settledSec < 9.0)
+            else if (stillUpdating && settledSec < 8.0)
             {
-                g_statusMsg = "Settling Update & Login UI (" +
-                              std::to_string(static_cast<int>(9.0 - settledSec) + 1) + "s)";
+                g_statusMsg = "Waiting for BGMI version check (" +
+                              std::to_string(static_cast<int>(8.0 - settledSec) + 1) + "s)";
+                return;
+            }
+            else if (settledSec < 6.5)
+            {
+                g_statusMsg = "Settling Login UI (" +
+                              std::to_string(static_cast<int>(6.5 - settledSec) + 1) + "s)";
                 return;
             }
         }
@@ -952,8 +953,9 @@ namespace GuestSys
         int attempt = g_loginAttempts.fetch_add(1, std::memory_order_relaxed) + 1;
         bool triggered = false;
 
-        // Keep Guest channel locked & native auto-login enabled so Login -> Lobby proceeds
-        hud->bAutoLoginEnable = true;
+        // Keep native web/Google auto-login UI disabled (Fix #73); Direct Guest
+        // Login (channel 5) drives the Login -> Lobby transition without popups.
+        hud->bAutoLoginEnable = false;
 
         int imsdkChan = 5;
         if (Tools::IsPtrValid(imsdk))
@@ -976,12 +978,6 @@ namespace GuestSys
                 cp.strChannel = MakeStaticFString(u"Guest");
                 if (CallUFuncSafe(imsdk, g_cache.fnImsdkStrToChan, &cp) && cp.ReturnValue >= 0)
                     imsdkChan = cp.ReturnValue;
-            }
-            if (g_cache.fnImsdkSaveLastCh)
-            {
-                SDK::UIMSDKHelper_SaveLastIMSDKChannelID_Params sp{};
-                sp.channelId = imsdkChan;
-                CallUFuncSafe(imsdk, g_cache.fnImsdkSaveLastCh, &sp);
             }
         }
 
