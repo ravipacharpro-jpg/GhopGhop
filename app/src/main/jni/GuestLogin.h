@@ -558,6 +558,18 @@ namespace GuestSys
 
     inline void PerformInMemoryLogoutLocked(SDK::UGameFrontendHUD *hud, SDK::UIMSDKHelper *imsdk)
     {
+        // Fix #69: 5s debounce so double-tapping "New Guest ID" / "Reset Guest Data"
+        // cannot run ClearLoginResult twice within a second and kick the session.
+        static double s_lastClearSec = -100.0;
+        double nowClear = GhopOverlay::GetMonotonicSeconds();
+        if (nowClear - s_lastClearSec < 5.0)
+        {
+            __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
+                "GuestSys: ClearLoginResult debounced (%.1fs since last)", nowClear - s_lastClearSec);
+            return;
+        }
+        s_lastClearSec = nowClear;
+
         if (Tools::IsPtrValid(hud))
             hud->bAutoLoginEnable = false;
 
@@ -581,7 +593,7 @@ namespace GuestSys
 
         if (AutoGuestLogin &&
             !g_guestLoggedIn.load(std::memory_order_relaxed) &&
-            g_loginAttempts.load(std::memory_order_relaxed) < 4)
+            g_loginAttempts.load(std::memory_order_relaxed) < 6)
             return true;
 
         if (GuestSkipTraining &&
@@ -752,8 +764,16 @@ namespace GuestSys
                 WriteFileStr(std::string(kBgmiDataPath) + "NickName.txt", g_cachedName);
                 WriteFileStr(std::string(kBgmiObbPath) + "CounterData.txt", g_cachedUid);
                 WriteFileStr(std::string(kBgmiObbPath) + "NickName.txt", g_cachedName);
+                // Fix #70: real IMSDK OpenId == guest login succeeded. Mark logged-in
+                // immediately (previously only set on entering a match, so lobby ticks
+                // re-fired Direct Guest Login 4x -> IMSDK session churn / Need login).
+                g_guestLoggedIn.store(true, std::memory_order_release);
+                g_manualTrigger.store(false, std::memory_order_release);
+                g_pendingAutoLoginAfterReset.store(false, std::memory_order_release);
+                if (Tools::IsPtrValid(hud))
+                    hud->bAutoLoginEnable = true;
                 __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
-                    "GuestSys: identity synced to real IMSDK OpenId=%s Nick=%s",
+                    "GuestSys: identity synced to real IMSDK OpenId=%s Nick=%s (logged in)",
                     g_cachedUid.c_str(), g_cachedName.c_str());
             }
             else
@@ -855,6 +875,10 @@ namespace GuestSys
         g_manualTrigger.store(false, std::memory_order_release);
         if (triggered)
         {
+            // Fix #69: restore native auto-login after our in-memory ClearLoginResult;
+            // otherwise bAutoLoginEnable stays false -> "Need login" + restart loop.
+            if (Tools::IsPtrValid(hud))
+                hud->bAutoLoginEnable = true;
             g_statusMsg = "Direct Guest Channel Login triggered (attempt " + std::to_string(attempt) + "/4)";
             __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
                 "GuestSys: Direct Guest Login(channel=Guest) triggered (attempt %d)", attempt);
