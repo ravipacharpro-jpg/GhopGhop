@@ -34,6 +34,8 @@ namespace GuestSys
     static std::string g_statusMsg = "Ready (Native Offset Guest Login)";
 
     static std::atomic<bool> g_hudReady{false};
+    static std::atomic<bool> g_updateFinished{false};
+    static std::atomic<bool> g_enteredLobby{false};
     static std::atomic<bool> g_guestLoggedIn{false};
     static std::atomic<bool> g_manualTrigger{false};
     static std::atomic<bool> g_openIdFlagWritten{false};
@@ -42,6 +44,7 @@ namespace GuestSys
     static std::atomic<int>  g_loginAttempts{0};
     static std::atomic<int>  g_openIdCheckAttempts{0};
     static double            g_hudFirstSeenSec = -1.0;
+    static double            g_updateFinishedSec = -1.0;
     static double            g_lastTickSec = -10.0;
     static double            g_lastCacheScanSec = -10.0;
 
@@ -63,6 +66,7 @@ namespace GuestSys
         SDK::UFunction *fnImsdkGetChanNick = nullptr; // Fix #66: real guest nickname
         SDK::UFunction *fnImsdkGetPlat    = nullptr;
         SDK::UFunction *fnImsdkGetLastCh  = nullptr;
+        SDK::UFunction *fnImsdkSaveLastCh = nullptr;
         SDK::UFunction *fnImsdkSetChannel = nullptr;
         SDK::UFunction *fnImsdkSetType    = nullptr;
         SDK::UFunction *fnImsdkStrToChan  = nullptr;
@@ -185,6 +189,11 @@ namespace GuestSys
             {
                 if (obj->GetFullName() == "Function ClientNet.IMSDKHelper.GetLastIMSDKChannelID")
                     g_cache.fnImsdkGetLastCh = static_cast<SDK::UFunction *>(obj);
+            }
+            else if (shortName == "SaveLastIMSDKChannelID")
+            {
+                if (obj->GetFullName() == "Function ClientNet.IMSDKHelper.SaveLastIMSDKChannelID")
+                    g_cache.fnImsdkSaveLastCh = static_cast<SDK::UFunction *>(obj);
             }
             else if (shortName == "SetChannel")
             {
@@ -590,13 +599,9 @@ namespace GuestSys
 
     inline bool NeedsGameThreadTick()
     {
-        if (g_pendingInMemoryLogout.load(std::memory_order_relaxed) ||
+        if (AutoGuestLogin ||
+            g_pendingInMemoryLogout.load(std::memory_order_relaxed) ||
             g_manualTrigger.load(std::memory_order_relaxed))
-            return true;
-
-        if (AutoGuestLogin &&
-            !g_guestLoggedIn.load(std::memory_order_relaxed) &&
-            g_loginAttempts.load(std::memory_order_relaxed) < 6)
             return true;
 
         if (GuestSkipTraining &&
@@ -685,13 +690,33 @@ namespace GuestSys
         }
     }
 
-    // Fix #71/#72 (live-log verified): stray Facebook/Twitter channels
-    // (channelId:3, imsdkRetCode:9999 / thirdRetCode:8) and GuestLogin's
-    // GoogleAuthActivity broke the active Guest session -> "Need login".
-    // While AutoGuestLogin is ON, lock every login entrypoint to Guest:
-    //  - ScriptHelperClient.Login  -> force Channel=5 (Guest TConnd)
-    //  - ScriptHelperClient.GuestLogin -> block (opens MundoGoogleAuthActivity)
-    //  - IMSDKHelper.SetChannel / SetLoginType -> force "Guest"
+    inline void ObserveLoginFlowEvent(const char *fnNm)
+    {
+        if (!fnNm) return;
+        if (strcmp(fnNm, "OnCheckUpdateStateFinished") == 0 ||
+            strcmp(fnNm, "OnNotUpdateFinished") == 0 ||
+            strcmp(fnNm, "OnRefreshAccountInfo") == 0)
+        {
+            if (!g_updateFinished.exchange(true, std::memory_order_acq_rel))
+                g_updateFinishedSec = GhopOverlay::GetMonotonicSeconds();
+        }
+        else if (strcmp(fnNm, "OnEnterLobbyReloadLocalizationResource") == 0 ||
+                 strcmp(fnNm, "GEMReportEnterLobbyEvent") == 0)
+        {
+            if (!g_enteredLobby.exchange(true, std::memory_order_acq_rel))
+            {
+                g_guestLoggedIn.store(true, std::memory_order_release);
+                g_manualTrigger.store(false, std::memory_order_release);
+                __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
+                    "GuestSys: Entered Lobby via %s -> Guest login complete", fnNm);
+            }
+        }
+    }
+
+    // While AutoGuestLogin is ON, lock login entrypoints to Guest (channel 5):
+    //  - ScriptHelperClient.Login / LoginWithExtraInfo -> force Channel=5
+    //  - ScriptHelperClient.GuestLogin -> block (opens MundoGoogleAuthActivity) & queue Guest Login(5)
+    //  - IMSDKHelper.SetChannel / SetLoginType / SaveLastIMSDKChannelID -> force Guest
     // Returns true when the UFunction should be blocked.
     inline bool EnforceGuestLoginChannel(const char *fnNm, const char *outNm, void *pArgs)
     {
@@ -701,6 +726,8 @@ namespace GuestSys
             if (strcmp(fnNm, "GuestLogin") == 0)
             {
                 ban_fire("libUE4.so+ProcessEvent", "blocked GuestLogin (GoogleAuthActivity)");
+                if (!g_enteredLobby.load(std::memory_order_relaxed))
+                    g_manualTrigger.store(true, std::memory_order_release);
                 return true;
             }
             if (pArgs && strcmp(fnNm, "Login") == 0)
@@ -710,6 +737,15 @@ namespace GuestSys
                 {
                     lp->Channel = 5;
                     ban_fire("libUE4.so+ProcessEvent", "forced Guest channel (5) on Login");
+                }
+            }
+            else if (pArgs && strcmp(fnNm, "LoginWithExtraInfo") == 0)
+            {
+                auto *lp = reinterpret_cast<SDK::UScriptHelperClient_LoginWithExtraInfo_Params *>(pArgs);
+                if (lp->Channel != 5)
+                {
+                    lp->Channel = 5;
+                    ban_fire("libUE4.so+ProcessEvent", "forced Guest channel (5) on LoginWithExtraInfo");
                 }
             }
         }
@@ -725,6 +761,11 @@ namespace GuestSys
                 auto *tp = reinterpret_cast<SDK::UIMSDKHelper_SetLoginType_Params *>(pArgs);
                 tp->InIMSDKChannelName = MakeStaticFString(u"Guest");
             }
+            else if (strcmp(fnNm, "SaveLastIMSDKChannelID") == 0)
+            {
+                auto *sp = reinterpret_cast<SDK::UIMSDKHelper_SaveLastIMSDKChannelID_Params *>(pArgs);
+                sp->channelId = 5;
+            }
         }
         return false;
     }
@@ -738,6 +779,7 @@ namespace GuestSys
 
         if (inMatch)
         {
+            g_enteredLobby.store(true, std::memory_order_release);
             g_guestLoggedIn.store(true, std::memory_order_release);
             g_manualTrigger.store(false, std::memory_order_release);
         }
@@ -745,7 +787,8 @@ namespace GuestSys
         double now = GhopOverlay::GetMonotonicSeconds();
         bool urgent = g_pendingInMemoryLogout.load(std::memory_order_relaxed) ||
                       g_manualTrigger.load(std::memory_order_relaxed);
-        double interval = urgent ? 0.4 : 2.5;
+        bool inGame = inMatch || g_enteredLobby.load(std::memory_order_relaxed);
+        double interval = urgent ? 0.4 : (inGame ? 5.0 : 2.0);
         if ((now - g_lastTickSec) < interval)
             return;
         g_lastTickSec = now;
@@ -775,10 +818,36 @@ namespace GuestSys
 
         SDK::UIMSDKHelper *imsdk = GetImsdkSafe();
 
+        // Check actual map / lobby entry state rather than trusting cached OpenId alone
+        std::string curMapLow = ToLowerStr(TrimStr(hud->CurrentMapName.ToString()));
+        if (hud->bDuringLobbyEntry || curMapLow.find("lobby") != std::string::npos)
+        {
+            if (!g_enteredLobby.exchange(true, std::memory_order_acq_rel))
+            {
+                g_guestLoggedIn.store(true, std::memory_order_release);
+                g_manualTrigger.store(false, std::memory_order_release);
+                g_statusMsg = "Logged In (Lobby)";
+                __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
+                    "GuestSys: Lobby active (map=%s entry=%d) -> Guest logged in",
+                    curMapLow.c_str(), hud->bDuringLobbyEntry ? 1 : 0);
+            }
+        }
+        else if (!inMatch && g_enteredLobby.load(std::memory_order_relaxed) &&
+                 curMapLow.find("login") != std::string::npos)
+        {
+            g_enteredLobby.store(false, std::memory_order_release);
+            g_guestLoggedIn.store(false, std::memory_order_release);
+            g_loginAttempts.store(0, std::memory_order_relaxed);
+            __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
+                "GuestSys: Back on Login map (%s) - re-enabling auto Guest login",
+                curMapLow.c_str());
+        }
+
         // Execute queued in-memory logout / token wipe on GameThread
         if (g_pendingInMemoryLogout.exchange(false, std::memory_order_acq_rel))
         {
             PerformInMemoryLogoutLocked(hud, imsdk);
+            g_enteredLobby.store(false, std::memory_order_release);
             g_guestLoggedIn.store(false, std::memory_order_release);
             g_openIdFlagWritten.store(false, std::memory_order_release);
             g_openIdCheckAttempts.store(0, std::memory_order_relaxed);
@@ -791,14 +860,12 @@ namespace GuestSys
             }
         }
 
-        // Fix #72: Guest-only auto-recovery. While AutoGuestLogin is ON, if a
-        // previously established Guest session loses its IMSDK OpenId
-        // ("Need login" / third-party channel error), silently re-trigger Guest
-        // login — no LogoutWith, no ClearLoginResult, no manual restart needed.
+        // Auto-recovery if IMSDK loses OpenId mid-session while not in match
         if (AutoGuestLogin && g_cache.fnImsdkGetOpenId && Tools::IsPtrValid(imsdk) &&
             g_guestLoggedIn.load(std::memory_order_relaxed) && !inMatch &&
             GetImsdkOpenIdSafe(imsdk).empty())
         {
+            g_enteredLobby.store(false, std::memory_order_release);
             g_guestLoggedIn.store(false, std::memory_order_release);
             g_manualTrigger.store(true, std::memory_order_release);
             g_openIdFlagWritten.store(false, std::memory_order_release);
@@ -806,24 +873,18 @@ namespace GuestSys
             __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
                 "GuestSys: Guest session dropped (Need login) - auto re-login queued");
         }
-        // Fix #73: keep BGMI's native auto-login UI DISABLED while Guest is ON,
-        // so it never opens a web-login dialog ("user cancelled web login").
-        // Our Direct Guest Login + #72 auto-recovery handle all session drops.
-        if (AutoGuestLogin && Tools::IsPtrValid(hud))
-            hud->bAutoLoginEnable = false;
 
-        // Sync real OpenId -> NewUserFirstInLobby_<OpenId>.json for Skip Training
-        if (GuestSkipTraining && !g_openIdFlagWritten.load(std::memory_order_relaxed))
+        // Sync real OpenId -> identity + NewUserFirstInLobby_<OpenId>.json WITHOUT
+        // prematurely marking g_guestLoggedIn while still on the Login screen!
+        if (!g_openIdFlagWritten.load(std::memory_order_relaxed) && Tools::IsPtrValid(imsdk))
         {
             std::string liveOpenId = GetImsdkOpenIdSafe(imsdk);
             if (!liveOpenId.empty())
             {
                 g_cachedOpenId = liveOpenId;
-                WriteNewUserFlagFile(liveOpenId, false);
+                if (GuestSkipTraining)
+                    WriteNewUserFlagFile(liveOpenId, false);
                 g_openIdFlagWritten.store(true, std::memory_order_release);
-                // Fix #66: align client-side guest identity files with the REAL
-                // server-issued IMSDK OpenId/Nickname so client data does not
-                // conflict with server identity after guest login.
                 std::string liveNick = GetImsdkChannelNicknameSafe(imsdk);
                 g_cachedUid = liveOpenId;
                 if (!liveNick.empty())
@@ -832,17 +893,11 @@ namespace GuestSys
                 WriteFileStr(std::string(kBgmiDataPath) + "NickName.txt", g_cachedName);
                 WriteFileStr(std::string(kBgmiObbPath) + "CounterData.txt", g_cachedUid);
                 WriteFileStr(std::string(kBgmiObbPath) + "NickName.txt", g_cachedName);
-                // Fix #70: real IMSDK OpenId == guest login succeeded. Mark logged-in
-                // immediately (previously only set on entering a match, so lobby ticks
-                // re-fired Direct Guest Login 4x -> IMSDK session churn / Need login).
-                g_guestLoggedIn.store(true, std::memory_order_release);
-                g_manualTrigger.store(false, std::memory_order_release);
                 g_pendingAutoLoginAfterReset.store(false, std::memory_order_release);
-                if (Tools::IsPtrValid(hud))
-                    hud->bAutoLoginEnable = false; // Fix #73: no web-login UI
                 __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
-                    "GuestSys: identity synced to real IMSDK OpenId=%s Nick=%s (logged in)",
-                    g_cachedUid.c_str(), g_cachedName.c_str());
+                    "GuestSys: identity synced OpenId=%s Nick=%s (inLobby=%d)",
+                    g_cachedUid.c_str(), g_cachedName.c_str(),
+                    g_enteredLobby.load(std::memory_order_relaxed) ? 1 : 0);
             }
             else
             {
@@ -850,46 +905,57 @@ namespace GuestSys
             }
         }
 
-        if (inMatch || !AutoGuestLogin || g_guestLoggedIn.load(std::memory_order_relaxed))
+        if (inMatch || !AutoGuestLogin || g_enteredLobby.load(std::memory_order_relaxed))
             return;
 
         bool manual = g_manualTrigger.load(std::memory_order_relaxed);
         double settledSec = now - g_hudFirstSeenSec;
-        if (!manual && settledSec < 2.0) // Fix #74: faster direct Guest login on boot
-        {
-            g_statusMsg = "FrontendHUD ready - settling Login UI (" +
-                          std::to_string(static_cast<int>(2.0 - settledSec) + 1) + "s)";
-            return;
-        }
+        bool stillUpdating = hud->bIsWaitingUpdateStateData ||
+                             hud->IsUsingDolphinUpdate ||
+                             hud->IsUsingCDNUpdate;
+        bool updDone = g_updateFinished.load(std::memory_order_relaxed);
 
-        if (Tools::IsPtrValid(imsdk))
+        // Wait until Dolphin/version check finishes & Login UI has mounted before firing
+        // Direct Guest Login, otherwise IMSDK completes before Lua's Login state listens!
+        if (!manual)
         {
-            std::string openId = GetImsdkOpenIdSafe(imsdk);
-            if (!openId.empty())
+            if (stillUpdating)
             {
-                std::string plat = GetImsdkPlatformSafe(imsdk);
-                g_cachedOpenId = openId;
-                if (GuestSkipTraining && !g_openIdFlagWritten.load(std::memory_order_relaxed))
+                g_statusMsg = "Waiting for BGMI version check...";
+                return;
+            }
+            if (updDone)
+            {
+                if ((now - g_updateFinishedSec) < 1.5)
                 {
-                    WriteNewUserFlagFile(openId, false);
-                    g_openIdFlagWritten.store(true, std::memory_order_release);
+                    g_statusMsg = "Update done - entering Login UI...";
+                    return;
                 }
-                g_guestLoggedIn.store(true, std::memory_order_release);
-                g_manualTrigger.store(false, std::memory_order_release);
-                g_statusMsg = "Logged In (" + (plat.empty() ? "Active" : plat) + ")";
+            }
+            else if (settledSec < 9.0)
+            {
+                g_statusMsg = "Settling Update & Login UI (" +
+                              std::to_string(static_cast<int>(9.0 - settledSec) + 1) + "s)";
                 return;
             }
         }
 
-        // Fix #74: 2.5s gate (was 6s) for fast smooth direct/recovery Guest login
+        if (g_loginAttempts.load(std::memory_order_relaxed) >= 8 && !manual)
+            return;
+
+        // Wait >= 5s between login attempts so TConnd/IMSDK finishes handshake cleanly
         static double s_lastLoginCallSec = -100.0;
-        if (!manual && (now - s_lastLoginCallSec) < 2.5)
+        if (!manual && (now - s_lastLoginCallSec) < 5.0)
             return;
         s_lastLoginCallSec = now;
 
         int attempt = g_loginAttempts.fetch_add(1, std::memory_order_relaxed) + 1;
         bool triggered = false;
 
+        // Keep Guest channel locked & native auto-login enabled so Login -> Lobby proceeds
+        hud->bAutoLoginEnable = true;
+
+        int imsdkChan = 5;
         if (Tools::IsPtrValid(imsdk))
         {
             if (g_cache.fnImsdkSetChannel)
@@ -904,20 +970,25 @@ namespace GuestSys
                 p.InIMSDKChannelName = MakeStaticFString(u"Guest");
                 CallUFuncSafe(imsdk, g_cache.fnImsdkSetType, &p);
             }
+            if (g_cache.fnImsdkStrToChan)
+            {
+                SDK::UIMSDKHelper_ConvertStrToIMSDKChannel_Params cp{};
+                cp.strChannel = MakeStaticFString(u"Guest");
+                if (CallUFuncSafe(imsdk, g_cache.fnImsdkStrToChan, &cp) && cp.ReturnValue >= 0)
+                    imsdkChan = cp.ReturnValue;
+            }
+            if (g_cache.fnImsdkSaveLastCh)
+            {
+                SDK::UIMSDKHelper_SaveLastIMSDKChannelID_Params sp{};
+                sp.channelId = imsdkChan;
+                CallUFuncSafe(imsdk, g_cache.fnImsdkSaveLastCh, &sp);
+            }
         }
 
         // Always use direct TConnd Guest Login (channelId=5 via ConvertIMSDKChannel2TConndChannel)
         // Never call UScriptHelperClient::GuestLogin() because it opens MundoGoogleAuthActivity.
         if (g_cache.scriptHelperClass && g_cache.fnLogin)
         {
-            int imsdkChan = -1;
-            if (Tools::IsPtrValid(imsdk) && g_cache.fnImsdkStrToChan)
-            {
-                SDK::UIMSDKHelper_ConvertStrToIMSDKChannel_Params cp{};
-                cp.strChannel = MakeStaticFString(u"Guest");
-                if (CallUFuncSafe(imsdk, g_cache.fnImsdkStrToChan, &cp))
-                    imsdkChan = cp.ReturnValue;
-            }
             int tconndChan = -1;
             if (imsdkChan >= 0 && Tools::IsPtrValid(imsdk) && g_cache.fnImsdkToTConnd)
             {
@@ -943,17 +1014,13 @@ namespace GuestSys
         g_manualTrigger.store(false, std::memory_order_release);
         if (triggered)
         {
-            // Fix #69/#73: keep native web auto-login disabled; Direct Guest Login
-            // + Fix #72 auto-recovery handle recovery WITHOUT web-login popups.
-            if (Tools::IsPtrValid(hud))
-                hud->bAutoLoginEnable = false;
-            g_statusMsg = "Direct Guest Channel Login triggered (attempt " + std::to_string(attempt) + "/4)";
+            g_statusMsg = "Direct Guest Login -> Lobby (attempt " + std::to_string(attempt) + "/8)";
             __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
                 "GuestSys: Direct Guest Login(channel=Guest) triggered (attempt %d)", attempt);
         }
         else
         {
-            g_statusMsg = "Waiting for Login UI / functions (" + std::to_string(attempt) + "/4)";
+            g_statusMsg = "Waiting for Login UI / functions (" + std::to_string(attempt) + "/8)";
         }
     }
 
@@ -982,6 +1049,7 @@ namespace GuestSys
                 g_openIdCheckAttempts.store(0, std::memory_order_relaxed);
             }
             g_loginAttempts.store(0, std::memory_order_relaxed);
+            g_enteredLobby.store(false, std::memory_order_release);
             g_guestLoggedIn.store(false, std::memory_order_release);
             g_statusMsg = "Native Auto Guest ON";
         }
@@ -996,6 +1064,7 @@ namespace GuestSys
     inline void ForceNativeGuestLoginNow()
     {
         AutoGuestLogin = true;
+        g_enteredLobby.store(false, std::memory_order_release);
         g_guestLoggedIn.store(false, std::memory_order_release);
         g_loginAttempts.store(0, std::memory_order_relaxed);
         g_manualTrigger.store(true, std::memory_order_release);
@@ -1022,6 +1091,7 @@ namespace GuestSys
         g_cachedUid = uid;
         g_cachedName = name;
         g_cachedOpenId.clear();
+        g_enteredLobby.store(false, std::memory_order_release);
         g_guestLoggedIn.store(false, std::memory_order_release);
         g_openIdFlagWritten.store(false, std::memory_order_release);
         g_openIdCheckAttempts.store(0, std::memory_order_relaxed);
@@ -1047,6 +1117,7 @@ namespace GuestSys
         g_cachedUid.clear();
         g_cachedName.clear();
         g_cachedOpenId.clear();
+        g_enteredLobby.store(false, std::memory_order_release);
         g_guestLoggedIn.store(false, std::memory_order_release);
         g_openIdFlagWritten.store(false, std::memory_order_release);
         g_openIdCheckAttempts.store(0, std::memory_order_relaxed);
