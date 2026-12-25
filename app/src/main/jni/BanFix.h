@@ -559,8 +559,20 @@ long hsub_ptrace(int request, int pid, void *addr, void *data) {
     return 0;
 }
 
+// Fix #83: A/B isolation switches for pre-lobby "Unable to send data (101307)".
+// Set BANFIX_ENABLE_ALL 0 for a 100% vanilla native build (ZERO patches/hooks):
+//   - if 101307 still appears -> our binary patches are NOT the cause (device/server)
+//   - if it connects -> flip individual group switches 1 at a time to bisect.
+#define BANFIX_ENABLE_ALL          1
+#define BANFIX_ENABLE_UE4          1
+#define BANFIX_ENABLE_ANOGS_KILL   1
+#define BANFIX_ENABLE_ANOGS_SHIELDS 1
+#define BANFIX_ENABLE_ANORT        1
+#define BANFIX_ENABLE_HDMPVE       1
+
 // ===================== INSTALLER =====================
 static void apply_ue4_fix() {
+#if BANFIX_ENABLE_ALL && BANFIX_ENABLE_UE4
     PATCH_LIB("libUE4.so", "0x6344090", "00 00 80 D2 C0 03 5F D6");
     PATCH_LIB("libUE4.so", "0x7C622DC", "00 00 80 D2 C0 03 5F D6");
     PATCH_LIB("libUE4.so", "0x7CD154C", "00 00 80 D2 C0 03 5F D6");
@@ -574,6 +586,7 @@ static void apply_ue4_fix() {
     // Do NOT patch 0x613896C / 0x70152CC / 0x6343C48 / 0x769CA24 / 0x7C62300 (mid-function / 22x tbz fail-path)
 
     HOOK_LIB_NO_ORIG("libUE4.so", "0x7E67494", hsub_7E67494);
+#endif
 }
 
 // Fix #76 (live-log verified, pid 14000): server-side "Stop Session, reason:7"
@@ -586,7 +599,10 @@ static void apply_ue4_fix() {
 #define GUEST_CLEAN_CLIENT_DATA 0 // Fix #77: clean mode did not stop reason:7 (pid 29446); restore verified selective shields
 
 static void apply_anogs_fix() {
-    // === Essential crash/kill guards (always active) ===
+#if BANFIX_ENABLE_ALL && (BANFIX_ENABLE_ANOGS_KILL || BANFIX_ENABLE_ANOGS_SHIELDS)
+    #if BANFIX_ENABLE_ALL && BANFIX_ENABLE_ANOGS_KILL
+    // === Essential crash/kill guards ===
+
     PATCH_LIB("libanogs.so", "0x1CBFFC", "1F 20 03 D5");
     PATCH_LIB("libanogs.so", "0x270818", "1F 20 03 D5");
     PATCH_LIB("libanogs.so", "0x270840", "1F 20 03 D5");
@@ -596,7 +612,9 @@ static void apply_anogs_fix() {
     PATCH_LIB("libanogs.so", "0x4C40C8", "1F 20 03 D5");
     PATCH_LIB("libanogs.so", "0x51D5F0", "C0 03 5F D6");
 
-#if !GUEST_CLEAN_CLIENT_DATA
+#endif
+
+#if BANFIX_ENABLE_ALL && BANFIX_ENABLE_ANOGS_SHIELDS && !GUEST_CLEAN_CLIENT_DATA
     // === Selective report/evidence shields (disabled in Clean Client-Data Mode) ===
     PATCH_LIB("libanogs.so", "0x1D2E20", "C0 03 5F D6");
 // CLIENT-DATA KEEPALIVE restored: PATCH_LIB("libanogs.so", "0x1D9104", "00 00 80 D2 C0 03 5F D6");
@@ -653,14 +671,18 @@ static void apply_anogs_fix() {
         "BanFix: libanogs.so %s (clean client-data=%d)",
         GUEST_CLEAN_CLIENT_DATA ? "kill/crash guards only" : "selective shields",
         GUEST_CLEAN_CLIENT_DATA);
+#endif
 }
 
 static void apply_anort_fix() {
+#if BANFIX_ENABLE_ALL && BANFIX_ENABLE_ANORT
     PATCH_LIB("libanort.so", "0x14275C", "00 00 80 D2 C0 03 5F D6");
     PATCH_LIB("libanort.so", "0x142AA8", "00 00 80 D2 C0 03 5F D6");
+#endif
 }
 
 static void apply_hdmpve_fix() {
+#if BANFIX_ENABLE_ALL && BANFIX_ENABLE_HDMPVE
 // DATA-SAFE #31 DISABLED:     PATCH_LIB("libhdmpve.so", "0x9BECC",  "00 00 80 D2 C0 03 5F D6");
 // DATA-SAFE #31 DISABLED:     PATCH_LIB("libhdmpve.so", "0x177A08", "00 00 80 D2 C0 03 5F D6");
 // DATA-SAFE #31 DISABLED:     PATCH_LIB("libhdmpve.so", "0x28F038", "00 00 80 D2 C0 03 5F D6");
@@ -669,6 +691,7 @@ static void apply_hdmpve_fix() {
 // DATA-SAFE #31 DISABLED:     PATCH_LIB("libhdmpve.so", "0x414248", "00 00 80 D2 C0 03 5F D6");
 // DATA-SAFE #31 DISABLED:     PATCH_LIB("libhdmpve.so", "0x45F19C", "00 00 80 D2 C0 03 5F D6");
 // DATA-SAFE #31 DISABLED:     PATCH_LIB("libhdmpve.so", "0x45F668", "00 00 80 D2 C0 03 5F D6");
+#endif
 }
 // ===================== CRASH CATCHER (CATCHES SIGSEGV/SIGBUS BEFORE CRASHKIT) =====================
 namespace GhopCrash {
@@ -918,6 +941,9 @@ static void install() {
 } // namespace GhopCrash
 
 static void *banfix_thread(void *) {
+#if !BANFIX_ENABLE_ALL
+    __android_log_print(ANDROID_LOG_WARN, "GhopGhop", "BanFix: VANILLA MODE (BANFIX_ENABLE_ALL=0, zero native patches)");
+#endif
     bool anogs_done = false;
     bool ue4_done = false;
     bool anort_done = false;
