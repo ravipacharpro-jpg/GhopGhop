@@ -621,7 +621,14 @@ static void apply_anogs_fix() {
 // CLIENT-DATA KEEPALIVE restored: PATCH_LIB("libanogs.so", "0x4D0930", "00 00 80 D2 C0 03 5F D6");
 // CLIENT-DATA KEEPALIVE restored: PATCH_LIB("libanogs.so", "0x4B1748", "C0 03 5F D6");
 
-    HOOK_LIB("libanogs.so", "0x463C80", hsub_463C80, osub_463C80);
+    // Fix #80 (Ghidra end-to-end verified): FUN_00563c80 (0x463C80) is the
+    // mincore() memory-residency verifier. Caller FUN_00563b84 registers 4
+    // regions and marks each VERIFIED (=1 at +0xc) ONLY when FUN_00563c80
+    // returns 0x1010101 (all 4 pages resident). Our hsub_463C80 hook returned
+    // 0/-3, leaving all 4 regions UNVERIFIED -> client integrity state fail ->
+    // server "Stop Session, reason:7". Let original mincore run (pages are
+    // resident via #26/#29 mprotect/RX restore, not unmapped).
+    // HOOK_LIB("libanogs.so", "0x463C80", hsub_463C80, osub_463C80);
     HOOK_LIB("libanogs.so", "0x51DF40", hsub_android_log_print, osub_android_log_print);
 // DATA-SAFE #31 DISABLED:     HOOK_LIB("libanogs.so", "0x22EF80", hsub_22EF80, osub_22EF80);
     HOOK_LIB("libanogs.so", "0x3379F0", hook_3379F0, orig_3379F0);
@@ -634,7 +641,12 @@ static void apply_anogs_fix() {
     HOOK_LIB("libanogs.so", "0x4D3594", hook_4D3594, orig_4D3594);
     HOOK_LIB("libanogs.so", "0x239B40", hsub_239B40, osub_239B40);
     HOOK_LIB("libanogs.so", "0x23A390", hsub_33a390, osub_33a390);
-    HOOK_LIB("libanogs.so", "0x51DF20", hsub_mincore, osub_mincore);
+    // Fix #81 (Ghidra end-to-end verified): mincore@0x51DF20 PLT is called by
+    // FUN_00563c80 (0x463C80), the 4-region memory-residency verifier. Our
+    // hsub_mincore zeroed the vector + returned 0 -> FUN_00563c80 never returned
+    // 0x1010101 -> FUN_00563b84 never marked regions VERIFIED -> server reason:7.
+    // Let real mincore() run (pages resident via #26/#29 RX restore).
+    // HOOK_LIB("libanogs.so", "0x51DF20", hsub_mincore, osub_mincore);
     HOOK_LIB("libanogs.so", "0x51DA00", hsub_ptrace, osub_ptrace);
 #endif
     __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
