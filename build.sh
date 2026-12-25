@@ -24,7 +24,7 @@ export NDK_ROOT="$NDK_DIR"
 export PATH="$NDK_ROOT:$PATH"
 
 # 4. Proje jni klasörüne geçiş yapma
-PROJECT_JNI="/storage/emulated/0/SRC/VOID ADMIN Leak/app/src/main/jni"
+PROJECT_JNI="/storage/emulated/0/SRC/GhopGhop/app/src/main/jni"
 
 if [ -d "$PROJECT_JNI" ]; then
     cd "$PROJECT_JNI"

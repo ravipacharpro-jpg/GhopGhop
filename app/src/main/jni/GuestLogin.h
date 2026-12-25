@@ -60,6 +60,7 @@ namespace GuestSys
         SDK::UFunction *fnNotifyBeginner  = nullptr;
         SDK::UFunction *fnImsdkGetInst    = nullptr;
         SDK::UFunction *fnImsdkGetOpenId  = nullptr;
+        SDK::UFunction *fnImsdkGetChanNick = nullptr; // Fix #66: real guest nickname
         SDK::UFunction *fnImsdkGetPlat    = nullptr;
         SDK::UFunction *fnImsdkGetLastCh  = nullptr;
         SDK::UFunction *fnImsdkSetChannel = nullptr;
@@ -169,6 +170,11 @@ namespace GuestSys
             {
                 if (obj->GetFullName() == "Function ClientNet.IMSDKHelper.GetOpenId")
                     g_cache.fnImsdkGetOpenId = static_cast<SDK::UFunction *>(obj);
+            }
+            else if (shortName == "GetChannelNickname")
+            {
+                if (obj->GetFullName() == "Function ClientNet.IMSDKHelper.GetChannelNickname")
+                    g_cache.fnImsdkGetChanNick = static_cast<SDK::UFunction *>(obj);
             }
             else if (shortName == "GetCurLoginPlatform")
             {
@@ -530,6 +536,16 @@ namespace GuestSys
         return TrimStr(params.ReturnValue.ToString());
     }
 
+    inline std::string GetImsdkChannelNicknameSafe(SDK::UIMSDKHelper *imsdk)
+    {
+        if (!Tools::IsPtrValid(imsdk) || !g_cache.fnImsdkGetChanNick)
+            return "";
+        SDK::UIMSDKHelper_GetChannelNickname_Params params{};
+        if (!CallUFuncSafe(imsdk, g_cache.fnImsdkGetChanNick, &params))
+            return "";
+        return TrimStr(params.ReturnValue.ToString());
+    }
+
     inline std::string GetImsdkPlatformSafe(SDK::UIMSDKHelper *imsdk)
     {
         if (!Tools::IsPtrValid(imsdk) || !g_cache.fnImsdkGetPlat)
@@ -545,25 +561,14 @@ namespace GuestSys
         if (Tools::IsPtrValid(hud))
             hud->bAutoLoginEnable = false;
 
-        // Clear local IMSDK session/tokens only; do NOT call Logout/LogoutAllDevices on
-        // ClientNetInterface mid-session because that severs TConnd ("Data connection termination").
-        if (Tools::IsPtrValid(imsdk))
+        // Fix #66 (live-log verified): do NOT call UIMSDKHelper::LogoutWith mid-session.
+        // LogoutWith tears down the IMSDK channel while TConnd is still active, producing
+        // "Data connection termination" / data conflict right after guest login.
+        // Only clear the cached local login result (no channel/connection teardown).
+        if (Tools::IsPtrValid(imsdk) && g_cache.fnImsdkClearRes)
         {
-            if (g_cache.fnImsdkLogoutWith && g_cache.fnImsdkGetLastCh)
-            {
-                SDK::UIMSDKHelper_GetLastIMSDKChannelID_Params chp{};
-                if (CallUFuncSafe(imsdk, g_cache.fnImsdkGetLastCh, &chp) && chp.ReturnValue > 0)
-                {
-                    SDK::UIMSDKHelper_LogoutWith_Params lp{};
-                    lp.InMSDKChannelId = chp.ReturnValue;
-                    CallUFuncSafe(imsdk, g_cache.fnImsdkLogoutWith, &lp);
-                }
-            }
-            if (g_cache.fnImsdkClearRes)
-            {
-                SDK::UIMSDKHelper_ClearLoginResult_Params cp{};
-                CallUFuncSafe(imsdk, g_cache.fnImsdkClearRes, &cp);
-            }
+            SDK::UIMSDKHelper_ClearLoginResult_Params cp{};
+            CallUFuncSafe(imsdk, g_cache.fnImsdkClearRes, &cp);
         }
         __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "GuestSys: In-memory IMSDK ClearLoginResult executed");
     }
@@ -736,8 +741,20 @@ namespace GuestSys
                 g_cachedOpenId = liveOpenId;
                 WriteNewUserFlagFile(liveOpenId, false);
                 g_openIdFlagWritten.store(true, std::memory_order_release);
+                // Fix #66: align client-side guest identity files with the REAL
+                // server-issued IMSDK OpenId/Nickname so client data does not
+                // conflict with server identity after guest login.
+                std::string liveNick = GetImsdkChannelNicknameSafe(imsdk);
+                g_cachedUid = liveOpenId;
+                if (!liveNick.empty())
+                    g_cachedName = liveNick;
+                WriteFileStr(std::string(kBgmiDataPath) + "CounterData.txt", g_cachedUid);
+                WriteFileStr(std::string(kBgmiDataPath) + "NickName.txt", g_cachedName);
+                WriteFileStr(std::string(kBgmiObbPath) + "CounterData.txt", g_cachedUid);
+                WriteFileStr(std::string(kBgmiObbPath) + "NickName.txt", g_cachedName);
                 __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
-                    "GuestSys: SkipTraining synced real OpenId=%s", liveOpenId.c_str());
+                    "GuestSys: identity synced to real IMSDK OpenId=%s Nick=%s",
+                    g_cachedUid.c_str(), g_cachedName.c_str());
             }
             else
             {

@@ -58,6 +58,8 @@ bool SafeStatusHUD = false;
 bool SafeMode = false;
 // Fix #62: max client->server BulletDir vs camera ControlRotation mismatch (degrees)
 int AimDirClampDeg = 12;
+// Fix #68: max silent/BT aim lock distance in meters (0 = unlimited)
+int SilentAimMaxDistM = 60;
 int AimFovValue;
 bool AimFov;
 bool AutoFire;

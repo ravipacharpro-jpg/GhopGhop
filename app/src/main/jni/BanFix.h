@@ -612,7 +612,11 @@ static void apply_anogs_fix() {
     HOOK_LIB("libanogs.so", "0x51DF40", hsub_android_log_print, osub_android_log_print);
 // DATA-SAFE #31 DISABLED:     HOOK_LIB("libanogs.so", "0x22EF80", hsub_22EF80, osub_22EF80);
     HOOK_LIB("libanogs.so", "0x3379F0", hook_3379F0, orig_3379F0);
-    HOOK_LIB_NO_ORIG("libanogs.so", "0x37211C", sub_37211C);
+    // Fix #67 (live-log verified): NO_ORIG report-buffer clear starved the
+    // client-data stream -> [BAN-CATCH UBioVehicleMovementComponent+0x13B6/7]
+    // "termination flag SET: force-end/force-leave no-receive-client-data".
+    // Keep original report-buffer flush intact (zero starvation).
+    // HOOK_LIB_NO_ORIG("libanogs.so", "0x37211C", sub_37211C);
     HOOK_LIB("libanogs.so", "0x36ACC8", hook_36ACC8, osub_36ACC8);
     HOOK_LIB("libanogs.so", "0x4D3594", hook_4D3594, orig_4D3594);
     HOOK_LIB("libanogs.so", "0x239B40", hsub_239B40, osub_239B40);

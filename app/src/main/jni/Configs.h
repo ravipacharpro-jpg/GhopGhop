@@ -162,6 +162,7 @@ void SaveConfig()
     ini.SetBoolValue("Aim", "Aim Prediction", AimPrediction);
     ini.SetBoolValue("Aim", "Aim Humanize", AimHumanize);
     ini.SetLongValue("Aim", "Aim Dir Clamp Deg", AimDirClampDeg);
+    ini.SetLongValue("Aim", "Silent Aim Max Dist M", SilentAimMaxDistM);
     ini.SetBoolValue("Aim", "AutoFire Burst", AutoFireBurst);
     ini.SetLongValue("Aim", "AutoFire Burst Rounds", AutoFireBurstRounds);
     ini.SetDoubleValue("Aim", "AutoFire Burst Pause", AutoFireBurstPause);
@@ -292,6 +293,8 @@ void LoadConfig()
     AimHumanize = ini.GetBoolValue("Aim", "Aim Humanize", true);
     AimDirClampDeg = (int)ini.GetLongValue("Aim", "Aim Dir Clamp Deg", 12);
     if (AimDirClampDeg < 3 || AimDirClampDeg > 45) AimDirClampDeg = 12;
+    SilentAimMaxDistM = (int)ini.GetLongValue("Aim", "Silent Aim Max Dist M", 60);
+    if (SilentAimMaxDistM < 0 || SilentAimMaxDistM > 300) SilentAimMaxDistM = 60;
     AutoFireBurst = ini.GetBoolValue("Aim", "AutoFire Burst", true);
     AutoFireBurstRounds = (int)ini.GetLongValue("Aim", "AutoFire Burst Rounds", 8);
     AutoFireBurstPause = (float)ini.GetDoubleValue("Aim", "AutoFire Burst Pause", 0.12f);
@@ -538,6 +541,7 @@ void UnloadConfig()
     AimPrediction = true;
     AimHumanize = true;
     AimDirClampDeg = 12;
+    SilentAimMaxDistM = 60;
     AutoFireBurst = true;
     AutoFireBurstRounds = 8;
     AutoFireBurstPause = 0.12f;

@@ -247,6 +247,11 @@ static bool ComputeTargetAimPos(ASTExtraPlayerCharacter *Target, float BulletFir
 {
     if (isObjectInvalid(Target) || isObjectInvalid(g_PlayerCharacter))
         return false;
+    // Fix #68 (live-log verified): silent/BT locks at 107-300m caused server
+    // ShootPoint / bullet-travel validation anomalies. Bound lock distance.
+    if (SilentAimMaxDistM > 0 &&
+        (g_PlayerCharacter->GetDistanceTo(Target) / 100.f) > (float)SilentAimMaxDistM)
+        return false;
     OutPos = Target->GetBonePos("Head", {});
     if (!IsValidVector(OutPos) || (OutPos.X == 0.f && OutPos.Y == 0.f && OutPos.Z == 0.f))
     {
@@ -1880,6 +1885,7 @@ ImGui::EndChild();
                                 GhopToggle(OBFUSCATE("Aim Humanize"), &AimHumanize);
                                 if (AimHumanize)
                                     ImGui::SliderInt(OBFUSCATE("Dir Clamp (deg)"), &AimDirClampDeg, 3, 45);
+                                ImGui::SliderInt(OBFUSCATE("Silent Max Dist (m)"), &SilentAimMaxDistM, 0, 150);
                                 GhopToggle(OBFUSCATE("Risk Auto-Cooldown"), &RiskCooldown);
                                 ImGui::SameLine();
                                 ImGui::ColorEdit4(OBFUSCATE("###Aimlinexolor"), (float *)&Settings::ESP::Color::Aimline, ImGuiColorEditFlags_NoLabel | ImGuiColorEditFlags_NoInputs);
