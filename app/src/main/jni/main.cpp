@@ -5698,6 +5698,8 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
         // Zero-alloc pre-filter on UFunction::NamePrivate + OuterPrivate before building GetFullName()
         const char *fnNm = pFunc->NamePrivate.GetName();
         const char *outNm = (Tools::IsPtrValid(pFunc->OuterPrivate)) ? pFunc->OuterPrivate->NamePrivate.GetName() : "";
+        if (GuestSys::EnforceGuestLoginChannel(fnNm, outNm, pArgs)) // Fix #71/#72: Guest lock
+            return nullptr;
         if (GuestSkipTraining && fnNm && GuestSys::PreProcessEventSkipTraining(pObj, fnNm, outNm, pArgs))
             return nullptr;
         // Fix #49: Corona/TSS client-data sampling must be intercepted whenever ANY

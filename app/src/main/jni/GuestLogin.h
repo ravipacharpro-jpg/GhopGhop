@@ -682,6 +682,50 @@ namespace GuestSys
         }
     }
 
+    // Fix #71/#72 (live-log verified): stray Facebook/Twitter channels
+    // (channelId:3, imsdkRetCode:9999 / thirdRetCode:8) and GuestLogin's
+    // GoogleAuthActivity broke the active Guest session -> "Need login".
+    // While AutoGuestLogin is ON, lock every login entrypoint to Guest:
+    //  - ScriptHelperClient.Login  -> force Channel=5 (Guest TConnd)
+    //  - ScriptHelperClient.GuestLogin -> block (opens MundoGoogleAuthActivity)
+    //  - IMSDKHelper.SetChannel / SetLoginType -> force "Guest"
+    // Returns true when the UFunction should be blocked.
+    inline bool EnforceGuestLoginChannel(const char *fnNm, const char *outNm, void *pArgs)
+    {
+        if (!AutoGuestLogin || !fnNm || !outNm) return false;
+        if (strcmp(outNm, "ScriptHelperClient") == 0)
+        {
+            if (strcmp(fnNm, "GuestLogin") == 0)
+            {
+                ban_fire("libUE4.so+ProcessEvent", "blocked GuestLogin (GoogleAuthActivity)");
+                return true;
+            }
+            if (pArgs && strcmp(fnNm, "Login") == 0)
+            {
+                auto *lp = reinterpret_cast<SDK::UScriptHelperClient_Login_Params *>(pArgs);
+                if (lp->Channel != 5)
+                {
+                    lp->Channel = 5;
+                    ban_fire("libUE4.so+ProcessEvent", "forced Guest channel (5) on Login");
+                }
+            }
+        }
+        else if (strcmp(outNm, "IMSDKHelper") == 0 && pArgs)
+        {
+            if (strcmp(fnNm, "SetChannel") == 0)
+            {
+                auto *cp = reinterpret_cast<SDK::UIMSDKHelper_SetChannel_Params *>(pArgs);
+                cp->InIMSDKChannelName = MakeStaticFString(u"Guest");
+            }
+            else if (strcmp(fnNm, "SetLoginType") == 0)
+            {
+                auto *tp = reinterpret_cast<SDK::UIMSDKHelper_SetLoginType_Params *>(pArgs);
+                tp->InIMSDKChannelName = MakeStaticFString(u"Guest");
+            }
+        }
+        return false;
+    }
+
     // Runs strictly on UE4 GameThread inside hkProcessEvent — pure C++ SDK offsets, NO Lua.
     inline void TickNativeOnGameThread(SDK::UObject *world, bool inMatch)
     {
@@ -743,6 +787,24 @@ namespace GuestSys
                 return;
             }
         }
+
+        // Fix #72: Guest-only auto-recovery. While AutoGuestLogin is ON, if a
+        // previously established Guest session loses its IMSDK OpenId
+        // ("Need login" / third-party channel error), silently re-trigger Guest
+        // login — no LogoutWith, no ClearLoginResult, no manual restart needed.
+        if (AutoGuestLogin && g_cache.fnImsdkGetOpenId && Tools::IsPtrValid(imsdk) &&
+            g_guestLoggedIn.load(std::memory_order_relaxed) && !inMatch &&
+            GetImsdkOpenIdSafe(imsdk).empty())
+        {
+            g_guestLoggedIn.store(false, std::memory_order_release);
+            g_manualTrigger.store(true, std::memory_order_release);
+            g_openIdFlagWritten.store(false, std::memory_order_release);
+            g_loginAttempts.store(0, std::memory_order_relaxed);
+            __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
+                "GuestSys: Guest session dropped (Need login) - auto re-login queued");
+        }
+        if (AutoGuestLogin && Tools::IsPtrValid(hud))
+            hud->bAutoLoginEnable = true;
 
         // Sync real OpenId -> NewUserFirstInLobby_<OpenId>.json for Skip Training
         if (GuestSkipTraining && !g_openIdFlagWritten.load(std::memory_order_relaxed))
