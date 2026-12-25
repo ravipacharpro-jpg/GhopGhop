@@ -941,12 +941,14 @@ namespace GuestSys
             }
         }
 
-        if (g_loginAttempts.load(std::memory_order_relaxed) >= 8 && !manual)
+        if (!manual && g_loginAttempts.load(std::memory_order_relaxed) >= 2)
             return;
 
-        // Wait >= 5s between login attempts so TConnd/IMSDK finishes handshake cleanly
+        // Avoid re-firing Login(5) while an IMSDK/TConnd handshake is already in flight
+        // (re-calling every 5s triggered IMSDK "logout success" churn in live logs).
         static double s_lastLoginCallSec = -100.0;
-        if (!manual && (now - s_lastLoginCallSec) < 5.0)
+        double minCooldown = (g_loginAttempts.load(std::memory_order_relaxed) >= 1) ? 20.0 : 5.0;
+        if (!manual && (now - s_lastLoginCallSec) < minCooldown)
             return;
         s_lastLoginCallSec = now;
 
