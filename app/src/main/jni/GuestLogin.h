@@ -1,6 +1,8 @@
 #pragma once
 
+#include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -14,23 +16,31 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-// BGMI-only (com.pubg.imobile) 100% Native C++ Offset/SDK Guest Auto-Login + Reset Suite
-// Zero Lua VM hooks, zero XLOX scripts/widgets -> zero splash black-screen risk.
+// BGMI-only (com.pubg.imobile) 100% Native C++ Offset/SDK Guest Auto-Login + Training Skip + Full Reset
+// Zero Lua VM hooks, zero XLOX scripts/widgets.
 namespace GuestSys
 {
-    static constexpr const char *kBgmiDataPath  = "/storage/emulated/0/Android/data/com.pubg.imobile/files/";
-    static constexpr const char *kBgmiObbPath   = "/storage/emulated/0/Android/obb/com.pubg.imobile/";
-    static constexpr const char *kBgmiPrefsPath = "/data/data/com.pubg.imobile/shared_prefs/";
+    static constexpr const char *kBgmiDataPath     = "/storage/emulated/0/Android/data/com.pubg.imobile/files/";
+    static constexpr const char *kBgmiObbPath      = "/storage/emulated/0/Android/obb/com.pubg.imobile/";
+    static constexpr const char *kBgmiSaveGamesDir = "/storage/emulated/0/Android/data/com.pubg.imobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/";
+    static constexpr const char *kBgmiPrefsPath    = "/data/data/com.pubg.imobile/shared_prefs/";
+    static constexpr const char *kBgmiAppFilesPath = "/data/data/com.pubg.imobile/files/";
+    static constexpr const char *kBgmiAppDbPath    = "/data/data/com.pubg.imobile/databases/";
 
     static std::mutex g_guestMutex;
     static std::string g_cachedUid;
     static std::string g_cachedName;
+    static std::string g_cachedOpenId;
     static std::string g_statusMsg = "Ready (Native Offset Guest Login)";
 
     static std::atomic<bool> g_hudReady{false};
     static std::atomic<bool> g_guestLoggedIn{false};
     static std::atomic<bool> g_manualTrigger{false};
+    static std::atomic<bool> g_openIdFlagWritten{false};
+    static std::atomic<bool> g_pendingInMemoryLogout{false};
+    static std::atomic<bool> g_pendingAutoLoginAfterReset{false};
     static std::atomic<int>  g_loginAttempts{0};
+    static std::atomic<int>  g_openIdCheckAttempts{0};
     static double            g_hudFirstSeenSec = -1.0;
     static double            g_lastTickSec = -10.0;
     static double            g_lastCacheScanSec = -10.0;
@@ -46,15 +56,19 @@ namespace GuestSys
         SDK::UFunction *fnLogin           = nullptr;
         SDK::UFunction *fnGetLoginChannel = nullptr;
         SDK::UFunction *fnLogout          = nullptr;
+        SDK::UFunction *fnLogoutAll       = nullptr;
+        SDK::UFunction *fnNotifyBeginner  = nullptr;
         SDK::UFunction *fnImsdkGetInst    = nullptr;
         SDK::UFunction *fnImsdkGetOpenId  = nullptr;
         SDK::UFunction *fnImsdkGetPlat    = nullptr;
+        SDK::UFunction *fnImsdkGetLastCh  = nullptr;
         SDK::UFunction *fnImsdkSetChannel = nullptr;
         SDK::UFunction *fnImsdkSetType    = nullptr;
         SDK::UFunction *fnImsdkStrToChan  = nullptr;
         SDK::UFunction *fnImsdkToTConnd   = nullptr;
         SDK::UFunction *fnImsdkContinue   = nullptr;
         SDK::UFunction *fnImsdkClearRes   = nullptr;
+        SDK::UFunction *fnImsdkLogoutWith = nullptr;
         SDK::UFunction *fnImsdkRecover    = nullptr;
     };
     static NativeGuestCache g_cache;
@@ -65,20 +79,6 @@ namespace GuestSys
         struct RawFStr { const char16_t *Data; int32_t Count; int32_t Max; };
         static_assert(sizeof(SDK::FString) == sizeof(RawFStr), "FString size mismatch");
         RawFStr raw{ lit, static_cast<int32_t>(N), static_cast<int32_t>(N) };
-        SDK::FString out;
-        std::memcpy(&out, &raw, sizeof(RawFStr));
-        return out;
-    }
-
-    inline SDK::FString MakeUtf16FString(const std::u16string &ws, std::u16string &backing)
-    {
-        backing = ws;
-        struct RawFStr { const char16_t *Data; int32_t Count; int32_t Max; };
-        RawFStr raw{
-            backing.empty() ? nullptr : backing.c_str(),
-            backing.empty() ? 0 : static_cast<int32_t>(backing.size() + 1),
-            backing.empty() ? 0 : static_cast<int32_t>(backing.size() + 1)
-        };
         SDK::FString out;
         std::memcpy(&out, &raw, sizeof(RawFStr));
         return out;
@@ -150,6 +150,16 @@ namespace GuestSys
                 if (obj->GetFullName() == "Function Client.ScriptHelperClient.Logout")
                     g_cache.fnLogout = static_cast<SDK::UFunction *>(obj);
             }
+            else if (shortName == "LogoutAllDevices")
+            {
+                if (obj->GetFullName() == "Function Client.ScriptHelperClient.LogoutAllDevices")
+                    g_cache.fnLogoutAll = static_cast<SDK::UFunction *>(obj);
+            }
+            else if (shortName == "NotifyBeginnerFinishedGuideUpdated")
+            {
+                if (obj->GetFullName() == "Function Client.ScriptHelperClient.NotifyBeginnerFinishedGuideUpdated")
+                    g_cache.fnNotifyBeginner = static_cast<SDK::UFunction *>(obj);
+            }
             else if (shortName == "GetInstance")
             {
                 if (obj->GetFullName() == "Function ClientNet.IMSDKHelper.GetInstance")
@@ -164,6 +174,11 @@ namespace GuestSys
             {
                 if (obj->GetFullName() == "Function ClientNet.IMSDKHelper.GetCurLoginPlatform")
                     g_cache.fnImsdkGetPlat = static_cast<SDK::UFunction *>(obj);
+            }
+            else if (shortName == "GetLastIMSDKChannelID")
+            {
+                if (obj->GetFullName() == "Function ClientNet.IMSDKHelper.GetLastIMSDKChannelID")
+                    g_cache.fnImsdkGetLastCh = static_cast<SDK::UFunction *>(obj);
             }
             else if (shortName == "SetChannel")
             {
@@ -195,6 +210,11 @@ namespace GuestSys
                 if (obj->GetFullName() == "Function ClientNet.IMSDKHelper.ClearLoginResult")
                     g_cache.fnImsdkClearRes = static_cast<SDK::UFunction *>(obj);
             }
+            else if (shortName == "LogoutWith")
+            {
+                if (obj->GetFullName() == "Function ClientNet.IMSDKHelper.LogoutWith")
+                    g_cache.fnImsdkLogoutWith = static_cast<SDK::UFunction *>(obj);
+            }
             else if (shortName == "RecoverGuest")
             {
                 if (obj->GetFullName() == "Function ClientNet.IMSDKHelper.RecoverGuest")
@@ -207,10 +227,11 @@ namespace GuestSys
         {
             g_cache.resolved = true;
             __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
-                "GuestSys: Native UE4 offsets resolved (GuestLogin=%d, Login=%d, IMSDK=%d)",
+                "GuestSys: Native UE4 offsets resolved (GuestLogin=%d, Login=%d, IMSDK=%d, Clear=%d)",
                 g_cache.fnGuestLogin ? 1 : 0,
                 g_cache.fnLogin ? 1 : 0,
-                g_cache.imsdkHelperClass ? 1 : 0);
+                g_cache.imsdkHelperClass ? 1 : 0,
+                g_cache.fnImsdkClearRes ? 1 : 0);
         }
     }
 
@@ -220,6 +241,25 @@ namespace GuestSys
         if (start == std::string::npos) return "";
         size_t end = s.find_last_not_of(" \t\n\r");
         return s.substr(start, end - start + 1);
+    }
+
+    inline std::string ToLowerStr(std::string s)
+    {
+        for (char &c : s)
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return s;
+    }
+
+    inline std::string SanitizeIdForFilename(const std::string &raw)
+    {
+        std::string out;
+        out.reserve(raw.size());
+        for (char c : raw)
+        {
+            if (std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-')
+                out.push_back(c);
+        }
+        return out;
     }
 
     inline std::string ReadFileStr(const std::string &path)
@@ -245,6 +285,12 @@ namespace GuestSys
         return (unlink(path.c_str()) == 0);
     }
 
+    inline bool DirExists(const std::string &path)
+    {
+        struct stat st{};
+        return (stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode));
+    }
+
     inline void EnsureSaveGamesUserDir()
     {
         std::string saveGamesDir = std::string(kBgmiDataPath) + "SaveGames/";
@@ -268,18 +314,28 @@ namespace GuestSys
         return "Player_" + std::to_string(dist(rng));
     }
 
-    inline void WriteNewUserFlagFile(const std::string &uid, bool firstLogin)
+    inline void WriteNewUserFlagFile(const std::string &uidOrOpenId, bool firstLogin)
     {
-        if (uid.empty()) return;
+        std::string cleanId = SanitizeIdForFilename(uidOrOpenId);
+        if (cleanId.empty()) return;
+
+        const char *json = firstLogin ? "{\"bFirstLogin\":true}" : "{\"bFirstLogin\":false}";
         EnsureSaveGamesUserDir();
-        std::string path = std::string(kBgmiDataPath) + "SaveGames/User/NewUserFirstInLobby_" + uid + ".json";
-        WriteFileStr(path, firstLogin ? "{\"bFirstLogin\":true}" : "{\"bFirstLogin\":false}");
+        WriteFileStr(std::string(kBgmiDataPath) + "SaveGames/User/NewUserFirstInLobby_" + cleanId + ".json", json);
+
+        // Also mirror into UE4 Saved/SaveGames paths if they already exist
+        if (DirExists(kBgmiSaveGamesDir))
+        {
+            std::string ue4User = std::string(kBgmiSaveGamesDir) + "User/";
+            mkdir(ue4User.c_str(), 0777);
+            WriteFileStr(ue4User + "NewUserFirstInLobby_" + cleanId + ".json", json);
+            WriteFileStr(std::string(kBgmiSaveGamesDir) + "NewUserFirstInLobby_" + cleanId + ".json", json);
+        }
     }
 
-    inline int RemoveAllNewUserFlagFiles()
+    inline int RemoveNewUserFlagsInDir(const std::string &dir)
     {
         int count = 0;
-        std::string dir = std::string(kBgmiDataPath) + "SaveGames/User/";
         DIR *d = opendir(dir.c_str());
         if (!d) return 0;
         struct dirent *entry;
@@ -296,6 +352,28 @@ namespace GuestSys
         return count;
     }
 
+    inline int RemoveAllNewUserFlagFiles()
+    {
+        int count = 0;
+        count += RemoveNewUserFlagsInDir(std::string(kBgmiDataPath) + "SaveGames/User/");
+        count += RemoveNewUserFlagsInDir(std::string(kBgmiSaveGamesDir) + "User/");
+        count += RemoveNewUserFlagsInDir(std::string(kBgmiSaveGamesDir));
+        return count;
+    }
+
+    inline bool ContainsAuthKeyword(const std::string &lowerStr)
+    {
+        return lowerStr.find("uuid") != std::string::npos ||
+               lowerStr.find("guest") != std::string::npos ||
+               lowerStr.find("imsdk") != std::string::npos ||
+               lowerStr.find("itop") != std::string::npos ||
+               lowerStr.find("msdk") != std::string::npos ||
+               lowerStr.find("openid") != std::string::npos ||
+               lowerStr.find("open_id") != std::string::npos ||
+               lowerStr.find("login_result") != std::string::npos ||
+               lowerStr.find("token") != std::string::npos;
+    }
+
     inline int ClearBgmiGuestPrefs()
     {
         int count = 0;
@@ -309,20 +387,65 @@ namespace GuestSys
         while ((entry = readdir(d)) != nullptr)
         {
             std::string name = entry->d_name;
-            if (name.find(".xml") != std::string::npos)
+            if (name.find(".xml") == std::string::npos)
+                continue;
+            std::string lowName = ToLowerStr(name);
+            std::string full = std::string(kBgmiPrefsPath) + name;
+            if (ContainsAuthKeyword(lowName))
             {
-                std::string full = std::string(kBgmiPrefsPath) + name;
-                std::string content = ReadFileStr(full);
-                if (content.find("uuid") != std::string::npos ||
-                    content.find("guest") != std::string::npos ||
-                    content.find("Guest") != std::string::npos)
-                {
-                    if (DeleteFileSafe(full))
-                        count++;
-                }
+                if (DeleteFileSafe(full))
+                    count++;
+                continue;
+            }
+            std::string contentLow = ToLowerStr(ReadFileStr(full));
+            if (ContainsAuthKeyword(contentLow))
+            {
+                if (DeleteFileSafe(full))
+                    count++;
             }
         }
         closedir(d);
+        return count;
+    }
+
+    // Clean IMSDK / iTOP cache files & UE4 UiTOPPrefs savegames inside BGMI sandbox
+    inline int ClearImsdkLocalCaches()
+    {
+        int count = 0;
+
+        auto cleanMatchingDir = [&count](const std::string &dir, bool matchSavLogin) {
+            DIR *d = opendir(dir.c_str());
+            if (!d) return;
+            struct dirent *entry;
+            while ((entry = readdir(d)) != nullptr)
+            {
+                std::string name = entry->d_name;
+                if (name == "." || name == "..")
+                    continue;
+                std::string low = ToLowerStr(name);
+                bool isAuthFile = ContainsAuthKeyword(low) ||
+                                  low.find("gcloud") != std::string::npos ||
+                                  low.find("im_") == 0;
+                if (matchSavLogin && low.find(".sav") != std::string::npos &&
+                    (low.find("itop") != std::string::npos ||
+                     low.find("imsdk") != std::string::npos ||
+                     low.find("login") != std::string::npos ||
+                     low.find("guest") != std::string::npos))
+                {
+                    isAuthFile = true;
+                }
+                if (isAuthFile)
+                {
+                    if (DeleteFileSafe(dir + name))
+                        count++;
+                }
+            }
+            closedir(d);
+        };
+
+        cleanMatchingDir(kBgmiAppDbPath, false);
+        cleanMatchingDir(kBgmiAppFilesPath, false);
+        cleanMatchingDir(kBgmiSaveGamesDir, true);
         return count;
     }
 
@@ -404,7 +527,7 @@ namespace GuestSys
         SDK::UIMSDKHelper_GetOpenId_Params params{};
         if (!CallUFuncSafe(imsdk, g_cache.fnImsdkGetOpenId, &params))
             return "";
-        return params.ReturnValue.ToString();
+        return TrimStr(params.ReturnValue.ToString());
     }
 
     inline std::string GetImsdkPlatformSafe(SDK::UIMSDKHelper *imsdk)
@@ -414,16 +537,159 @@ namespace GuestSys
         SDK::UIMSDKHelper_GetCurLoginPlatform_Params params{};
         if (!CallUFuncSafe(imsdk, g_cache.fnImsdkGetPlat, &params))
             return "";
-        return params.ReturnValue.ToString();
+        return TrimStr(params.ReturnValue.ToString());
+    }
+
+    inline void PerformInMemoryLogoutLocked(SDK::UGameFrontendHUD *hud, SDK::UIMSDKHelper *imsdk)
+    {
+        if (Tools::IsPtrValid(hud))
+            hud->bAutoLoginEnable = false;
+
+        if (Tools::IsPtrValid(imsdk))
+        {
+            if (g_cache.fnImsdkLogoutWith && g_cache.fnImsdkGetLastCh)
+            {
+                SDK::UIMSDKHelper_GetLastIMSDKChannelID_Params chp{};
+                if (CallUFuncSafe(imsdk, g_cache.fnImsdkGetLastCh, &chp) && chp.ReturnValue > 0)
+                {
+                    SDK::UIMSDKHelper_LogoutWith_Params lp{};
+                    lp.InMSDKChannelId = chp.ReturnValue;
+                    CallUFuncSafe(imsdk, g_cache.fnImsdkLogoutWith, &lp);
+                }
+            }
+            if (g_cache.fnImsdkClearRes)
+            {
+                SDK::UIMSDKHelper_ClearLoginResult_Params cp{};
+                CallUFuncSafe(imsdk, g_cache.fnImsdkClearRes, &cp);
+            }
+        }
+
+        if (g_cache.scriptHelperClass && Tools::IsPtrValid(hud))
+        {
+            SDK::UObject *defObj = g_cache.scriptHelperClass->GetDefaultObject(false);
+            if (Tools::IsPtrValid(defObj))
+            {
+                if (g_cache.fnLogout)
+                {
+                    SDK::UScriptHelperClient_Logout_Params p{};
+                    p.ClientNetInterface = hud->ClientNetInterface;
+                    CallUFuncSafe(defObj, g_cache.fnLogout, &p);
+                }
+                if (g_cache.fnLogoutAll)
+                {
+                    SDK::UScriptHelperClient_LogoutAllDevices_Params p{};
+                    p.ClientNetInterface = hud->ClientNetInterface;
+                    CallUFuncSafe(defObj, g_cache.fnLogoutAll, &p);
+                }
+            }
+        }
+        __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "GuestSys: In-memory IMSDK ClearLoginResult + Logout executed");
     }
 
     inline bool NeedsGameThreadTick()
     {
-        if (g_manualTrigger.load(std::memory_order_relaxed))
+        if (g_pendingInMemoryLogout.load(std::memory_order_relaxed) ||
+            g_manualTrigger.load(std::memory_order_relaxed))
             return true;
-        return AutoGuestLogin &&
-               !g_guestLoggedIn.load(std::memory_order_relaxed) &&
-               g_loginAttempts.load(std::memory_order_relaxed) < 4;
+
+        if (AutoGuestLogin &&
+            !g_guestLoggedIn.load(std::memory_order_relaxed) &&
+            g_loginAttempts.load(std::memory_order_relaxed) < 4)
+            return true;
+
+        if (GuestSkipTraining &&
+            !g_openIdFlagWritten.load(std::memory_order_relaxed) &&
+            g_openIdCheckAttempts.load(std::memory_order_relaxed) < 20)
+            return true;
+
+        return false;
+    }
+
+    // Native Training Skip hooks inside hkProcessEvent (fast fnNm pre-filter)
+    inline bool PreProcessEventSkipTraining(SDK::UObject *pObj, const char *fnNm, const char *outNm, void *pArgs)
+    {
+        if (!GuestSkipTraining || !fnNm)
+            return false;
+
+        if (pArgs && strcmp(fnNm, "NotifyBeginnerFinishedGuideUpdated") == 0)
+        {
+            auto *gp = reinterpret_cast<SDK::UScriptHelperClient_NotifyBeginnerFinishedGuideUpdated_Params *>(pArgs);
+            gp->GuideSwitch = false;
+            if (gp->player_level < 30)
+                gp->player_level = 30;
+            return false;
+        }
+
+        if (strcmp(fnNm, "HandleNewbieGuideBegin") == 0)
+        {
+            if (Tools::IsPtrValid(pObj))
+            {
+                auto *comp = reinterpret_cast<SDK::UNewbieGuideComponent *>(pObj);
+                comp->OpenNewbieGuideSwitch = false;
+                comp->IsStartShowingGuide = false;
+            }
+            return true; // block guide start completely
+        }
+
+        if (pArgs && strcmp(fnNm, "ShowHideGuide") == 0 &&
+            outNm && strcmp(outNm, "NewbieGuideComponent") == 0)
+        {
+            auto *sp = reinterpret_cast<SDK::UNewbieGuideComponent_ShowHideGuide_Params *>(pArgs);
+            sp->bShow = false;
+            return false;
+        }
+
+        if (pArgs && strcmp(fnNm, "InitComponent") == 0 &&
+            outNm && strcmp(outNm, "NewbieGuideComponent") == 0)
+        {
+            auto *ip = reinterpret_cast<SDK::UNewbieGuideComponent_InitComponent_Params *>(pArgs);
+            if (ip->_PlayerLevel < 30)
+                ip->_PlayerLevel = 30;
+            return false;
+        }
+
+        if (strcmp(fnNm, "OnCreateAndShow") == 0 &&
+            outNm && strcmp(outNm, "NewbieGuideWidget") == 0)
+        {
+            return true; // suppress NewbieGuideWidget creation/display
+        }
+
+        return false;
+    }
+
+    inline void PostProcessEventSkipTraining(SDK::UObject *pObj, const char *fnNm, const char *outNm, void *pArgs)
+    {
+        if (!GuestSkipTraining || !fnNm)
+            return;
+
+        if (pArgs && (strcmp(fnNm, "GetIsAllowNewGuide") == 0 || strcmp(fnNm, "GetIsAllowLuaNewGuide") == 0))
+        {
+            *reinterpret_cast<bool *>(pArgs) = false;
+        }
+        else if (strcmp(fnNm, "InitComponent") == 0 &&
+                 outNm && strcmp(outNm, "NewbieGuideComponent") == 0 &&
+                 Tools::IsPtrValid(pObj))
+        {
+            auto *comp = reinterpret_cast<SDK::UNewbieGuideComponent *>(pObj);
+            comp->OpenNewbieGuideSwitch = false;
+            comp->IsStartShowingGuide = false;
+            if (comp->PlayerLevel < 30)
+                comp->PlayerLevel = 30;
+        }
+    }
+
+    inline void SuppressControllerNewbieComp(SDK::ASTExtraPlayerController *pc)
+    {
+        if (!GuestSkipTraining || !Tools::IsPtrValid(pc))
+            return;
+        SDK::UNewbieGuideComponent *comp = pc->NewbieComponent;
+        if (Tools::IsPtrValid(comp))
+        {
+            comp->OpenNewbieGuideSwitch = false;
+            comp->IsStartShowingGuide = false;
+            if (comp->PlayerLevel < 30)
+                comp->PlayerLevel = 30;
+        }
     }
 
     // Runs strictly on UE4 GameThread inside hkProcessEvent — pure C++ SDK offsets, NO Lua.
@@ -437,12 +703,12 @@ namespace GuestSys
         {
             g_guestLoggedIn.store(true, std::memory_order_release);
             g_manualTrigger.store(false, std::memory_order_release);
-            return;
         }
 
         double now = GhopOverlay::GetMonotonicSeconds();
-        bool manual = g_manualTrigger.load(std::memory_order_relaxed);
-        double interval = manual ? 0.5 : 3.0;
+        bool urgent = g_pendingInMemoryLogout.load(std::memory_order_relaxed) ||
+                      g_manualTrigger.load(std::memory_order_relaxed);
+        double interval = urgent ? 0.4 : 2.5;
         if ((now - g_lastTickSec) < interval)
             return;
         g_lastTickSec = now;
@@ -470,11 +736,64 @@ namespace GuestSys
         if (g_hudFirstSeenSec < 0.0)
             g_hudFirstSeenSec = now;
 
-        // Native offset on UGameFrontendHUD (0x0595)
-        if (AutoGuestLogin)
-            hud->bAutoLoginEnable = true;
+        SDK::UIMSDKHelper *imsdk = GetImsdkSafe();
 
-        // Wait 6s after FrontendHUD first appears so Splash + Login UI settle (never black-screen)
+        // Execute queued in-memory logout / token wipe on GameThread
+        if (g_pendingInMemoryLogout.exchange(false, std::memory_order_acq_rel))
+        {
+            PerformInMemoryLogoutLocked(hud, imsdk);
+            g_guestLoggedIn.store(false, std::memory_order_release);
+            g_openIdFlagWritten.store(false, std::memory_order_release);
+            g_openIdCheckAttempts.store(0, std::memory_order_relaxed);
+            g_loginAttempts.store(0, std::memory_order_relaxed);
+            if (!g_pendingAutoLoginAfterReset.exchange(false, std::memory_order_acq_rel))
+            {
+                g_manualTrigger.store(false, std::memory_order_release);
+                g_statusMsg = "In-memory session cleared + cache wiped (restart BGMI)";
+                return;
+            }
+        }
+
+        // Sync real OpenId -> NewUserFirstInLobby_<OpenId>.json for Skip Training
+        if (GuestSkipTraining && !g_openIdFlagWritten.load(std::memory_order_relaxed))
+        {
+            std::string liveOpenId = GetImsdkOpenIdSafe(imsdk);
+            if (!liveOpenId.empty())
+            {
+                g_cachedOpenId = liveOpenId;
+                WriteNewUserFlagFile(liveOpenId, false);
+                g_openIdFlagWritten.store(true, std::memory_order_release);
+
+                if (g_cache.scriptHelperClass && g_cache.fnNotifyBeginner)
+                {
+                    SDK::UObject *defObj = g_cache.scriptHelperClass->GetDefaultObject(false);
+                    if (Tools::IsPtrValid(defObj))
+                    {
+                        SDK::UScriptHelperClient_NotifyBeginnerFinishedGuideUpdated_Params np{};
+                        np.GameFrontendHUD = hud;
+                        np.GuideSwitch = false;
+                        np.player_level = 30;
+                        np.player_exp_type = 0;
+                        CallUFuncSafe(defObj, g_cache.fnNotifyBeginner, &np);
+                    }
+                }
+                __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
+                    "GuestSys: SkipTraining synced real OpenId=%s + GuideSwitch=false",
+                    liveOpenId.c_str());
+            }
+            else
+            {
+                g_openIdCheckAttempts.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
+
+        if (inMatch || !AutoGuestLogin || g_guestLoggedIn.load(std::memory_order_relaxed))
+            return;
+
+        // Native offset on UGameFrontendHUD (0x0595)
+        hud->bAutoLoginEnable = true;
+
+        bool manual = g_manualTrigger.load(std::memory_order_relaxed);
         double settledSec = now - g_hudFirstSeenSec;
         if (!manual && settledSec < 6.0)
         {
@@ -483,13 +802,18 @@ namespace GuestSys
             return;
         }
 
-        SDK::UIMSDKHelper *imsdk = GetImsdkSafe();
         if (Tools::IsPtrValid(imsdk))
         {
             std::string openId = GetImsdkOpenIdSafe(imsdk);
             if (!openId.empty())
             {
                 std::string plat = GetImsdkPlatformSafe(imsdk);
+                g_cachedOpenId = openId;
+                if (GuestSkipTraining && !g_openIdFlagWritten.load(std::memory_order_relaxed))
+                {
+                    WriteNewUserFlagFile(openId, false);
+                    g_openIdFlagWritten.store(true, std::memory_order_release);
+                }
                 g_guestLoggedIn.store(true, std::memory_order_release);
                 g_manualTrigger.store(false, std::memory_order_release);
                 g_statusMsg = "Logged In (" + (plat.empty() ? "Active" : plat) + ")";
@@ -500,7 +824,6 @@ namespace GuestSys
         int attempt = g_loginAttempts.fetch_add(1, std::memory_order_relaxed) + 1;
         bool triggered = false;
 
-        // Path 1: IMSDKHelper SetChannel("Guest") + SetLoginType("Guest")
         if (Tools::IsPtrValid(imsdk))
         {
             if (g_cache.fnImsdkSetChannel)
@@ -517,7 +840,6 @@ namespace GuestSys
             }
         }
 
-        // Path 2: Native UScriptHelperClient::GuestLogin() via ProcessEvent
         if (g_cache.scriptHelperClass && g_cache.fnGuestLogin)
         {
             SDK::UObject *defObj = g_cache.scriptHelperClass->GetDefaultObject(false);
@@ -529,7 +851,6 @@ namespace GuestSys
             }
         }
 
-        // Path 3 (fallback / second pass): resolve Guest channel dynamically and call Login()
         if ((attempt >= 2 || !triggered) && Tools::IsPtrValid(imsdk) &&
             g_cache.scriptHelperClass && g_cache.fnLogin)
         {
@@ -593,7 +914,13 @@ namespace GuestSys
                 }
             }
             if (GuestSkipTraining)
+            {
                 WriteNewUserFlagFile(g_cachedUid, false);
+                if (!g_cachedOpenId.empty())
+                    WriteNewUserFlagFile(g_cachedOpenId, false);
+                g_openIdFlagWritten.store(false, std::memory_order_release);
+                g_openIdCheckAttempts.store(0, std::memory_order_relaxed);
+            }
             g_loginAttempts.store(0, std::memory_order_relaxed);
             g_guestLoggedIn.store(false, std::memory_order_release);
             g_statusMsg = "Native Auto Guest ON";
@@ -621,6 +948,7 @@ namespace GuestSys
         std::lock_guard<std::mutex> lock(g_guestMutex);
         RemoveAllNewUserFlagFiles();
         int prefsCleared = ClearBgmiGuestPrefs();
+        int cacheCleared = ClearImsdkLocalCaches();
 
         std::string uid = MakeGuestUID();
         std::string name = MakeGuestName();
@@ -633,12 +961,16 @@ namespace GuestSys
 
         g_cachedUid = uid;
         g_cachedName = name;
+        g_cachedOpenId.clear();
         g_guestLoggedIn.store(false, std::memory_order_release);
+        g_openIdFlagWritten.store(false, std::memory_order_release);
+        g_openIdCheckAttempts.store(0, std::memory_order_relaxed);
         g_loginAttempts.store(0, std::memory_order_relaxed);
-        if (AutoGuestLogin)
-            g_manualTrigger.store(true, std::memory_order_release);
+        g_pendingAutoLoginAfterReset.store(AutoGuestLogin, std::memory_order_release);
+        g_pendingInMemoryLogout.store(true, std::memory_order_release);
 
-        g_statusMsg = "New Guest ID: " + name + " (" + uid + "), prefs cleared=" + std::to_string(prefsCleared);
+        g_statusMsg = "New Guest ID: " + name + " (" + uid + "), prefs=" +
+                      std::to_string(prefsCleared) + ", cache=" + std::to_string(cacheCleared);
     }
 
     inline void ResetGuestAll()
@@ -650,28 +982,39 @@ namespace GuestSys
         DeleteFileSafe(std::string(kBgmiObbPath) + "NickName.txt");
         int flagsRemoved = RemoveAllNewUserFlagFiles();
         int prefsCleared = ClearBgmiGuestPrefs();
+        int cacheCleared = ClearImsdkLocalCaches();
 
         g_cachedUid.clear();
         g_cachedName.clear();
+        g_cachedOpenId.clear();
         g_guestLoggedIn.store(false, std::memory_order_release);
+        g_openIdFlagWritten.store(false, std::memory_order_release);
+        g_openIdCheckAttempts.store(0, std::memory_order_relaxed);
         g_loginAttempts.store(0, std::memory_order_relaxed);
-        g_statusMsg = "Guest wiped (flags=" + std::to_string(flagsRemoved) +
-                      ", prefs=" + std::to_string(prefsCleared) + ") - restart BGMI";
+        g_pendingAutoLoginAfterReset.store(false, std::memory_order_release);
+        g_pendingInMemoryLogout.store(true, std::memory_order_release);
+
+        g_statusMsg = "Full Reset queued (flags=" + std::to_string(flagsRemoved) +
+                      ", prefs=" + std::to_string(prefsCleared) +
+                      ", cache=" + std::to_string(cacheCleared) + " + Logout)";
     }
 
     inline void ClearPrefsOnly()
     {
         std::lock_guard<std::mutex> lock(g_guestMutex);
         int prefsCleared = ClearBgmiGuestPrefs();
-        g_statusMsg = "BGMI Guest SharedPrefs cleared (" + std::to_string(prefsCleared) + " files)";
+        int cacheCleared = ClearImsdkLocalCaches();
+        g_statusMsg = "BGMI Guest Prefs=" + std::to_string(prefsCleared) +
+                      ", Cache=" + std::to_string(cacheCleared) + " cleared";
     }
 
-    inline void GetStatusSnapshot(std::string &outUid, std::string &outName, std::string &outMsg,
-                                  bool &outHudReady, bool &outLoggedIn)
+    inline void GetStatusSnapshot(std::string &outUid, std::string &outName, std::string &outOpenId,
+                                  std::string &outMsg, bool &outHudReady, bool &outLoggedIn)
     {
         std::lock_guard<std::mutex> lock(g_guestMutex);
         outUid = g_cachedUid;
         outName = g_cachedName;
+        outOpenId = g_cachedOpenId;
         outMsg = g_statusMsg;
         outHudReady = g_hudReady.load(std::memory_order_relaxed);
         outLoggedIn = g_guestLoggedIn.load(std::memory_order_relaxed);

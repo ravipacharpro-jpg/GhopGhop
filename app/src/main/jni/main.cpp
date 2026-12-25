@@ -2730,16 +2730,16 @@ ImGui::EndChild();
                         {
                             GhopApplyTouchScroll();
 
-                            std::string gUid, gName, gMsg;
+                            std::string gUid, gName, gOpenId, gMsg;
                             bool hudReady = false, loggedIn = false;
-                            GuestSys::GetStatusSnapshot(gUid, gName, gMsg, hudReady, loggedIn);
+                            GuestSys::GetStatusSnapshot(gUid, gName, gOpenId, gMsg, hudReady, loggedIn);
 
                             ImGui::TextColored(ImVec4(0.424f, 0.478f, 0.576f, 1.0f), OBFUSCATE("Auto Guest Login (Default ON - Native SDK Offsets, Zero Lua)"));
                             ImGui::Separator();
 
                             if (GhopToggle(OBFUSCATE("Auto Guest Login (Native Offset)"), &AutoGuestLogin))
                                 GuestSys::SyncToggleState();
-                            if (GhopToggle(OBFUSCATE("Skip Training / First-Login Flag"), &GuestSkipTraining))
+                            if (GhopToggle(OBFUSCATE("Skip Training Ground (Native + OpenId)"), &GuestSkipTraining))
                                 GuestSys::SyncToggleState();
 
                             ImGui::Spacing();
@@ -2753,6 +2753,10 @@ ImGui::EndChild();
                             ImGui::Text(OBFUSCATE("Guest UID:"));
                             ImGui::SameLine(190.0f);
                             ImGui::Text(OBFUSCATE("%s"), gUid.empty() ? "Not generated / wiped" : gUid.c_str());
+
+                            ImGui::Text(OBFUSCATE("Live OpenId:"));
+                            ImGui::SameLine(190.0f);
+                            ImGui::Text(OBFUSCATE("%s"), gOpenId.empty() ? "Waiting login..." : gOpenId.c_str());
 
                             ImGui::Text(OBFUSCATE("Nickname:"));
                             ImGui::SameLine(190.0f);
@@ -5682,10 +5686,14 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
     {
         if (GuestSys::NeedsGameThreadTick())
             GuestSys::TickNativeOnGameThread(GetWorld(), !isObjectInvalid(g_PlayerCharacter) && !isObjectInvalid(g_PlayerController));
+        if (GuestSkipTraining)
+            GuestSys::SuppressControllerNewbieComp(g_PlayerController);
 
         // Zero-alloc pre-filter on UFunction::NamePrivate + OuterPrivate before building GetFullName()
         const char *fnNm = pFunc->NamePrivate.GetName();
         const char *outNm = (Tools::IsPtrValid(pFunc->OuterPrivate)) ? pFunc->OuterPrivate->NamePrivate.GetName() : "";
+        if (GuestSkipTraining && fnNm && GuestSys::PreProcessEventSkipTraining(pObj, fnNm, outNm, pArgs))
+            return nullptr;
         // Fix #49: Corona/TSS client-data sampling must be intercepted whenever ANY
         // feature mutating server-validated ECoronaClientData fields is active.
         bool featureRiskActive = (InstantHit || FastShoot || SlowMotion || FlashV1 || AutoSpeedFlash || NoRecoil ||
@@ -5938,6 +5946,19 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
         }
     }
 }
+    if (GuestSkipTraining && pFunc)
+    {
+        const char *fnPost = pFunc->NamePrivate.GetName();
+        const char *outPost = (Tools::IsPtrValid(pFunc->OuterPrivate)) ? pFunc->OuterPrivate->NamePrivate.GetName() : "";
+        if (fnPost && (strcmp(fnPost, "GetIsAllowNewGuide") == 0 ||
+                       strcmp(fnPost, "GetIsAllowLuaNewGuide") == 0 ||
+                       (strcmp(fnPost, "InitComponent") == 0 && outPost && strcmp(outPost, "NewbieGuideComponent") == 0)))
+        {
+            void *ret = oProcessEvent(pObj, pFunc, pArgs);
+            GuestSys::PostProcessEventSkipTraining(pObj, fnPost, outPost, pArgs);
+            return ret;
+        }
+    }
     return oProcessEvent(pObj, pFunc, pArgs);
 }
 
