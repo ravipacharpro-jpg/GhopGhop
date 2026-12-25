@@ -545,6 +545,8 @@ namespace GuestSys
         if (Tools::IsPtrValid(hud))
             hud->bAutoLoginEnable = false;
 
+        // Clear local IMSDK session/tokens only; do NOT call Logout/LogoutAllDevices on
+        // ClientNetInterface mid-session because that severs TConnd ("Data connection termination").
         if (Tools::IsPtrValid(imsdk))
         {
             if (g_cache.fnImsdkLogoutWith && g_cache.fnImsdkGetLastCh)
@@ -563,27 +565,7 @@ namespace GuestSys
                 CallUFuncSafe(imsdk, g_cache.fnImsdkClearRes, &cp);
             }
         }
-
-        if (g_cache.scriptHelperClass && Tools::IsPtrValid(hud))
-        {
-            SDK::UObject *defObj = g_cache.scriptHelperClass->GetDefaultObject(false);
-            if (Tools::IsPtrValid(defObj))
-            {
-                if (g_cache.fnLogout)
-                {
-                    SDK::UScriptHelperClient_Logout_Params p{};
-                    p.ClientNetInterface = hud->ClientNetInterface;
-                    CallUFuncSafe(defObj, g_cache.fnLogout, &p);
-                }
-                if (g_cache.fnLogoutAll)
-                {
-                    SDK::UScriptHelperClient_LogoutAllDevices_Params p{};
-                    p.ClientNetInterface = hud->ClientNetInterface;
-                    CallUFuncSafe(defObj, g_cache.fnLogoutAll, &p);
-                }
-            }
-        }
-        __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "GuestSys: In-memory IMSDK ClearLoginResult + Logout executed");
+        __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "GuestSys: In-memory IMSDK ClearLoginResult executed");
     }
 
     inline bool NeedsGameThreadTick()
@@ -615,8 +597,6 @@ namespace GuestSys
         {
             auto *gp = reinterpret_cast<SDK::UScriptHelperClient_NotifyBeginnerFinishedGuideUpdated_Params *>(pArgs);
             gp->GuideSwitch = false;
-            if (gp->player_level < 30)
-                gp->player_level = 30;
             return false;
         }
 
@@ -642,9 +622,6 @@ namespace GuestSys
         if (pArgs && strcmp(fnNm, "InitComponent") == 0 &&
             outNm && strcmp(outNm, "NewbieGuideComponent") == 0)
         {
-            auto *ip = reinterpret_cast<SDK::UNewbieGuideComponent_InitComponent_Params *>(pArgs);
-            if (ip->_PlayerLevel < 30)
-                ip->_PlayerLevel = 30;
             return false;
         }
 
@@ -673,8 +650,6 @@ namespace GuestSys
             auto *comp = reinterpret_cast<SDK::UNewbieGuideComponent *>(pObj);
             comp->OpenNewbieGuideSwitch = false;
             comp->IsStartShowingGuide = false;
-            if (comp->PlayerLevel < 30)
-                comp->PlayerLevel = 30;
         }
     }
 
@@ -687,8 +662,6 @@ namespace GuestSys
         {
             comp->OpenNewbieGuideSwitch = false;
             comp->IsStartShowingGuide = false;
-            if (comp->PlayerLevel < 30)
-                comp->PlayerLevel = 30;
         }
     }
 
@@ -763,23 +736,8 @@ namespace GuestSys
                 g_cachedOpenId = liveOpenId;
                 WriteNewUserFlagFile(liveOpenId, false);
                 g_openIdFlagWritten.store(true, std::memory_order_release);
-
-                if (g_cache.scriptHelperClass && g_cache.fnNotifyBeginner)
-                {
-                    SDK::UObject *defObj = g_cache.scriptHelperClass->GetDefaultObject(false);
-                    if (Tools::IsPtrValid(defObj))
-                    {
-                        SDK::UScriptHelperClient_NotifyBeginnerFinishedGuideUpdated_Params np{};
-                        np.GameFrontendHUD = hud;
-                        np.GuideSwitch = false;
-                        np.player_level = 30;
-                        np.player_exp_type = 0;
-                        CallUFuncSafe(defObj, g_cache.fnNotifyBeginner, &np);
-                    }
-                }
                 __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
-                    "GuestSys: SkipTraining synced real OpenId=%s + GuideSwitch=false",
-                    liveOpenId.c_str());
+                    "GuestSys: SkipTraining synced real OpenId=%s", liveOpenId.c_str());
             }
             else
             {
@@ -789,9 +747,6 @@ namespace GuestSys
 
         if (inMatch || !AutoGuestLogin || g_guestLoggedIn.load(std::memory_order_relaxed))
             return;
-
-        // Native offset on UGameFrontendHUD (0x0595)
-        hud->bAutoLoginEnable = true;
 
         bool manual = g_manualTrigger.load(std::memory_order_relaxed);
         double settledSec = now - g_hudFirstSeenSec;
@@ -821,6 +776,12 @@ namespace GuestSys
             }
         }
 
+        // Wait >= 6s between login attempts so we never double-fire TConnd session tickets
+        static double s_lastLoginCallSec = -100.0;
+        if (!manual && (now - s_lastLoginCallSec) < 6.0)
+            return;
+        s_lastLoginCallSec = now;
+
         int attempt = g_loginAttempts.fetch_add(1, std::memory_order_relaxed) + 1;
         bool triggered = false;
 
@@ -840,22 +801,12 @@ namespace GuestSys
             }
         }
 
-        if (g_cache.scriptHelperClass && g_cache.fnGuestLogin)
-        {
-            SDK::UObject *defObj = g_cache.scriptHelperClass->GetDefaultObject(false);
-            if (Tools::IsPtrValid(defObj))
-            {
-                SDK::UScriptHelperClient_GuestLogin_Params p{};
-                if (CallUFuncSafe(defObj, g_cache.fnGuestLogin, &p))
-                    triggered = true;
-            }
-        }
-
-        if ((attempt >= 2 || !triggered) && Tools::IsPtrValid(imsdk) &&
-            g_cache.scriptHelperClass && g_cache.fnLogin)
+        // Always use direct TConnd Guest Login (channelId=5 via ConvertIMSDKChannel2TConndChannel)
+        // Never call UScriptHelperClient::GuestLogin() because it opens MundoGoogleAuthActivity.
+        if (g_cache.scriptHelperClass && g_cache.fnLogin)
         {
             int imsdkChan = -1;
-            if (g_cache.fnImsdkStrToChan)
+            if (Tools::IsPtrValid(imsdk) && g_cache.fnImsdkStrToChan)
             {
                 SDK::UIMSDKHelper_ConvertStrToIMSDKChannel_Params cp{};
                 cp.strChannel = MakeStaticFString(u"Guest");
@@ -863,33 +814,33 @@ namespace GuestSys
                     imsdkChan = cp.ReturnValue;
             }
             int tconndChan = -1;
-            if (imsdkChan >= 0 && g_cache.fnImsdkToTConnd)
+            if (imsdkChan >= 0 && Tools::IsPtrValid(imsdk) && g_cache.fnImsdkToTConnd)
             {
                 SDK::UIMSDKHelper_ConvertIMSDKChannel2TConndChannel_Params tp{};
                 tp.InIMSDKChannelId = imsdkChan;
                 if (CallUFuncSafe(imsdk, g_cache.fnImsdkToTConnd, &tp))
                     tconndChan = tp.ReturnValue;
             }
-            if (tconndChan > 0)
+            if (tconndChan <= 0)
+                tconndChan = 5; // Verified BGMI 4.7 Guest channelId=5 from IMSDKCppListener logs
+
+            SDK::UObject *defObj = g_cache.scriptHelperClass->GetDefaultObject(false);
+            if (Tools::IsPtrValid(defObj))
             {
-                SDK::UObject *defObj = g_cache.scriptHelperClass->GetDefaultObject(false);
-                if (Tools::IsPtrValid(defObj))
-                {
-                    SDK::UScriptHelperClient_Login_Params lp{};
-                    lp.Channel = static_cast<uint32_t>(tconndChan);
-                    lp.ClientNetInterface = hud->ClientNetInterface;
-                    if (CallUFuncSafe(defObj, g_cache.fnLogin, &lp))
-                        triggered = true;
-                }
+                SDK::UScriptHelperClient_Login_Params lp{};
+                lp.Channel = static_cast<uint32_t>(tconndChan);
+                lp.ClientNetInterface = hud->ClientNetInterface;
+                if (CallUFuncSafe(defObj, g_cache.fnLogin, &lp))
+                    triggered = true;
             }
         }
 
         g_manualTrigger.store(false, std::memory_order_release);
         if (triggered)
         {
-            g_statusMsg = "Native GuestLogin triggered (attempt " + std::to_string(attempt) + "/4)";
+            g_statusMsg = "Direct Guest Channel Login triggered (attempt " + std::to_string(attempt) + "/4)";
             __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
-                "GuestSys: Native GuestLogin triggered (attempt %d)", attempt);
+                "GuestSys: Direct Guest Login(channel=Guest) triggered (attempt %d)", attempt);
         }
         else
         {
