@@ -583,7 +583,7 @@ static void apply_ue4_fix() {
 // GUEST_CLEAN_CLIENT_DATA=1 keeps ONLY essential kill/crash guards and leaves
 // ALL client-data/report/heartbeat paths 100% unmodified (KEEPALIVE).
 // Set to 0 to restore the previous selective-shield set (reversible).
-#define GUEST_CLEAN_CLIENT_DATA 1
+#define GUEST_CLEAN_CLIENT_DATA 0 // Fix #77: clean mode did not stop reason:7 (pid 29446); restore verified selective shields
 
 static void apply_anogs_fix() {
     // === Essential crash/kill guards (always active) ===

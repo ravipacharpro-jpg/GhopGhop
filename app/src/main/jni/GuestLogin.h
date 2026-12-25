@@ -1553,9 +1553,14 @@ end)
             }
         }
 
-        // Inject ZxR Guest Lua hooks safely AFTER FrontendHUD is valid and UI settled >= 2.0s
-        // (prevents splash black-screen race).
+        // Fix #78: A/B switch for ZxR Lua VM hook injection. Server "reason:7"
+        // started appearing only in builds that inject ZxR Guest Lua into the
+        // Slua VM; set to 0 to run native-only login (which had full matches at
+        // 18:29-18:54) and isolate whether Lua VM modification triggers reason:7.
+#define GUEST_ZXR_LUA_INJECTION 1
         double settledSec = now - g_hudFirstSeenSec;
+#if GUEST_ZXR_LUA_INJECTION
+        // Inject ZxR Guest Lua hooks safely AFTER FrontendHUD is valid and UI settled >= 2.0s
         if (!g_luaInjected.load(std::memory_order_relaxed) &&
             g_luaBound.load(std::memory_order_relaxed) &&
             settledSec >= 2.0 &&
@@ -1591,6 +1596,7 @@ end)
                 g_luaInjectAttempts.fetch_add(1, std::memory_order_relaxed);
             }
         }
+#endif // GUEST_ZXR_LUA_INJECTION
 
         if (inMatch || !AutoGuestLogin || g_enteredLobby.load(std::memory_order_relaxed))
             return;
@@ -1651,8 +1657,10 @@ end)
             return;
         s_lastLoginCallSec = now;
 
-        // Keep native web/Google auto-login UI disabled while driving Lua Guest click
-        hud->bAutoLoginEnable = false;
+        // Fix #78: restore native auto-login flag after our Direct Guest Login
+        // (Fix #73 had set it false; working 18:29-18:54 sessions had true).
+        // Guest channel lock (#71/#72) prevents third-party login regardless.
+        hud->bAutoLoginEnable = true;
 
         if (g_luaInjected.load(std::memory_order_relaxed))
         {
