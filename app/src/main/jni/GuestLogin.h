@@ -886,22 +886,85 @@ local function _zxr_is_guest_auto_name_pending()
     return true
 end
 
+local _zxr_patched_methods = setmetatable({}, { __mode = "k" })
+
+local function _zxr_get_patched_state(target)
+    local state = _zxr_patched_methods[target]
+    if type(state) ~= "table" then
+        state = {}
+        _zxr_patched_methods[target] = state
+    end
+    return state
+end
+
+local function _zxr_resolve_method_target(tbl, key)
+    if type(tbl) ~= "table" then
+        return nil, nil
+    end
+    local fn = rawget(tbl, key)
+    if type(fn) == "function" then
+        return tbl, fn
+    end
+    local inner = rawget(tbl, "__inner_impl")
+    if type(inner) == "table" then
+        fn = rawget(inner, key)
+        if type(fn) == "function" then
+            return inner, fn
+        end
+    end
+    local mt = getmetatable(tbl)
+    local idx = mt and rawget(mt, "__index")
+    if type(idx) == "table" then
+        fn = rawget(idx, key)
+        if type(fn) == "function" then
+            return idx, fn
+        end
+    end
+    local okGet, val = pcall(function() return tbl[key] end)
+    if okGet and type(val) == "function" then
+        return tbl, val
+    end
+    return nil, nil
+end
+
+local function _zxr_hook_method(tbl, key, makeWrapper)
+    local target, orig = _zxr_resolve_method_target(tbl, key)
+    if not target or type(orig) ~= "function" then
+        return false
+    end
+    local state = _zxr_get_patched_state(target)
+    local hookKey = tostring(key)
+    if state[hookKey] == true then
+        return true
+    end
+    local wrapper = makeWrapper(orig)
+    local okRaw = pcall(rawset, target, key, wrapper)
+    if not okRaw then
+        local okNormal = pcall(function() target[key] = wrapper end)
+        if not okNormal then
+            return false
+        end
+    end
+    state[hookKey] = true
+    return true
+end
+
 local function _zxr_patch_login_module_instance(loginModule)
     if type(loginModule) ~= "table" then
         return false
     end
-    if loginModule.__ZxR_GuestLoginPatched == true then
+    local state = _zxr_patched_methods[loginModule]
+    if type(state) == "table" and state["GetLoginTypeList"] == true then
         return true
     end
-    if type(loginModule.GetLoginTypeList) ~= "function" then
+    if not _zxr_hook_method(loginModule, "GetLoginTypeList", function(originalGetLoginTypeList)
+        return function(self, ...)
+            local result = originalGetLoginTypeList(self, ...)
+            return _zxr_ensure_guest_channel_list(result)
+        end
+    end) then
         return false
     end
-    local originalGetLoginTypeList = loginModule.GetLoginTypeList
-    loginModule.GetLoginTypeList = function(self, ...)
-        local result = originalGetLoginTypeList(self, ...)
-        return _zxr_ensure_guest_channel_list(result)
-    end
-    loginModule.__ZxR_GuestLoginPatched = true
     _zxr_guest_log("Patched login_module:GetLoginTypeList")
     return true
 end
@@ -947,46 +1010,43 @@ _zxr_patch_login_ui_module = function(mod)
     if type(mod) ~= "table" then
         return false
     end
-    if mod.__ZxR_GuestLoginUIPatched == true then
+    local hookUpdate = _zxr_hook_method(mod, "UpdateLoginButtons", function(originalUpdateLoginButtons)
+        return function(self, ...)
+            _G.__GhopLoginUIInstance = self
+            local result = originalUpdateLoginButtons(self, ...)
+            pcall(function()
+                self.loginChannels = _zxr_ensure_guest_channel_list(self.loginChannels)
+            end)
+            _zxr_guest_log("UpdateLoginButtons patched")
+            return result
+        end
+    end)
+    local hookClick = _zxr_hook_method(mod, "OnClickLogin", function(originalOnClickLogin)
+        return function(self, ...)
+            _G.__GhopLoginUIInstance = self
+            local channel = ...
+            if channel == _zxr_get_guest_channel_value() then
+                pcall(_zxr_prepare_fresh_guest_login)
+                _zxr_mark_guest_auto_name_pending()
+                _zxr_guest_log("Guest OnClickLogin hit")
+            end
+            return originalOnClickLogin(self, ...)
+        end
+    end)
+    if hookUpdate or hookClick then
+        _zxr_guest_log("Patched Login_UI guest flow")
         return true
     end
-    if type(mod.UpdateLoginButtons) ~= "function" or type(mod.OnClickLogin) ~= "function" then
-        return false
-    end
-    local originalUpdateLoginButtons = mod.UpdateLoginButtons
-    mod.UpdateLoginButtons = function(self, ...)
-        _G.__GhopLoginUIInstance = self
-        local result = originalUpdateLoginButtons(self, ...)
-        self.loginChannels = _zxr_ensure_guest_channel_list(self.loginChannels)
-        _zxr_guest_log("UpdateLoginButtons patched")
-        return result
-    end
-    local originalOnClickLogin = mod.OnClickLogin
-    mod.OnClickLogin = function(self, ...)
-        local channel = ...
-        if channel == _zxr_get_guest_channel_value() then
-            pcall(_zxr_prepare_fresh_guest_login)
-            _zxr_mark_guest_auto_name_pending()
-            _zxr_guest_log("Guest OnClickLogin hit")
-        end
-        return originalOnClickLogin(self, ...)
-    end
-    mod.__ZxR_GuestLoginUIPatched = true
-    _zxr_guest_log("Patched Login_UI guest flow")
-    return true
+    return false
 end
 
 local function _zxr_patch_imsdk_interface_module(mod)
     if type(mod) ~= "table" then
         return false
     end
-    if mod.__ZxR_GuestResetIMSDKPatched == true then
-        return true
-    end
     local patchedAny = false
-    if type(mod.Login) == "function" then
-        local originalLogin = mod.Login
-        mod.Login = function(self, loginType, extraJson, skipLocalCacheCheck)
+    if _zxr_hook_method(mod, "Login", function(originalLogin)
+        return function(self, loginType, extraJson, skipLocalCacheCheck)
             if _zxr_is_guest_login_type(loginType)
                 and rawget(_G, "ZxR_GuestResetRequested") == true then
                 pcall(_zxr_prepare_fresh_guest_login)
@@ -998,11 +1058,11 @@ local function _zxr_patch_imsdk_interface_module(mod)
             end
             return originalLogin(self, loginType, extraJson, skipLocalCacheCheck)
         end
+    end) then
         patchedAny = true
     end
-    if type(mod.ForbidLoginWithLocalCache) == "function" then
-        local originalForbid = mod.ForbidLoginWithLocalCache
-        mod.ForbidLoginWithLocalCache = function(self, imsdkLoginChannelId, ...)
+    if _zxr_hook_method(mod, "ForbidLoginWithLocalCache", function(originalForbid)
+        return function(self, imsdkLoginChannelId, ...)
             if _zxr_is_guest_imsdk_channel(imsdkLoginChannelId)
                 and rawget(_G, "ZxR_GuestResetRequested") == true then
                 _zxr_guest_log("Forbidding guest local-cache login path")
@@ -1013,11 +1073,11 @@ local function _zxr_patch_imsdk_interface_module(mod)
             end
             return originalForbid(self, imsdkLoginChannelId, ...)
         end
+    end) then
         patchedAny = true
     end
-    if type(mod.OnMSDKLogin) == "function" then
-        local originalOnMSDKLogin = mod.OnMSDKLogin
-        mod.OnMSDKLogin = function(self, ...)
+    if _zxr_hook_method(mod, "OnMSDKLogin", function(originalOnMSDKLogin)
+        return function(self, ...)
             local result = originalOnMSDKLogin(self, ...)
             if rawget(_G, "__ZxR_GuestResetActiveAttempt") == true then
                 _G.__ZxR_GuestResetActiveAttempt = false
@@ -1025,14 +1085,13 @@ local function _zxr_patch_imsdk_interface_module(mod)
             end
             return result
         end
+    end) then
         patchedAny = true
     end
-    if not patchedAny then
-        return false
+    if patchedAny then
+        _zxr_guest_log("Patched IMSDK guest reset flow")
     end
-    mod.__ZxR_GuestResetIMSDKPatched = true
-    _zxr_guest_log("Patched IMSDK guest reset flow")
-    return true
+    return patchedAny
 end
 
 local function _zxr_try_patch_imsdk_interface()
@@ -1051,33 +1110,33 @@ local function _zxr_patch_revise_name_module(mod)
     if type(mod) ~= "table" then
         return false
     end
-    if mod.__ZxR_GuestRenamePatched == true then
-        return true
-    end
-    if type(mod.OnShow) ~= "function" or type(mod.RealModifyName) ~= "function" then
+    local _, fnReal = _zxr_resolve_method_target(mod, "RealModifyName")
+    if type(fnReal) ~= "function" then
         return false
     end
-    local originalOnShow = mod.OnShow
-    mod.OnShow = function(self, ...)
-        local result = originalOnShow(self, ...)
-        if self and self._modifyType == 0 and _zxr_is_guest_auto_name_pending() then
-            local generatedName = _G.ZxR_GetGuestGeneratedName()
-            self._roleName = generatedName
-            if self.UIRoot and self.UIRoot.EditableText_0 and self.UIRoot.EditableText_0.SetText then
-                pcall(function()
-                    self.UIRoot.EditableText_0:SetText(generatedName)
-                end)
+    if not _zxr_hook_method(mod, "OnShow", function(originalOnShow)
+        return function(self, ...)
+            local result = originalOnShow(self, ...)
+            if self and self._modifyType == 0 and _zxr_is_guest_auto_name_pending() then
+                local generatedName = _G.ZxR_GetGuestGeneratedName()
+                pcall(function() self._roleName = generatedName end)
+                if self.UIRoot and self.UIRoot.EditableText_0 and self.UIRoot.EditableText_0.SetText then
+                    pcall(function()
+                        self.UIRoot.EditableText_0:SetText(generatedName)
+                    end)
+                end
+                if self._UpdatePanel then
+                    pcall(self._UpdatePanel, self)
+                end
+                _G.ZxR_GuestAutoNamePending = false
+                _G.ZxR_GuestAutoNameExpireAt = 0
+                _zxr_guest_log("Prefilled guest name: " .. tostring(generatedName))
             end
-            if self._UpdatePanel then
-                pcall(self._UpdatePanel, self)
-            end
-            _G.ZxR_GuestAutoNamePending = false
-            _G.ZxR_GuestAutoNameExpireAt = 0
-            _zxr_guest_log("Prefilled guest name: " .. tostring(generatedName))
+            return result
         end
-        return result
+    end) then
+        return false
     end
-    mod.__ZxR_GuestRenamePatched = true
     _zxr_guest_log("Patched revise_name guest prefill flow")
     return true
 end
@@ -1106,10 +1165,14 @@ end
 
 local function _zxr_try_patch_loaded_modules()
     local patchedAny = false
-    if _zxr_try_patch_login_module() then patchedAny = true end
-    if _zxr_try_patch_login_ui_direct() then patchedAny = true end
-    if _zxr_try_patch_loaded_revise_name() then patchedAny = true end
-    if _zxr_try_patch_imsdk_interface() then patchedAny = true end
+    local ok1, r1 = pcall(_zxr_try_patch_login_module)
+    if ok1 and r1 then patchedAny = true end
+    local ok2, r2 = pcall(_zxr_try_patch_login_ui_direct)
+    if ok2 and r2 then patchedAny = true end
+    local ok3, r3 = pcall(_zxr_try_patch_loaded_revise_name)
+    if ok3 and r3 then patchedAny = true end
+    local ok4, r4 = pcall(_zxr_try_patch_imsdk_interface)
+    if ok4 and r4 then patchedAny = true end
     if patchedAny then
         _zxr_guest_log("Guest hooks installed")
     end
@@ -1122,9 +1185,9 @@ end
 
 _G.GhopTriggerLuaGuestLogin = function()
     if rawget(_G, "__GHOP_AUTO_CLICK_DONE") == true then
-        return true
+        return true, "already_done"
     end
-    _zxr_try_patch_loaded_modules()
+    pcall(_zxr_try_patch_loaded_modules)
     local ui = rawget(_G, "__GhopLoginUIInstance")
     if not ui then
         local okMgr, UIManager = pcall(require, "client.slua_ui_framework.manager")
@@ -1136,21 +1199,36 @@ _G.GhopTriggerLuaGuestLogin = function()
         end
     end
     if not ui then
-        return false
+        return false, "login_ui_not_mounted"
     end
     local guestChan = _zxr_get_guest_channel_value()
-    if type(ui.OnClickLogin) == "function" then
-        _G.__GHOP_AUTO_CLICK_DONE = true
-        pcall(function() ui:OnClickLogin(guestChan) end)
-        _zxr_guest_log("Auto-triggered ui:OnClickLogin(guest)")
-        return true
-    elseif type(ui.OnClickGuestLogin) == "function" then
-        _G.__GHOP_AUTO_CLICK_DONE = true
-        pcall(function() ui:OnClickGuestLogin() end)
-        _zxr_guest_log("Auto-triggered ui:OnClickGuestLogin()")
-        return true
+    local fnClick = nil
+    local okFn1, f1 = pcall(function() return ui.OnClickLogin end)
+    if okFn1 and type(f1) == "function" then
+        fnClick = f1
     end
-    return false
+    if fnClick then
+        _G.__GHOP_AUTO_CLICK_DONE = true
+        local okCall, errCall = pcall(fnClick, ui, guestChan)
+        if not okCall then
+            _G.__GHOP_AUTO_CLICK_DONE = false
+            return false, "OnClickLogin_err:" .. tostring(errCall)
+        end
+        _zxr_guest_log("Auto-triggered ui:OnClickLogin(guest)")
+        return true, "clicked_OnClickLogin"
+    end
+    local okFn2, f2 = pcall(function() return ui.OnClickGuestLogin end)
+    if okFn2 and type(f2) == "function" then
+        _G.__GHOP_AUTO_CLICK_DONE = true
+        local okCall, errCall = pcall(f2, ui)
+        if not okCall then
+            _G.__GHOP_AUTO_CLICK_DONE = false
+            return false, "OnClickGuestLogin_err:" .. tostring(errCall)
+        end
+        _zxr_guest_log("Auto-triggered ui:OnClickGuestLogin()")
+        return true, "clicked_OnClickGuestLogin"
+    end
+    return false, "no_click_method_on_ui"
 end
 
 pcall(function()
@@ -1591,21 +1669,29 @@ end)
                     triggerCode += "_G.__GHOP_AUTO_CLICK_DONE = false;\n";
                 if (!safeName.empty())
                     triggerCode += "_G.ZxR_GuestGeneratedName = \"" + safeName + "\";\n";
-                triggerCode += "if _G.GhopTriggerLuaGuestLogin then local ok = _G.GhopTriggerLuaGuestLogin(); _G.__GHOP_LAST_TRIGGER_OK = ok end\n";
+                triggerCode += "if _G.GhopTriggerLuaGuestLogin then\n"
+                               "  local ok, reason = _G.GhopTriggerLuaGuestLogin()\n"
+                               "  if not ok then error(tostring(reason or 'lua_trigger_failed')) end\n"
+                               "else\n"
+                               "  error('missing_GhopTriggerLuaGuestLogin')\n"
+                               "end\n";
 
                 int attempt = g_loginAttempts.fetch_add(1, std::memory_order_relaxed) + 1;
                 if (ExecLuaBufferLocked(L, triggerCode, "GhopLuaGuestTrigger"))
                 {
-                    // Check if Login_UIBP was actually mounted & clicked (__GHOP_LAST_TRIGGER_OK / __GHOP_AUTO_CLICK_DONE)
-                    // ExecLuaBufferLocked ran GhopTriggerLuaGuestLogin; check status via separate tiny lua check?
-                    // Even simpler: mark auto-triggered once __GHOP_LAST_TRIGGER_OK wasn't false via error(nil)? No, read boolean cleanly via string/print or mark attempt!
-                    // Actually let's inspect _G.__GHOP_AUTO_CLICK_DONE cleanly inside Lua or return error message ONLY if ui missing!
+                    g_luaAutoTriggered.store(true, std::memory_order_release);
+                    g_manualTrigger.store(false, std::memory_order_release);
+                    g_statusMsg = "Lua Guest Login triggered (attempt " + std::to_string(attempt) + ")";
+                    __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
+                        "GuestSys: Lua GhopTriggerLuaGuestLogin SUCCEEDED (attempt %d, reset=%d)",
+                        attempt, g_luaResetPending.load(std::memory_order_relaxed) ? 1 : 0);
                 }
-                g_manualTrigger.store(false, std::memory_order_release);
-                g_statusMsg = "Lua Guest Login attempted (" + std::to_string(attempt) + ")";
-                __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
-                    "GuestSys: Lua GhopTriggerLuaGuestLogin invoked (attempt %d, reset=%d)",
-                    attempt, g_luaResetPending.load(std::memory_order_relaxed) ? 1 : 0);
+                else
+                {
+                    g_manualTrigger.store(false, std::memory_order_release);
+                    __android_log_print(ANDROID_LOG_WARN, "GhopGhop",
+                        "GuestSys: Lua GhopTriggerLuaGuestLogin waiting UI (attempt %d)", attempt);
+                }
                 return;
             }
         }
