@@ -855,9 +855,9 @@ end)
     static double            g_lastTickSec = -10.0;
 
     static int (*s_luaL_loadbufferx)(void *L, const char *buff, size_t size, const char *name, const char *mode) = nullptr;
-    static int (*s_lua_pcall)(void *L, int nargs, int nresults, int errfunc) = nullptr;
+    static int (*s_lua_pcall)(void *L, int nargs, int nresults, int errfunc, intptr_t ctx, void *k) = nullptr;
     static int64_t (*s_getStateObj)(int a1) = nullptr;
-    static const char *(*s_lua_tostring)(void *L, int index) = nullptr;
+    static const char *(*s_lua_tostring)(void *L, int index, size_t *len) = nullptr;
 
     inline std::string TrimStr(std::string s)
     {
@@ -1015,16 +1015,12 @@ end)
                             g_cachedUid.c_str(), g_cachedName.c_str());
     }
 
-    // Fix #64: crash gate for Lua offsets.
-    // Independent capstone check on current BGMI 4.7.0 libUE4.so (238 MB, ARM64):
-    //   0x703ffb4 = mid-function `bl #0x8c30f30` (calling it caused GameThread SIGSEGV)
-    //   0x70405d0 = mid-function `cmp w8, #0`
-    //   0xb761700 = mid-function `mov w1, wzr` (entry is 0xb7616f0)
-    //   0xb785b3c = prologue, but Lua signature/behavior not yet end-to-end verified
-    // Until all 4 offsets are re-derived and verified end-to-end for this exact
-    // libUE4.so build, leave Lua unbound so GetLuaStateSafe()/TickLuaOnGameThread()
-    // safely no-op instead of faulting the GameThread.
-    #define GUEST_LUA_OFFSETS_VERIFIED 0
+    // Fix #66: verified BGMI 4.7.0 libUE4.so Lua offsets from Ghidra + llvm-objdump ABI check:
+    //   0xB96C15C = luaL_loadbufferx(L, buff, size, name, mode)  [5 args]
+    //   0xB947BB8 = lua_pcallk(L, nargs, nresults, errfunc, ctx, k) [6 args]
+    //   0xC67D244 = GetLuaStateObj(idx) -> SluaState* (+0x50 = lua_State*)
+    //   0xB945FD8 = lua_tolstring(L, idx, size_t *len)           [3 args]
+    #define GUEST_LUA_OFFSETS_VERIFIED 1
 
     inline void BindLua(uintptr_t ue4Base)
     {
@@ -1035,15 +1031,15 @@ end)
         s_getStateObj      = nullptr;
         s_lua_tostring     = nullptr;
         g_luaBound.store(false, std::memory_order_release);
-        __android_log_print(ANDROID_LOG_WARN, "GhopGhop",
-            "GuestSys::BindLua skipped: 4 Lua offsets not verified for this libUE4.so build (crash-safe)");
         return;
 #else
-        s_luaL_loadbufferx = reinterpret_cast<int (*)(void *, const char *, size_t, const char *, const char *)>(ue4Base + 0xB785B3C);
-        s_lua_pcall        = reinterpret_cast<int (*)(void *, int, int, int)>(ue4Base + 0xB761700);
-        s_getStateObj      = reinterpret_cast<int64_t (*)(int)>(ue4Base + 0x703ffb4);
-        s_lua_tostring     = reinterpret_cast<const char *(*)(void *, int)>(ue4Base + 0x70405d0);
+        s_luaL_loadbufferx = reinterpret_cast<int (*)(void *, const char *, size_t, const char *, const char *)>(ue4Base + 0xB96C15C);
+        s_lua_pcall        = reinterpret_cast<int (*)(void *, int, int, int, intptr_t, void *)>(ue4Base + 0xB947BB8);
+        s_getStateObj      = reinterpret_cast<int64_t (*)(int)>(ue4Base + 0xC67D244);
+        s_lua_tostring     = reinterpret_cast<const char *(*)(void *, int, size_t *)>(ue4Base + 0xB945FD8);
         g_luaBound.store(true, std::memory_order_release);
+        __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
+            "GuestSys::BindLua armed (UE4=0x%lx)", (unsigned long)ue4Base);
 #endif
     }
 
@@ -1071,12 +1067,12 @@ end)
         int rc = s_luaL_loadbufferx(L, code.c_str(), code.size(), chunkName, "t");
         if (rc == 0)
         {
-            int execRc = s_lua_pcall(L, 0, 0, 0);
+            int execRc = s_lua_pcall(L, 0, 0, 0, 0, nullptr);
             if (execRc == 0)
                 return true;
             if (s_lua_tostring)
             {
-                const char *err = s_lua_tostring(L, -1);
+                const char *err = s_lua_tostring(L, -1, nullptr);
                 if (err)
                 {
                     g_statusMsg = std::string("Lua runtime err: ") + err;
@@ -1087,7 +1083,7 @@ end)
         }
         if (s_lua_tostring)
         {
-            const char *err = s_lua_tostring(L, -1);
+            const char *err = s_lua_tostring(L, -1, nullptr);
             if (err)
             {
                 g_statusMsg = std::string("Lua load err: ") + err;
