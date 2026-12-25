@@ -16,9 +16,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-// BGMI-only (com.pubg.imobile) Lua-driven Guest Login + Training Skip + Full Reset
-// Combines verified BGMI 4.7.0 Slua VM bindings with ZxR Guest Lua hooks (5_6140960122609870007.lua)
-// and native FrontendHUD/IMSDK lifecycle safety guards (zero black screen, zero re-login churn).
+// BGMI-only (com.pubg.imobile) 100% Native C++ Offset/SDK Guest Auto-Login + Training Skip + Full Reset
+// Zero Lua VM hooks, zero XLOX scripts/widgets.
 namespace GuestSys
 {
     static constexpr const char *kBgmiDataPath     = "/storage/emulated/0/Android/data/com.pubg.imobile/files/";
@@ -32,33 +31,19 @@ namespace GuestSys
     static std::string g_cachedUid;
     static std::string g_cachedName;
     static std::string g_cachedOpenId;
-    static std::string g_statusMsg = "Ready (BGMI Lua Guest Login)";
+    static std::string g_statusMsg = "Ready (Native Offset Guest Login)";
 
     static std::atomic<bool> g_hudReady{false};
-    static std::atomic<bool> g_luaBound{false};
-    static std::atomic<bool> g_luaInjected{false};
-    static std::atomic<bool> g_luaResetPending{false};
-    static std::atomic<bool> g_luaAutoTriggered{false};
-    static std::atomic<bool> g_updateFinished{false};
-    static std::atomic<bool> g_enteredLobby{false};
     static std::atomic<bool> g_guestLoggedIn{false};
     static std::atomic<bool> g_manualTrigger{false};
     static std::atomic<bool> g_openIdFlagWritten{false};
     static std::atomic<bool> g_pendingInMemoryLogout{false};
     static std::atomic<bool> g_pendingAutoLoginAfterReset{false};
     static std::atomic<int>  g_loginAttempts{0};
-    static std::atomic<int>  g_luaInjectAttempts{0};
     static std::atomic<int>  g_openIdCheckAttempts{0};
     static double            g_hudFirstSeenSec = -1.0;
-    static double            g_updateFinishedSec = -1.0;
     static double            g_lastTickSec = -10.0;
     static double            g_lastCacheScanSec = -10.0;
-
-    // Verified BGMI 4.7.0 Slua VM function pointers (exact 5/6/1/3 arg ABIs)
-    static int (*s_luaL_loadbufferx)(void *L, const char *buff, size_t size, const char *name, const char *mode) = nullptr;
-    static int (*s_lua_pcallk)(void *L, int nargs, int nresults, int errfunc, intptr_t ctx, void *k) = nullptr;
-    static int64_t (*s_getLuaStateObj)(int idx) = nullptr;
-    static const char *(*s_lua_tolstring)(void *L, int idx, size_t *len) = nullptr;
 
     // Cached native UE4 classes & UFunctions resolved in a single fast pass
     struct NativeGuestCache
@@ -78,7 +63,6 @@ namespace GuestSys
         SDK::UFunction *fnImsdkGetChanNick = nullptr; // Fix #66: real guest nickname
         SDK::UFunction *fnImsdkGetPlat    = nullptr;
         SDK::UFunction *fnImsdkGetLastCh  = nullptr;
-        SDK::UFunction *fnImsdkSaveLastCh = nullptr;
         SDK::UFunction *fnImsdkSetChannel = nullptr;
         SDK::UFunction *fnImsdkSetType    = nullptr;
         SDK::UFunction *fnImsdkStrToChan  = nullptr;
@@ -201,11 +185,6 @@ namespace GuestSys
             {
                 if (obj->GetFullName() == "Function ClientNet.IMSDKHelper.GetLastIMSDKChannelID")
                     g_cache.fnImsdkGetLastCh = static_cast<SDK::UFunction *>(obj);
-            }
-            else if (shortName == "SaveLastIMSDKChannelID")
-            {
-                if (obj->GetFullName() == "Function ClientNet.IMSDKHelper.SaveLastIMSDKChannelID")
-                    g_cache.fnImsdkSaveLastCh = static_cast<SDK::UFunction *>(obj);
             }
             else if (shortName == "SetChannel")
             {
@@ -492,9 +471,6 @@ namespace GuestSys
     inline void InitOnStartup()
     {
         std::lock_guard<std::mutex> lock(g_guestMutex);
-        // Fix #74: Guest login ALWAYS default ON at startup.
-        AutoGuestLogin = true;
-        GuestSkipTraining = true;
         RefreshCachedIdentityLocked();
 
         if (!AutoGuestLogin)
@@ -582,18 +558,6 @@ namespace GuestSys
 
     inline void PerformInMemoryLogoutLocked(SDK::UGameFrontendHUD *hud, SDK::UIMSDKHelper *imsdk)
     {
-        // Fix #69: 5s debounce so double-tapping "New Guest ID" / "Reset Guest Data"
-        // cannot run ClearLoginResult twice within a second and kick the session.
-        static double s_lastClearSec = -100.0;
-        double nowClear = GhopOverlay::GetMonotonicSeconds();
-        if (nowClear - s_lastClearSec < 5.0)
-        {
-            __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
-                "GuestSys: ClearLoginResult debounced (%.1fs since last)", nowClear - s_lastClearSec);
-            return;
-        }
-        s_lastClearSec = nowClear;
-
         if (Tools::IsPtrValid(hud))
             hud->bAutoLoginEnable = false;
 
@@ -609,646 +573,15 @@ namespace GuestSys
         __android_log_print(ANDROID_LOG_INFO, "GhopGhop", "GuestSys: In-memory IMSDK ClearLoginResult executed");
     }
 
-    // Verified BGMI 4.7.0 libUE4.so Slua VM offsets:
-    //   0xB96C15C = luaL_loadbufferx(L, buff, size, name, mode)  [5 args]
-    //   0xB947BB8 = lua_pcallk(L, nargs, nresults, errfunc, ctx, k) [6 args]
-    //   0xC67D244 = GetLuaStateObj(idx) -> SluaState* (+0x50 = lua_State*)
-    //   0xB945FD8 = lua_tolstring(L, idx, size_t *len)           [3 args]
-    inline void BindLua(uintptr_t ue4Base)
-    {
-        if (!ue4Base)
-            return;
-        s_luaL_loadbufferx = reinterpret_cast<int (*)(void *, const char *, size_t, const char *, const char *)>(ue4Base + 0xB96C15C);
-        s_lua_pcallk       = reinterpret_cast<int (*)(void *, int, int, int, intptr_t, void *)>(ue4Base + 0xB947BB8);
-        s_getLuaStateObj   = reinterpret_cast<int64_t (*)(int)>(ue4Base + 0xC67D244);
-        s_lua_tolstring    = reinterpret_cast<const char *(*)(void *, int, size_t *)>(ue4Base + 0xB945FD8);
-        g_luaBound.store(true, std::memory_order_release);
-        __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
-            "GuestSys::BindLua armed (UE4=0x%lx)", (unsigned long)ue4Base);
-    }
-
-    inline void *GetLuaStateSafe()
-    {
-        if (!s_getLuaStateObj || !g_luaBound.load(std::memory_order_acquire))
-            return nullptr;
-        for (int i = 0; i < 16; ++i)
-        {
-            int64_t result = s_getLuaStateObj(i);
-            if (result > 0x10000000LL && Tools::IsPtrValid(reinterpret_cast<void *>(result)))
-            {
-                void *L = *reinterpret_cast<void **>(result + 80);
-                if (Tools::IsPtrValid(L))
-                    return L;
-            }
-        }
-        return nullptr;
-    }
-
-    inline bool ExecLuaBufferLocked(void *L, const std::string &code, const char *chunkName)
-    {
-        if (!L || !s_luaL_loadbufferx || !s_lua_pcallk)
-            return false;
-        int rc = s_luaL_loadbufferx(L, code.c_str(), code.size(), chunkName, "t");
-        if (rc == 0)
-        {
-            int execRc = s_lua_pcallk(L, 0, 0, 0, 0, nullptr);
-            if (execRc == 0)
-                return true;
-            if (s_lua_tolstring)
-            {
-                const char *err = s_lua_tolstring(L, -1, nullptr);
-                if (err)
-                {
-                    g_statusMsg = std::string("Lua runtime err: ") + err;
-                    __android_log_print(ANDROID_LOG_ERROR, "GhopGhop", "[GuestLua] %s", err);
-                }
-            }
-            return false;
-        }
-        if (s_lua_tolstring)
-        {
-            const char *err = s_lua_tolstring(L, -1, nullptr);
-            if (err)
-            {
-                g_statusMsg = std::string("Lua load err: ") + err;
-                __android_log_print(ANDROID_LOG_ERROR, "GhopGhop", "[GuestLua] load err: %s", err);
-            }
-        }
-        return false;
-    }
-
-    // Adapted directly from /storage/emulated/0/guest/5_6140960122609870007.lua
-    // with forward-declaration fix (_zxr_patch_login_ui_module) and Login_UIBP auto-click bridge.
-    static constexpr const char *kZxRGuestLuaScript = R"lua(
-local function ZxRLog(msg)
-    pcall(print, "[ZxR] " .. tostring(msg))
-end
-
-_G.ZxRLog = ZxRLog
-
-local function _zxr_append_native_log(msg)
-    local logs = rawget(_G, "__ZxR_CPP_LOGS")
-    if type(logs) ~= "table" then
-        logs = {}
-        _G.__ZxR_CPP_LOGS = logs
-    end
-    logs[#logs + 1] = "[" .. tostring(os.time() or 0) .. "] " .. tostring(msg)
-    if #logs > 128 then
-        table.remove(logs, 1)
-    end
-    _G.__ZxR_CPP_LOG_COUNT = #logs
-    return true
-end
-
-_G.__ZxR_GUEST_SCRIPT_LOADED = true
-
-local function ZxR_FlushConfigNow()
-    local cfg = rawget(_G, "ZxR_ConfigState")
-    if type(cfg) ~= "table" then
-        return false
-    end
-    local ok, encoded = pcall(function()
-        if type(json) == "table" and json.encode then
-            return json.encode(cfg)
-        end
-        local parts = {}
-        for k, v in pairs(cfg) do
-            parts[#parts + 1] = tostring(k) .. "=" .. tostring(v)
-        end
-        return table.concat(parts, ";")
-    end)
-    if ok then
-        _G.__ZxR_LastConfigDump = encoded
-        return true
-    end
-    return false
-end
-
-_G.ZxR_FlushConfigNow = ZxR_FlushConfigNow
-
-local function _zxr_guest_log(msg)
-    _zxr_append_native_log(msg)
-    local logger = rawget(_G, "ZxRLog")
-    if type(logger) == "function" then
-        pcall(logger, "[GuestLogin] " .. tostring(msg))
-        return
-    end
-    pcall(print, "[ZxR][GuestLogin] " .. tostring(msg))
-end
-
-local function _zxr_seed_guest_random()
-    if rawget(_G, "__ZxR_GuestRandomSeeded") == true then
-        return
-    end
-    local seed = os.time() or 1
-    local clock = os.clock and os.clock() or 0
-    math.randomseed(seed + math.floor(clock * 100000))
-    _G.__ZxR_GuestRandomSeeded = true
-end
-
-local function _zxr_get_guest_channel_value()
-    local shareSource = rawget(_G, "ShareSource")
-    if type(shareSource) == "table" and shareSource.Guest ~= nil then
-        return shareSource.Guest
-    end
-    return "guest"
-end
-
-local function _zxr_get_guest_imsdk_channel()
-    local channel = rawget(_G, "BP_ENUM_IMSDK_CHANNEL_GUEST")
-    if type(channel) == "number" then
-        return channel
-    end
-    return nil
-end
-
-local function _zxr_is_guest_login_type(loginType)
-    local shareSource = rawget(_G, "ShareSource")
-    if type(shareSource) == "table"
-        and shareSource.Guest ~= nil
-        and loginType == shareSource.Guest then
-        return true
-    end
-    return loginType == _zxr_get_guest_channel_value()
-end
-
-local function _zxr_is_guest_imsdk_channel(channelId)
-    local guestChannel = _zxr_get_guest_imsdk_channel()
-    return type(channelId) == "number"
-        and type(guestChannel) == "number"
-        and channelId == guestChannel
-end
-
-local function _zxr_table_contains(list, value)
-    if type(list) ~= "table" then
-        return false
-    end
-    for _, currentValue in ipairs(list) do
-        if currentValue == value then
-            return true
-        end
-    end
-    return false
-end
-
-local function _zxr_ensure_guest_channel_list(list)
-    local guestChannel = _zxr_get_guest_channel_value()
-    if type(list) ~= "table" then
-        list = {}
-    end
-    if not _zxr_table_contains(list, guestChannel) then
-        list[#list + 1] = guestChannel
-        _zxr_guest_log("Injected guest channel into login list")
-    end
-    return list
-end
-
-local function _zxr_generate_guest_name()
-    _zxr_seed_guest_random()
-    local prefix = "HyperX_"
-    local charset = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-    local suffix = {}
-    for index = 1, 6 do
-        local randomIndex = math.random(1, #charset)
-        suffix[#suffix + 1] = charset:sub(randomIndex, randomIndex)
-    end
-    local generatedName = prefix .. table.concat(suffix)
-    if #generatedName > 14 then
-        generatedName = generatedName:sub(1, 14)
-    end
-    _G.ZxR_GuestGeneratedName = generatedName
-    return generatedName
-end
-
-local function _zxr_consume_guest_reset_flag(reason)
-    local cfg = rawget(_G, "ZxR_ConfigState")
-    if type(cfg) == "table" then
-        cfg.guestReset = false
-    end
-    _G.ZxR_GuestResetRequested = false
-    if type(rawget(_G, "MarkConfigDirty")) == "function" then
-        pcall(_G.MarkConfigDirty)
-    end
-    if type(rawget(_G, "ZxR_FlushConfigNow")) == "function" then
-        pcall(_G.ZxR_FlushConfigNow)
-    end
-    _zxr_guest_log("Consumed guestReset flag: " .. tostring(reason or "guest_login"))
-end
-
-local function _zxr_prepare_fresh_guest_login()
-    if rawget(_G, "ZxR_GuestResetRequested") ~= true then
-        return false
-    end
-    _G.__ZxR_GuestResetActiveAttempt = true
-    pcall(function()
-        if Client and Client.ClearChannelID then
-            Client.ClearChannelID(NetInterface)
-        else
-            local okSH, ScriptHelper = pcall(import, "ScriptHelperClient")
-            if okSH and ScriptHelper and ScriptHelper.ClearChannelID then
-                ScriptHelper.ClearChannelID(NetInterface)
-            end
-        end
-    end)
-    _zxr_guest_log("Requested fresh guest login path")
-    return true
-end
-
-_G.ZxR_GetGuestGeneratedName = function()
-    local currentName = rawget(_G, "ZxR_GuestGeneratedName")
-    if type(currentName) == "string" and #currentName > 0 then
-        return currentName
-    end
-    return _zxr_generate_guest_name()
-end
-
-local function _zxr_mark_guest_auto_name_pending()
-    local currentName = rawget(_G, "ZxR_GuestGeneratedName")
-    if type(currentName) ~= "string" or #currentName == 0 then
-        _G.ZxR_GuestGeneratedName = _zxr_generate_guest_name()
-    end
-    _G.ZxR_GuestAutoNamePending = true
-    _G.ZxR_GuestAutoNameExpireAt = (os.time() or 0) + 120
-    _zxr_guest_log("Prepared guest auto-name: " .. tostring(_G.ZxR_GuestGeneratedName))
-end
-
-local function _zxr_is_guest_auto_name_pending()
-    if rawget(_G, "ZxR_GuestAutoNamePending") ~= true then
-        return false
-    end
-    local expiresAt = tonumber(rawget(_G, "ZxR_GuestAutoNameExpireAt")) or 0
-    local now = os.time() or 0
-    if expiresAt > 0 and now > expiresAt then
-        _G.ZxR_GuestAutoNamePending = false
-        _G.ZxR_GuestAutoNameExpireAt = 0
-        return false
-    end
-    return true
-end
-
-local _zxr_patched_methods = setmetatable({}, { __mode = "k" })
-
-local function _zxr_get_patched_state(target)
-    local state = _zxr_patched_methods[target]
-    if type(state) ~= "table" then
-        state = {}
-        _zxr_patched_methods[target] = state
-    end
-    return state
-end
-
-local function _zxr_resolve_method_target(tbl, key)
-    if type(tbl) ~= "table" then
-        return nil, nil
-    end
-    local fn = rawget(tbl, key)
-    if type(fn) == "function" then
-        return tbl, fn
-    end
-    local inner = rawget(tbl, "__inner_impl")
-    if type(inner) == "table" then
-        fn = rawget(inner, key)
-        if type(fn) == "function" then
-            return inner, fn
-        end
-    end
-    local mt = getmetatable(tbl)
-    local idx = mt and rawget(mt, "__index")
-    if type(idx) == "table" then
-        fn = rawget(idx, key)
-        if type(fn) == "function" then
-            return idx, fn
-        end
-    end
-    local okGet, val = pcall(function() return tbl[key] end)
-    if okGet and type(val) == "function" then
-        return tbl, val
-    end
-    return nil, nil
-end
-
-local function _zxr_hook_method(tbl, key, makeWrapper)
-    local target, orig = _zxr_resolve_method_target(tbl, key)
-    if not target or type(orig) ~= "function" then
-        return false
-    end
-    local state = _zxr_get_patched_state(target)
-    local hookKey = tostring(key)
-    if state[hookKey] == true then
-        return true
-    end
-    local wrapper = makeWrapper(orig)
-    local okRaw = pcall(rawset, target, key, wrapper)
-    if not okRaw then
-        local okNormal = pcall(function() target[key] = wrapper end)
-        if not okNormal then
-            return false
-        end
-    end
-    state[hookKey] = true
-    return true
-end
-
-local function _zxr_patch_login_module_instance(loginModule)
-    if type(loginModule) ~= "table" then
-        return false
-    end
-    local state = _zxr_patched_methods[loginModule]
-    if type(state) == "table" and state["GetLoginTypeList"] == true then
-        return true
-    end
-    if not _zxr_hook_method(loginModule, "GetLoginTypeList", function(originalGetLoginTypeList)
-        return function(self, ...)
-            local result = originalGetLoginTypeList(self, ...)
-            return _zxr_ensure_guest_channel_list(result)
-        end
-    end) then
-        return false
-    end
-    _zxr_guest_log("Patched login_module:GetLoginTypeList")
-    return true
-end
-
-local function _zxr_try_patch_login_module()
-    local okMM, ModuleManager = pcall(require, "client.module_framework.ModuleManager")
-    if not okMM or not ModuleManager or not ModuleManager.GetModule or not ModuleManager.LobbyModuleConfig then
-        return false
-    end
-    local okModule, loginModule = pcall(function()
-        return ModuleManager.GetModule(ModuleManager.LobbyModuleConfig.login_module)
-    end)
-    if okModule and loginModule then
-        return _zxr_patch_login_module_instance(loginModule)
-    end
-    return false
-end
-
-local _zxr_patch_login_ui_module
-
-local function _zxr_try_patch_login_ui_direct()
-    local okUI, LoginUI = pcall(require, "client.slua.umg.NewLogin.Login_UIBP")
-    if okUI and LoginUI and _zxr_patch_login_ui_module(LoginUI) then
-        return true
-    end
-    local okNewUI, NewLoginUI = pcall(require, "client.slua.umg.NewLogin.NewLogin_UIBP")
-    if okNewUI and NewLoginUI and _zxr_patch_login_ui_module(NewLoginUI) then
-        return true
-    end
-    if type(package) == "table" and type(package.loaded) == "table" then
-        for loadedName, loadedModule in pairs(package.loaded) do
-            if type(loadedName) == "string" and string.find(loadedName, "Login_UIBP", 1, true) then
-                if _zxr_patch_login_ui_module(loadedModule) then
-                    return true
-                end
-            end
-        end
-    end
-    return false
-end
-
-_zxr_patch_login_ui_module = function(mod)
-    if type(mod) ~= "table" then
-        return false
-    end
-    local hookUpdate = _zxr_hook_method(mod, "UpdateLoginButtons", function(originalUpdateLoginButtons)
-        return function(self, ...)
-            _G.__GhopLoginUIInstance = self
-            local result = originalUpdateLoginButtons(self, ...)
-            pcall(function()
-                self.loginChannels = _zxr_ensure_guest_channel_list(self.loginChannels)
-            end)
-            _zxr_guest_log("UpdateLoginButtons patched")
-            return result
-        end
-    end)
-    local hookClick = _zxr_hook_method(mod, "OnClickLogin", function(originalOnClickLogin)
-        return function(self, ...)
-            _G.__GhopLoginUIInstance = self
-            local channel = ...
-            if channel == _zxr_get_guest_channel_value() then
-                pcall(_zxr_prepare_fresh_guest_login)
-                _zxr_mark_guest_auto_name_pending()
-                _zxr_guest_log("Guest OnClickLogin hit")
-            end
-            return originalOnClickLogin(self, ...)
-        end
-    end)
-    if hookUpdate or hookClick then
-        _zxr_guest_log("Patched Login_UI guest flow")
-        return true
-    end
-    return false
-end
-
-local function _zxr_patch_imsdk_interface_module(mod)
-    if type(mod) ~= "table" then
-        return false
-    end
-    local patchedAny = false
-    if _zxr_hook_method(mod, "Login", function(originalLogin)
-        return function(self, loginType, extraJson, skipLocalCacheCheck)
-            if _zxr_is_guest_login_type(loginType)
-                and rawget(_G, "ZxR_GuestResetRequested") == true then
-                pcall(_zxr_prepare_fresh_guest_login)
-                skipLocalCacheCheck = true
-                _zxr_guest_log("Forced guest login to skip local cache")
-            end
-            if _zxr_is_guest_login_type(loginType) then
-                _zxr_guest_log("IMSDK Login guest path")
-            end
-            return originalLogin(self, loginType, extraJson, skipLocalCacheCheck)
-        end
-    end) then
-        patchedAny = true
-    end
-    if _zxr_hook_method(mod, "ForbidLoginWithLocalCache", function(originalForbid)
-        return function(self, imsdkLoginChannelId, ...)
-            if _zxr_is_guest_imsdk_channel(imsdkLoginChannelId)
-                and rawget(_G, "ZxR_GuestResetRequested") == true then
-                _zxr_guest_log("Forbidding guest local-cache login path")
-                return true
-            end
-            if _zxr_is_guest_imsdk_channel(imsdkLoginChannelId) then
-                _zxr_guest_log("ForbidLoginWithLocalCache guest path")
-            end
-            return originalForbid(self, imsdkLoginChannelId, ...)
-        end
-    end) then
-        patchedAny = true
-    end
-    if _zxr_hook_method(mod, "OnMSDKLogin", function(originalOnMSDKLogin)
-        return function(self, ...)
-            local result = originalOnMSDKLogin(self, ...)
-            if rawget(_G, "__ZxR_GuestResetActiveAttempt") == true then
-                _G.__ZxR_GuestResetActiveAttempt = false
-                pcall(_zxr_consume_guest_reset_flag, "imsdk_login_success")
-            end
-            return result
-        end
-    end) then
-        patchedAny = true
-    end
-    if patchedAny then
-        _zxr_guest_log("Patched IMSDK guest reset flow")
-    end
-    return patchedAny
-end
-
-local function _zxr_try_patch_imsdk_interface()
-    local okDirect, direct = pcall(require, "client.logic.login.logic_imsdk_interface")
-    if okDirect and direct then
-        return _zxr_patch_imsdk_interface_module(direct)
-    end
-    if type(package) ~= "table" or type(package.loaded) ~= "table" then
-        return false
-    end
-    direct = package.loaded["client.logic.login.logic_imsdk_interface"]
-    return _zxr_patch_imsdk_interface_module(direct)
-end
-
-local function _zxr_patch_revise_name_module(mod)
-    if type(mod) ~= "table" then
-        return false
-    end
-    local _, fnReal = _zxr_resolve_method_target(mod, "RealModifyName")
-    if type(fnReal) ~= "function" then
-        return false
-    end
-    if not _zxr_hook_method(mod, "OnShow", function(originalOnShow)
-        return function(self, ...)
-            local result = originalOnShow(self, ...)
-            if self and self._modifyType == 0 and _zxr_is_guest_auto_name_pending() then
-                local generatedName = _G.ZxR_GetGuestGeneratedName()
-                pcall(function() self._roleName = generatedName end)
-                if self.UIRoot and self.UIRoot.EditableText_0 and self.UIRoot.EditableText_0.SetText then
-                    pcall(function()
-                        self.UIRoot.EditableText_0:SetText(generatedName)
-                    end)
-                end
-                if self._UpdatePanel then
-                    pcall(self._UpdatePanel, self)
-                end
-                _G.ZxR_GuestAutoNamePending = false
-                _G.ZxR_GuestAutoNameExpireAt = 0
-                _zxr_guest_log("Prefilled guest name: " .. tostring(generatedName))
-            end
-            return result
-        end
-    end) then
-        return false
-    end
-    _zxr_guest_log("Patched revise_name guest prefill flow")
-    return true
-end
-
-local function _zxr_try_patch_loaded_revise_name()
-    local okDirect, direct = pcall(require, "client.slua.umg.WarDrobe.revise_name")
-    if okDirect and _zxr_patch_revise_name_module(direct) then
-        return true
-    end
-    if type(package) ~= "table" or type(package.loaded) ~= "table" then
-        return false
-    end
-    direct = package.loaded["revise_name"]
-    if _zxr_patch_revise_name_module(direct) then
-        return true
-    end
-    for loadedName, loadedModule in pairs(package.loaded) do
-        if type(loadedName) == "string" and string.find(loadedName, "revise_name", 1, true) then
-            if _zxr_patch_revise_name_module(loadedModule) then
-                return true
-            end
-        end
-    end
-    return false
-end
-
-local function _zxr_try_patch_loaded_modules()
-    local patchedAny = false
-    local ok1, r1 = pcall(_zxr_try_patch_login_module)
-    if ok1 and r1 then patchedAny = true end
-    local ok2, r2 = pcall(_zxr_try_patch_login_ui_direct)
-    if ok2 and r2 then patchedAny = true end
-    local ok3, r3 = pcall(_zxr_try_patch_loaded_revise_name)
-    if ok3 and r3 then patchedAny = true end
-    local ok4, r4 = pcall(_zxr_try_patch_imsdk_interface)
-    if ok4 and r4 then patchedAny = true end
-    if patchedAny then
-        _zxr_guest_log("Guest hooks installed")
-    end
-    return patchedAny
-end
-
-_G.ZxR_TryInstallGuestLoginHooks = function()
-    return _zxr_try_patch_loaded_modules()
-end
-
-_G.GhopTriggerLuaGuestLogin = function()
-    if rawget(_G, "__GHOP_AUTO_CLICK_DONE") == true then
-        return true, "already_done"
-    end
-    pcall(_zxr_try_patch_loaded_modules)
-    local ui = rawget(_G, "__GhopLoginUIInstance")
-    if not ui then
-        local okMgr, UIManager = pcall(require, "client.slua_ui_framework.manager")
-        if okMgr and UIManager and UIManager.GetUI and UIManager.UI_Config then
-            pcall(function()
-                ui = UIManager.GetUI(UIManager.UI_Config.Login_UIBP)
-                    or UIManager.GetUI(UIManager.UI_Config.NewLogin_UIBP)
-            end)
-        end
-    end
-    if not ui then
-        return false, "login_ui_not_mounted"
-    end
-    local guestChan = _zxr_get_guest_channel_value()
-    local fnClick = nil
-    local okFn1, f1 = pcall(function() return ui.OnClickLogin end)
-    if okFn1 and type(f1) == "function" then
-        fnClick = f1
-    end
-    if fnClick then
-        _G.__GHOP_AUTO_CLICK_DONE = true
-        local okCall, errCall = pcall(fnClick, ui, guestChan)
-        if not okCall then
-            _G.__GHOP_AUTO_CLICK_DONE = false
-            return false, "OnClickLogin_err:" .. tostring(errCall)
-        end
-        _zxr_guest_log("Auto-triggered ui:OnClickLogin(guest)")
-        return true, "clicked_OnClickLogin"
-    end
-    local okFn2, f2 = pcall(function() return ui.OnClickGuestLogin end)
-    if okFn2 and type(f2) == "function" then
-        _G.__GHOP_AUTO_CLICK_DONE = true
-        local okCall, errCall = pcall(f2, ui)
-        if not okCall then
-            _G.__GHOP_AUTO_CLICK_DONE = false
-            return false, "OnClickGuestLogin_err:" .. tostring(errCall)
-        end
-        _zxr_guest_log("Auto-triggered ui:OnClickGuestLogin()")
-        return true, "clicked_OnClickGuestLogin"
-    end
-    return false, "no_click_method_on_ui"
-end
-
-pcall(function()
-    local okTicker, ticker = pcall(require, "common.time_ticker")
-    if okTicker and ticker and ticker.AddTimerLoop then
-        ticker.AddTimerLoop(0, function()
-            pcall(_zxr_try_patch_loaded_modules)
-        end, -1, 1.0)
-    else
-        pcall(_zxr_try_patch_loaded_modules)
-    end
-end)
-)lua";
-
     inline bool NeedsGameThreadTick()
     {
-        if (AutoGuestLogin ||
-            g_pendingInMemoryLogout.load(std::memory_order_relaxed) ||
-            g_manualTrigger.load(std::memory_order_relaxed) ||
-            !g_luaInjected.load(std::memory_order_relaxed))
+        if (g_pendingInMemoryLogout.load(std::memory_order_relaxed) ||
+            g_manualTrigger.load(std::memory_order_relaxed))
+            return true;
+
+        if (AutoGuestLogin &&
+            !g_guestLoggedIn.load(std::memory_order_relaxed) &&
+            g_loginAttempts.load(std::memory_order_relaxed) < 4)
             return true;
 
         if (GuestSkipTraining &&
@@ -1337,86 +670,6 @@ end)
         }
     }
 
-    inline void ObserveLoginFlowEvent(const char *fnNm)
-    {
-        if (!fnNm) return;
-        if (strcmp(fnNm, "OnCheckUpdateStateFinished") == 0 ||
-            strcmp(fnNm, "OnNotUpdateFinished") == 0 ||
-            strcmp(fnNm, "OnRefreshAccountInfo") == 0)
-        {
-            if (!g_updateFinished.exchange(true, std::memory_order_acq_rel))
-                g_updateFinishedSec = GhopOverlay::GetMonotonicSeconds();
-        }
-        else if (strcmp(fnNm, "OnEnterLobbyReloadLocalizationResource") == 0 ||
-                 strcmp(fnNm, "GEMReportEnterLobbyEvent") == 0)
-        {
-            if (!g_enteredLobby.exchange(true, std::memory_order_acq_rel))
-            {
-                g_guestLoggedIn.store(true, std::memory_order_release);
-                g_manualTrigger.store(false, std::memory_order_release);
-                __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
-                    "GuestSys: Entered Lobby via %s -> Guest login complete", fnNm);
-            }
-        }
-    }
-
-    // While AutoGuestLogin is ON, lock login entrypoints to Guest (channel 5):
-    //  - ScriptHelperClient.Login / LoginWithExtraInfo -> force Channel=5
-    //  - ScriptHelperClient.GuestLogin -> block (opens MundoGoogleAuthActivity) & queue Guest Login(5)
-    //  - IMSDKHelper.SetChannel / SetLoginType / SaveLastIMSDKChannelID -> force Guest
-    // Returns true when the UFunction should be blocked.
-    inline bool EnforceGuestLoginChannel(const char *fnNm, const char *outNm, void *pArgs)
-    {
-        if (!AutoGuestLogin || !fnNm || !outNm) return false;
-        if (strcmp(outNm, "ScriptHelperClient") == 0)
-        {
-            if (strcmp(fnNm, "GuestLogin") == 0)
-            {
-                ban_fire("libUE4.so+ProcessEvent", "blocked GuestLogin (GoogleAuthActivity)");
-                if (!g_enteredLobby.load(std::memory_order_relaxed))
-                    g_manualTrigger.store(true, std::memory_order_release);
-                return true;
-            }
-            if (pArgs && strcmp(fnNm, "Login") == 0)
-            {
-                auto *lp = reinterpret_cast<SDK::UScriptHelperClient_Login_Params *>(pArgs);
-                if (lp->Channel != 5)
-                {
-                    lp->Channel = 5;
-                    ban_fire("libUE4.so+ProcessEvent", "forced Guest channel (5) on Login");
-                }
-            }
-            else if (pArgs && strcmp(fnNm, "LoginWithExtraInfo") == 0)
-            {
-                auto *lp = reinterpret_cast<SDK::UScriptHelperClient_LoginWithExtraInfo_Params *>(pArgs);
-                if (lp->Channel != 5)
-                {
-                    lp->Channel = 5;
-                    ban_fire("libUE4.so+ProcessEvent", "forced Guest channel (5) on LoginWithExtraInfo");
-                }
-            }
-        }
-        else if (strcmp(outNm, "IMSDKHelper") == 0 && pArgs)
-        {
-            if (strcmp(fnNm, "SetChannel") == 0)
-            {
-                auto *cp = reinterpret_cast<SDK::UIMSDKHelper_SetChannel_Params *>(pArgs);
-                cp->InIMSDKChannelName = MakeStaticFString(u"Guest");
-            }
-            else if (strcmp(fnNm, "SetLoginType") == 0)
-            {
-                auto *tp = reinterpret_cast<SDK::UIMSDKHelper_SetLoginType_Params *>(pArgs);
-                tp->InIMSDKChannelName = MakeStaticFString(u"Guest");
-            }
-            else if (strcmp(fnNm, "SaveLastIMSDKChannelID") == 0)
-            {
-                auto *sp = reinterpret_cast<SDK::UIMSDKHelper_SaveLastIMSDKChannelID_Params *>(pArgs);
-                sp->channelId = 5;
-            }
-        }
-        return false;
-    }
-
     // Runs strictly on UE4 GameThread inside hkProcessEvent — pure C++ SDK offsets, NO Lua.
     inline void TickNativeOnGameThread(SDK::UObject *world, bool inMatch)
     {
@@ -1426,7 +679,6 @@ end)
 
         if (inMatch)
         {
-            g_enteredLobby.store(true, std::memory_order_release);
             g_guestLoggedIn.store(true, std::memory_order_release);
             g_manualTrigger.store(false, std::memory_order_release);
         }
@@ -1434,8 +686,7 @@ end)
         double now = GhopOverlay::GetMonotonicSeconds();
         bool urgent = g_pendingInMemoryLogout.load(std::memory_order_relaxed) ||
                       g_manualTrigger.load(std::memory_order_relaxed);
-        bool inGame = inMatch || g_enteredLobby.load(std::memory_order_relaxed);
-        double interval = urgent ? 0.4 : (inGame ? 5.0 : 2.0);
+        double interval = urgent ? 0.4 : 2.5;
         if ((now - g_lastTickSec) < interval)
             return;
         g_lastTickSec = now;
@@ -1465,36 +716,10 @@ end)
 
         SDK::UIMSDKHelper *imsdk = GetImsdkSafe();
 
-        // Check actual map / lobby entry state rather than trusting cached OpenId alone
-        std::string curMapLow = ToLowerStr(TrimStr(hud->CurrentMapName.ToString()));
-        if (hud->bDuringLobbyEntry || curMapLow.find("lobby") != std::string::npos)
-        {
-            if (!g_enteredLobby.exchange(true, std::memory_order_acq_rel))
-            {
-                g_guestLoggedIn.store(true, std::memory_order_release);
-                g_manualTrigger.store(false, std::memory_order_release);
-                g_statusMsg = "Logged In (Lobby)";
-                __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
-                    "GuestSys: Lobby active (map=%s entry=%d) -> Guest logged in",
-                    curMapLow.c_str(), hud->bDuringLobbyEntry ? 1 : 0);
-            }
-        }
-        else if (!inMatch && g_enteredLobby.load(std::memory_order_relaxed) &&
-                 curMapLow.find("login") != std::string::npos)
-        {
-            g_enteredLobby.store(false, std::memory_order_release);
-            g_guestLoggedIn.store(false, std::memory_order_release);
-            g_loginAttempts.store(0, std::memory_order_relaxed);
-            __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
-                "GuestSys: Back on Login map (%s) - re-enabling auto Guest login",
-                curMapLow.c_str());
-        }
-
         // Execute queued in-memory logout / token wipe on GameThread
         if (g_pendingInMemoryLogout.exchange(false, std::memory_order_acq_rel))
         {
             PerformInMemoryLogoutLocked(hud, imsdk);
-            g_enteredLobby.store(false, std::memory_order_release);
             g_guestLoggedIn.store(false, std::memory_order_release);
             g_openIdFlagWritten.store(false, std::memory_order_release);
             g_openIdCheckAttempts.store(0, std::memory_order_relaxed);
@@ -1507,31 +732,18 @@ end)
             }
         }
 
-        // Auto-recovery if IMSDK loses OpenId mid-session while not in match
-        if (AutoGuestLogin && g_cache.fnImsdkGetOpenId && Tools::IsPtrValid(imsdk) &&
-            g_guestLoggedIn.load(std::memory_order_relaxed) && !inMatch &&
-            GetImsdkOpenIdSafe(imsdk).empty())
-        {
-            g_enteredLobby.store(false, std::memory_order_release);
-            g_guestLoggedIn.store(false, std::memory_order_release);
-            g_manualTrigger.store(true, std::memory_order_release);
-            g_openIdFlagWritten.store(false, std::memory_order_release);
-            g_loginAttempts.store(0, std::memory_order_relaxed);
-            __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
-                "GuestSys: Guest session dropped (Need login) - auto re-login queued");
-        }
-
-        // Sync real OpenId -> identity + NewUserFirstInLobby_<OpenId>.json WITHOUT
-        // prematurely marking g_guestLoggedIn while still on the Login screen!
-        if (!g_openIdFlagWritten.load(std::memory_order_relaxed) && Tools::IsPtrValid(imsdk))
+        // Sync real OpenId -> NewUserFirstInLobby_<OpenId>.json for Skip Training
+        if (GuestSkipTraining && !g_openIdFlagWritten.load(std::memory_order_relaxed))
         {
             std::string liveOpenId = GetImsdkOpenIdSafe(imsdk);
             if (!liveOpenId.empty())
             {
                 g_cachedOpenId = liveOpenId;
-                if (GuestSkipTraining)
-                    WriteNewUserFlagFile(liveOpenId, false);
+                WriteNewUserFlagFile(liveOpenId, false);
                 g_openIdFlagWritten.store(true, std::memory_order_release);
+                // Fix #66: align client-side guest identity files with the REAL
+                // server-issued IMSDK OpenId/Nickname so client data does not
+                // conflict with server identity after guest login.
                 std::string liveNick = GetImsdkChannelNicknameSafe(imsdk);
                 g_cachedUid = liveOpenId;
                 if (!liveNick.empty())
@@ -1540,12 +752,9 @@ end)
                 WriteFileStr(std::string(kBgmiDataPath) + "NickName.txt", g_cachedName);
                 WriteFileStr(std::string(kBgmiObbPath) + "CounterData.txt", g_cachedUid);
                 WriteFileStr(std::string(kBgmiObbPath) + "NickName.txt", g_cachedName);
-                g_pendingAutoLoginAfterReset.store(false, std::memory_order_release);
-                g_luaResetPending.store(false, std::memory_order_release);
                 __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
-                    "GuestSys: identity synced OpenId=%s Nick=%s (inLobby=%d)",
-                    g_cachedUid.c_str(), g_cachedName.c_str(),
-                    g_enteredLobby.load(std::memory_order_relaxed) ? 1 : 0);
+                    "GuestSys: identity synced to real IMSDK OpenId=%s Nick=%s",
+                    g_cachedUid.c_str(), g_cachedName.c_str());
             }
             else
             {
@@ -1553,169 +762,46 @@ end)
             }
         }
 
-        // Fix #78: A/B switch for ZxR Lua VM hook injection. Server "reason:7"
-        // started appearing only in builds that inject ZxR Guest Lua into the
-        // Slua VM; set to 0 to run native-only login (which had full matches at
-        // 18:29-18:54) and isolate whether Lua VM modification triggers reason:7.
-#define GUEST_ZXR_LUA_INJECTION 0 // Fix #79: native-only Guest login A/B against server reason:7 / 101302
-        double settledSec = now - g_hudFirstSeenSec;
-#if GUEST_ZXR_LUA_INJECTION
-        // Inject ZxR Guest Lua hooks safely AFTER FrontendHUD is valid and UI settled >= 2.0s
-        if (!g_luaInjected.load(std::memory_order_relaxed) &&
-            g_luaBound.load(std::memory_order_relaxed) &&
-            settledSec >= 2.0 &&
-            g_luaInjectAttempts.load(std::memory_order_relaxed) < 30)
-        {
-            void *L = GetLuaStateSafe();
-            if (L)
-            {
-                std::string safeName = g_cachedName;
-                for (char &c : safeName)
-                    if (c == '"' || c == '\\') c = '_';
-                std::string preamble =
-                    std::string("_G.__GHOP_AUTO_GUEST_ENABLED = ") + (AutoGuestLogin ? "true" : "false") + ";\n" +
-                    std::string("_G.ZxR_GuestResetRequested = ") + (g_luaResetPending.load(std::memory_order_relaxed) ? "true" : "false") + ";\n" +
-                    "_G.__GHOP_AUTO_CLICK_DONE = false;\n";
-                if (!safeName.empty())
-                    preamble += "_G.ZxR_GuestGeneratedName = \"" + safeName + "\";\n";
-
-                if (ExecLuaBufferLocked(L, preamble + kZxRGuestLuaScript, "GhopZxRGuestLua"))
-                {
-                    g_luaInjected.store(true, std::memory_order_release);
-                    g_statusMsg = "Lua Guest Hooks Installed";
-                    __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
-                        "GuestSys: ZxR Guest Lua injected safely (settled=%.1fs)", settledSec);
-                }
-                else
-                {
-                    g_luaInjectAttempts.fetch_add(1, std::memory_order_relaxed);
-                }
-            }
-            else
-            {
-                g_luaInjectAttempts.fetch_add(1, std::memory_order_relaxed);
-            }
-        }
-#endif // GUEST_ZXR_LUA_INJECTION
-
-        if (inMatch || !AutoGuestLogin || g_enteredLobby.load(std::memory_order_relaxed))
+        if (inMatch || !AutoGuestLogin || g_guestLoggedIn.load(std::memory_order_relaxed))
             return;
 
         bool manual = g_manualTrigger.load(std::memory_order_relaxed);
-        bool stillUpdating = hud->bIsWaitingUpdateStateData ||
-                             hud->IsUsingDolphinUpdate ||
-                             hud->IsUsingCDNUpdate;
-        bool updDone = g_updateFinished.load(std::memory_order_relaxed);
-
-        // Wait until Dolphin/version check finishes & Login UI mounts (bounded to 8s
-        // so stale bIsWaitingUpdateStateData/IsUsingDolphinUpdate flags never freeze).
-        if (!manual)
+        double settledSec = now - g_hudFirstSeenSec;
+        if (!manual && settledSec < 6.0)
         {
-            if (updDone)
+            g_statusMsg = "FrontendHUD ready - settling Login UI (" +
+                          std::to_string(static_cast<int>(6.0 - settledSec) + 1) + "s)";
+            return;
+        }
+
+        if (Tools::IsPtrValid(imsdk))
+        {
+            std::string openId = GetImsdkOpenIdSafe(imsdk);
+            if (!openId.empty())
             {
-                if ((now - g_updateFinishedSec) < 1.5)
+                std::string plat = GetImsdkPlatformSafe(imsdk);
+                g_cachedOpenId = openId;
+                if (GuestSkipTraining && !g_openIdFlagWritten.load(std::memory_order_relaxed))
                 {
-                    g_statusMsg = "Update done - entering Login UI...";
-                    return;
+                    WriteNewUserFlagFile(openId, false);
+                    g_openIdFlagWritten.store(true, std::memory_order_release);
                 }
-            }
-            else if (stillUpdating && settledSec < 8.0)
-            {
-                g_statusMsg = "Waiting for BGMI version check (" +
-                              std::to_string(static_cast<int>(8.0 - settledSec) + 1) + "s)";
-                return;
-            }
-            else if (settledSec < 6.5)
-            {
-                g_statusMsg = "Settling Login UI (" +
-                              std::to_string(static_cast<int>(6.5 - settledSec) + 1) + "s)";
+                g_guestLoggedIn.store(true, std::memory_order_release);
+                g_manualTrigger.store(false, std::memory_order_release);
+                g_statusMsg = "Logged In (" + (plat.empty() ? "Active" : plat) + ")";
                 return;
             }
         }
 
-        // Fix #75 (live-log verified): IMSDK already holds openId -> NEVER re-trigger
-        // login on an existing session ("logout success" + 101113).
-        if (Tools::IsPtrValid(imsdk) && g_cache.fnImsdkGetOpenId &&
-            !GetImsdkOpenIdSafe(imsdk).empty())
-        {
-            g_guestLoggedIn.store(true, std::memory_order_release);
-            g_manualTrigger.store(false, std::memory_order_release);
-            g_luaAutoTriggered.store(true, std::memory_order_release);
-            g_statusMsg = "Guest already signed in (OpenId synced)";
-            return;
-        }
-
-        // Trigger Lua Login_UIBP Guest click ONCE once Lua is injected and Login_UIBP is ready.
-        if (!manual && g_luaAutoTriggered.load(std::memory_order_relaxed))
-            return;
-
-        if (!manual && g_loginAttempts.load(std::memory_order_relaxed) >= 6)
-            return;
-
+        // Wait >= 6s between login attempts so we never double-fire TConnd session tickets
         static double s_lastLoginCallSec = -100.0;
-        if (!manual && (now - s_lastLoginCallSec) < 2.5)
+        if (!manual && (now - s_lastLoginCallSec) < 6.0)
             return;
         s_lastLoginCallSec = now;
 
-        // Fix #78: restore native auto-login flag after our Direct Guest Login
-        // (Fix #73 had set it false; working 18:29-18:54 sessions had true).
-        // Guest channel lock (#71/#72) prevents third-party login regardless.
-        hud->bAutoLoginEnable = true;
-
-        if (g_luaInjected.load(std::memory_order_relaxed))
-        {
-            void *L = GetLuaStateSafe();
-            if (L)
-            {
-                std::string safeName = g_cachedName;
-                for (char &c : safeName)
-                    if (c == '"' || c == '\\') c = '_';
-                std::string triggerCode =
-                    std::string("_G.__GHOP_AUTO_GUEST_ENABLED = true;\n") +
-                    std::string("_G.ZxR_GuestResetRequested = ") + (g_luaResetPending.load(std::memory_order_relaxed) ? "true" : "false") + ";\n";
-                if (manual)
-                    triggerCode += "_G.__GHOP_AUTO_CLICK_DONE = false;\n";
-                if (!safeName.empty())
-                    triggerCode += "_G.ZxR_GuestGeneratedName = \"" + safeName + "\";\n";
-                triggerCode += "if _G.GhopTriggerLuaGuestLogin then\n"
-                               "  local ok, reason = _G.GhopTriggerLuaGuestLogin()\n"
-                               "  if not ok then error(tostring(reason or 'lua_trigger_failed')) end\n"
-                               "else\n"
-                               "  error('missing_GhopTriggerLuaGuestLogin')\n"
-                               "end\n";
-
-                int attempt = g_loginAttempts.fetch_add(1, std::memory_order_relaxed) + 1;
-                if (ExecLuaBufferLocked(L, triggerCode, "GhopLuaGuestTrigger"))
-                {
-                    g_luaAutoTriggered.store(true, std::memory_order_release);
-                    g_manualTrigger.store(false, std::memory_order_release);
-                    g_statusMsg = "Lua Guest Login triggered (attempt " + std::to_string(attempt) + ")";
-                    __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
-                        "GuestSys: Lua GhopTriggerLuaGuestLogin SUCCEEDED (attempt %d, reset=%d)",
-                        attempt, g_luaResetPending.load(std::memory_order_relaxed) ? 1 : 0);
-                }
-                else
-                {
-                    g_manualTrigger.store(false, std::memory_order_release);
-                    __android_log_print(ANDROID_LOG_WARN, "GhopGhop",
-                        "GuestSys: Lua GhopTriggerLuaGuestLogin waiting UI (attempt %d)", attempt);
-                }
-                return;
-            }
-        }
-
-        // Wait if Lua VM is still initializing before falling back
-        if (!manual && g_luaBound.load(std::memory_order_relaxed) && settledSec < 11.0)
-        {
-            g_statusMsg = "Waiting for Lua Login_UIBP hooks...";
-            return;
-        }
-
         int attempt = g_loginAttempts.fetch_add(1, std::memory_order_relaxed) + 1;
         bool triggered = false;
-        g_luaAutoTriggered.store(true, std::memory_order_release);
 
-        int imsdkChan = 5;
         if (Tools::IsPtrValid(imsdk))
         {
             if (g_cache.fnImsdkSetChannel)
@@ -1730,17 +816,20 @@ end)
                 p.InIMSDKChannelName = MakeStaticFString(u"Guest");
                 CallUFuncSafe(imsdk, g_cache.fnImsdkSetType, &p);
             }
-            if (g_cache.fnImsdkStrToChan)
+        }
+
+        // Always use direct TConnd Guest Login (channelId=5 via ConvertIMSDKChannel2TConndChannel)
+        // Never call UScriptHelperClient::GuestLogin() because it opens MundoGoogleAuthActivity.
+        if (g_cache.scriptHelperClass && g_cache.fnLogin)
+        {
+            int imsdkChan = -1;
+            if (Tools::IsPtrValid(imsdk) && g_cache.fnImsdkStrToChan)
             {
                 SDK::UIMSDKHelper_ConvertStrToIMSDKChannel_Params cp{};
                 cp.strChannel = MakeStaticFString(u"Guest");
-                if (CallUFuncSafe(imsdk, g_cache.fnImsdkStrToChan, &cp) && cp.ReturnValue >= 0)
+                if (CallUFuncSafe(imsdk, g_cache.fnImsdkStrToChan, &cp))
                     imsdkChan = cp.ReturnValue;
             }
-        }
-
-        if (g_cache.scriptHelperClass && g_cache.fnLogin)
-        {
             int tconndChan = -1;
             if (imsdkChan >= 0 && Tools::IsPtrValid(imsdk) && g_cache.fnImsdkToTConnd)
             {
@@ -1750,7 +839,7 @@ end)
                     tconndChan = tp.ReturnValue;
             }
             if (tconndChan <= 0)
-                tconndChan = 5;
+                tconndChan = 5; // Verified BGMI 4.7 Guest channelId=5 from IMSDKCppListener logs
 
             SDK::UObject *defObj = g_cache.scriptHelperClass->GetDefaultObject(false);
             if (Tools::IsPtrValid(defObj))
@@ -1766,13 +855,13 @@ end)
         g_manualTrigger.store(false, std::memory_order_release);
         if (triggered)
         {
-            g_statusMsg = "Fallback Native Guest Login -> Lobby";
+            g_statusMsg = "Direct Guest Channel Login triggered (attempt " + std::to_string(attempt) + "/4)";
             __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
-                "GuestSys: Direct Guest Login(channel=Guest) fallback triggered (attempt %d)", attempt);
+                "GuestSys: Direct Guest Login(channel=Guest) triggered (attempt %d)", attempt);
         }
         else
         {
-            g_statusMsg = "Waiting for Login UI / Lua (" + std::to_string(attempt) + ")";
+            g_statusMsg = "Waiting for Login UI / functions (" + std::to_string(attempt) + "/4)";
         }
     }
 
@@ -1801,10 +890,8 @@ end)
                 g_openIdCheckAttempts.store(0, std::memory_order_relaxed);
             }
             g_loginAttempts.store(0, std::memory_order_relaxed);
-            g_luaAutoTriggered.store(false, std::memory_order_release);
-            g_enteredLobby.store(false, std::memory_order_release);
             g_guestLoggedIn.store(false, std::memory_order_release);
-            g_statusMsg = "Lua Auto Guest ON";
+            g_statusMsg = "Native Auto Guest ON";
         }
         else
         {
@@ -1817,26 +904,11 @@ end)
     inline void ForceNativeGuestLoginNow()
     {
         AutoGuestLogin = true;
-        std::lock_guard<std::mutex> lock(g_guestMutex);
-        // Fix #75: do NOT re-fire Login over an existing IMSDK OpenId
-        // (caused "logout success" / login fail 101113).
-        SDK::UIMSDKHelper *imsdk = GetImsdkSafe();
-        if (Tools::IsPtrValid(imsdk) && g_cache.fnImsdkGetOpenId &&
-            !GetImsdkOpenIdSafe(imsdk).empty() &&
-            !g_luaResetPending.load(std::memory_order_relaxed))
-        {
-            g_guestLoggedIn.store(true, std::memory_order_release);
-            g_statusMsg = "Guest already logged in (use New Guest ID to switch)";
-            __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
-                "GuestSys: ForceNativeGuestLoginNow skipped - IMSDK OpenId still active");
-            return;
-        }
-        g_enteredLobby.store(false, std::memory_order_release);
         g_guestLoggedIn.store(false, std::memory_order_release);
         g_loginAttempts.store(0, std::memory_order_relaxed);
-        g_luaAutoTriggered.store(false, std::memory_order_release);
         g_manualTrigger.store(true, std::memory_order_release);
-        g_statusMsg = "Queued Lua GuestLogin on GameThread...";
+        std::lock_guard<std::mutex> lock(g_guestMutex);
+        g_statusMsg = "Queued Native GuestLogin on GameThread...";
     }
 
     inline void ResetLoginNewIdentity()
@@ -1858,17 +930,14 @@ end)
         g_cachedUid = uid;
         g_cachedName = name;
         g_cachedOpenId.clear();
-        g_enteredLobby.store(false, std::memory_order_release);
         g_guestLoggedIn.store(false, std::memory_order_release);
         g_openIdFlagWritten.store(false, std::memory_order_release);
         g_openIdCheckAttempts.store(0, std::memory_order_relaxed);
         g_loginAttempts.store(0, std::memory_order_relaxed);
-        g_luaResetPending.store(true, std::memory_order_release);
-        g_luaAutoTriggered.store(false, std::memory_order_release);
         g_pendingAutoLoginAfterReset.store(AutoGuestLogin, std::memory_order_release);
         g_pendingInMemoryLogout.store(true, std::memory_order_release);
 
-        g_statusMsg = "New Guest ID (Lua Reset): " + name + " (" + uid + "), prefs=" +
+        g_statusMsg = "New Guest ID: " + name + " (" + uid + "), prefs=" +
                       std::to_string(prefsCleared) + ", cache=" + std::to_string(cacheCleared);
     }
 
@@ -1886,19 +955,16 @@ end)
         g_cachedUid.clear();
         g_cachedName.clear();
         g_cachedOpenId.clear();
-        g_enteredLobby.store(false, std::memory_order_release);
         g_guestLoggedIn.store(false, std::memory_order_release);
         g_openIdFlagWritten.store(false, std::memory_order_release);
         g_openIdCheckAttempts.store(0, std::memory_order_relaxed);
         g_loginAttempts.store(0, std::memory_order_relaxed);
-        g_luaResetPending.store(true, std::memory_order_release);
-        g_luaAutoTriggered.store(false, std::memory_order_release);
         g_pendingAutoLoginAfterReset.store(false, std::memory_order_release);
         g_pendingInMemoryLogout.store(true, std::memory_order_release);
 
         g_statusMsg = "Full Reset queued (flags=" + std::to_string(flagsRemoved) +
                       ", prefs=" + std::to_string(prefsCleared) +
-                      ", cache=" + std::to_string(cacheCleared) + " + Lua ClearChannelID)";
+                      ", cache=" + std::to_string(cacheCleared) + " + Logout)";
     }
 
     inline void ClearPrefsOnly()
@@ -1911,8 +977,7 @@ end)
     }
 
     inline void GetStatusSnapshot(std::string &outUid, std::string &outName, std::string &outOpenId,
-                                  std::string &outMsg, bool &outHudReady, bool &outLoggedIn,
-                                  bool &outLuaBound, bool &outLuaInjected)
+                                  std::string &outMsg, bool &outHudReady, bool &outLoggedIn)
     {
         std::lock_guard<std::mutex> lock(g_guestMutex);
         outUid = g_cachedUid;
@@ -1921,7 +986,5 @@ end)
         outMsg = g_statusMsg;
         outHudReady = g_hudReady.load(std::memory_order_relaxed);
         outLoggedIn = g_guestLoggedIn.load(std::memory_order_relaxed);
-        outLuaBound = g_luaBound.load(std::memory_order_relaxed);
-        outLuaInjected = g_luaInjected.load(std::memory_order_relaxed);
     }
 }

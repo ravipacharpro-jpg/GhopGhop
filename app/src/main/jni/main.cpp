@@ -2784,7 +2784,7 @@ ImGui::EndChild();
                         ImGui::BeginChild(OBFUSCATE("###GuestHeader"), ImVec2(668, 46), true);
                         {
                             ImGui::SetCursorPos({14, 13});
-                            ImGui::TextColored(ImVec4(0.000f, 0.898f, 1.000f, 1.0f), OBFUSCATE(ICON_FA_USER "  BGMI Lua Guest Login & Reset (ZxR Lua + 4.7 VM)"));
+                            ImGui::TextColored(ImVec4(0.000f, 0.898f, 1.000f, 1.0f), OBFUSCATE(ICON_FA_USER "  BGMI Native Guest Login & Reset (Offset-Based, No Lua)"));
                         }
                         ImGui::EndChild();
 
@@ -2795,13 +2795,13 @@ ImGui::EndChild();
                             GhopApplyTouchScroll();
 
                             std::string gUid, gName, gOpenId, gMsg;
-                            bool hudReady = false, loggedIn = false, luaBound = false, luaInjected = false;
-                            GuestSys::GetStatusSnapshot(gUid, gName, gOpenId, gMsg, hudReady, loggedIn, luaBound, luaInjected);
+                            bool hudReady = false, loggedIn = false;
+                            GuestSys::GetStatusSnapshot(gUid, gName, gOpenId, gMsg, hudReady, loggedIn);
 
-                            ImGui::TextColored(ImVec4(0.424f, 0.478f, 0.576f, 1.0f), OBFUSCATE("Auto Guest Login (Default ON - ZxR Lua Hooks)"));
+                            ImGui::TextColored(ImVec4(0.424f, 0.478f, 0.576f, 1.0f), OBFUSCATE("Auto Guest Login (Default ON - Native SDK Offsets, Zero Lua)"));
                             ImGui::Separator();
 
-                            if (GhopToggle(OBFUSCATE("Auto Guest Login (Lua)"), &AutoGuestLogin))
+                            if (GhopToggle(OBFUSCATE("Auto Guest Login (Native Offset)"), &AutoGuestLogin))
                                 GuestSys::SyncToggleState();
                             if (GhopToggle(OBFUSCATE("Skip Training Ground (Native + OpenId)"), &GuestSkipTraining))
                                 GuestSys::SyncToggleState();
@@ -2826,26 +2826,25 @@ ImGui::EndChild();
                             ImGui::SameLine(190.0f);
                             ImGui::Text(OBFUSCATE("%s"), gName.empty() ? "None" : gName.c_str());
 
-                            ImGui::Text(OBFUSCATE("Lua VM / Login:"));
+                            ImGui::Text(OBFUSCATE("Native HUD / Login:"));
                             ImGui::SameLine(190.0f);
                             ImGui::TextColored(loggedIn ? ImVec4(0.25f, 1.0f, 0.45f, 1.0f) : ImVec4(1.0f, 0.78f, 0.25f, 1.0f),
-                                               OBFUSCATE("%s | %s | %s"),
-                                               luaBound ? "Lua Bound" : "Waiting UE4",
-                                               luaInjected ? "Lua Active" : (hudReady ? "Pending Lua" : "Wait HUD"),
-                                               loggedIn ? "Logged In" : (AutoGuestLogin ? "Pending" : "Paused"));
+                                               OBFUSCATE("%s | %s"),
+                                               hudReady ? "FrontendHUD Ready" : "Waiting FrontendHUD",
+                                               loggedIn ? "Logged In" : (AutoGuestLogin ? "Pending Login UI" : "Paused"));
 
                             ImGui::Text(OBFUSCATE("Status:"));
                             ImGui::SameLine(190.0f);
                             ImGui::TextWrapped("%s", gMsg.c_str());
 
                             ImGui::Spacing();
-                            ImGui::TextColored(ImVec4(0.424f, 0.478f, 0.576f, 1.0f), OBFUSCATE("Guest Reset & Lua Login Actions"));
+                            ImGui::TextColored(ImVec4(0.424f, 0.478f, 0.576f, 1.0f), OBFUSCATE("Guest Reset & Native Login Actions"));
                             ImGui::Separator();
 
                             if (ImGui::Button(OBFUSCATE("New Guest ID (Reset Login)"), ImVec2(310, 42)))
                             {
                                 GuestSys::ResetLoginNewIdentity();
-                                ImGui::InsertNotification({ImGuiToastType_Success, 2500, "New BGMI guest identity + Lua reset queued.", ""});
+                                ImGui::InsertNotification({ImGuiToastType_Success, 2500, "New BGMI guest identity created.", ""});
                             }
                             ImGui::SameLine();
                             if (ImGui::Button(OBFUSCATE("Reset Guest Data (Clear All)"), ImVec2(310, 42)))
@@ -2854,10 +2853,10 @@ ImGui::EndChild();
                                 ImGui::InsertNotification({ImGuiToastType_Info, 2500, "BGMI guest data cleared. Restart game.", ""});
                             }
 
-                            if (ImGui::Button(OBFUSCATE("Guest Login Now (Lua)"), ImVec2(310, 42)))
+                            if (ImGui::Button(OBFUSCATE("Guest Login Now (Native)"), ImVec2(310, 42)))
                             {
                                 GuestSys::ForceNativeGuestLoginNow();
-                                ImGui::InsertNotification({ImGuiToastType_Success, 2000, "Triggered Lua GuestLogin.", ""});
+                                ImGui::InsertNotification({ImGuiToastType_Success, 2000, "Triggered native GuestLogin.", ""});
                             }
                             ImGui::SameLine();
                             if (ImGui::Button(OBFUSCATE("Clear SharedPrefs UUID Only"), ImVec2(310, 42)))
@@ -2867,7 +2866,7 @@ ImGui::EndChild();
                             }
 
                             ImGui::Spacing();
-                            ImGui::TextDisabled(OBFUSCATE("Tip: Uses ZxR Lua Login_UIBP + logic_imsdk_interface + ClearChannelID (4.7.0 Slua)."));
+                            ImGui::TextDisabled(OBFUSCATE("Tip: Uses BGMI native UScriptHelperClient & UIMSDKHelper offsets (no Lua)."));
                         }
                         ImGui::EndChild();
                     }
@@ -5795,9 +5794,6 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
         // Zero-alloc pre-filter on UFunction::NamePrivate + OuterPrivate before building GetFullName()
         const char *fnNm = pFunc->NamePrivate.GetName();
         const char *outNm = (Tools::IsPtrValid(pFunc->OuterPrivate)) ? pFunc->OuterPrivate->NamePrivate.GetName() : "";
-        GuestSys::ObserveLoginFlowEvent(fnNm);
-        if (GuestSys::EnforceGuestLoginChannel(fnNm, outNm, pArgs)) // Fix #71/#72: Guest lock
-            return nullptr;
         if (GuestSkipTraining && fnNm && GuestSys::PreProcessEventSkipTraining(pObj, fnNm, outNm, pArgs))
             return nullptr;
         // Fix #49: Corona/TSS client-data sampling must be intercepted whenever ANY
@@ -6076,7 +6072,6 @@ void *main_thread(void *) {
     UE4 = Tools::GetBaseAddress("libUE4.so");
     sleep(1);
     }
-    GuestSys::BindLua(UE4);
 
     while (!SDK::FName::GNames) {
     SDK::FName::GNames = GetGNames();
