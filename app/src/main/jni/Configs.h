@@ -169,7 +169,6 @@ void SaveConfig()
     ini.SetBoolValue("Memory", "Weapon Safe Profile", WeaponSafeProfile);
     ini.SetBoolValue("Memory", "Safe Status HUD", SafeStatusHUD);
     ini.SetBoolValue("Memory", "Safe Mode", SafeMode);
-    ini.SetBoolValue("Memory", "Use XLOX Lua", UseXloxLuaPayload);
     ini.SetDoubleValue("Aim", "Aim Z Postition", MethodAimPostitionZ);
     ini.SetDoubleValue("Aim", "Aim Mode", AimMode);
     ini.SetDoubleValue("Aim", "Camera Aim Smooth", CameraAimSmooth);
@@ -219,8 +218,6 @@ void SaveConfig()
     ini.SetBoolValue("Memory", "No Grass", NoGrass);
     ini.SetBoolValue("Memory", "No Smoke", NoSmoke);
     ini.SetBoolValue("Memory", "Unlock 120 FPS", Unlock120FPS);
-    ini.SetBoolValue("Account", "Auto Guest Login", AutoGuestLogin);
-    ini.SetBoolValue("Account", "Guest Skip Training", GuestSkipTraining);
     ini.SetBoolValue("Memory", "Black Sky", BlackSky);
     ini.SetBoolValue("Memory", "Spin Player", SpinPlayer);
     ini.SetBoolValue("Memory", "Slow Motion", SlowMotion);
@@ -300,7 +297,6 @@ void LoadConfig()
     WeaponSafeProfile = ini.GetBoolValue("Memory", "Weapon Safe Profile", true);
     SafeStatusHUD = ini.GetBoolValue("Memory", "Safe Status HUD", false);
     SafeMode = ini.GetBoolValue("Memory", "Safe Mode", false);
-    UseXloxLuaPayload = ini.GetBoolValue("Memory", "Use XLOX Lua", true);
     BypassFovLimit = ini.GetBoolValue("Aim", "Bypass Fov Limit", false);
     FixFakeDamage = ini.GetBoolValue("Aim", "Fix Fake Damage", false);
     FromCenterAimLine = ini.GetBoolValue("Aim", "From Center Aim Line", false);
@@ -471,8 +467,6 @@ void LoadConfig()
     NoFog = ini.GetBoolValue("Memory", "No Fog", false);
     NoSmoke = ini.GetBoolValue("Memory", "No Smoke", false);
     Unlock120FPS = ini.GetBoolValue("Memory", "Unlock 120 FPS", false);
-    AutoGuestLogin = ini.GetBoolValue("Account", "Auto Guest Login", true);
-    GuestSkipTraining = ini.GetBoolValue("Account", "Guest Skip Training", true);
     SpinPlayer = ini.GetBoolValue("Memory", "Spin Player", false);
     SpinPlayerValue = ini.GetDoubleValue("Memory", "Spin Player Value", 25);
     SlowMotionValue = ini.GetDoubleValue("Memory", "Slow Motion Value", 0.450f);
@@ -547,7 +541,6 @@ void UnloadConfig()
     WeaponSafeProfile = true;
     SafeStatusHUD = false;
     SafeMode = false;
-    UseXloxLuaPayload = true;
     CameraAimSmooth = 4.5f;
     CameraAimFov = 16.0f;
     CameraAimBoneMode = 0;
@@ -599,8 +592,6 @@ void UnloadConfig()
     NoSpread = false;
     Unlock120FPS = false;
     SpinPlayer = false;
-    AutoGuestLogin = true;
-    GuestSkipTraining = true;
     InstantHitValue = 3000;
     IpadViewValue = 115;
     XEffectSizez = 60;
