@@ -576,8 +576,28 @@ static void apply_ue4_fix() {
     HOOK_LIB_NO_ORIG("libUE4.so", "0x7E67494", hsub_7E67494);
 }
 
+// Fix #76 (live-log verified, pid 14000): server-side "Stop Session, reason:7"
+// arrives ~17s after successful Guest login during pre-lobby device/telemetry
+// validation. Blanket report/evidence suppression can make the server see
+// missing or inconsistent client data -> unauthorized session termination.
+// GUEST_CLEAN_CLIENT_DATA=1 keeps ONLY essential kill/crash guards and leaves
+// ALL client-data/report/heartbeat paths 100% unmodified (KEEPALIVE).
+// Set to 0 to restore the previous selective-shield set (reversible).
+#define GUEST_CLEAN_CLIENT_DATA 1
+
 static void apply_anogs_fix() {
+    // === Essential crash/kill guards (always active) ===
     PATCH_LIB("libanogs.so", "0x1CBFFC", "1F 20 03 D5");
+    PATCH_LIB("libanogs.so", "0x270818", "1F 20 03 D5");
+    PATCH_LIB("libanogs.so", "0x270840", "1F 20 03 D5");
+    PATCH_LIB("libanogs.so", "0x27084C", "1F 20 03 D5");
+    PATCH_LIB("libanogs.so", "0x4C3BDC", "C0 03 5F D6");
+    PATCH_LIB("libanogs.so", "0x4C40BC", "04 00 00 14");
+    PATCH_LIB("libanogs.so", "0x4C40C8", "1F 20 03 D5");
+    PATCH_LIB("libanogs.so", "0x51D5F0", "C0 03 5F D6");
+
+#if !GUEST_CLEAN_CLIENT_DATA
+    // === Selective report/evidence shields (disabled in Clean Client-Data Mode) ===
     PATCH_LIB("libanogs.so", "0x1D2E20", "C0 03 5F D6");
 // CLIENT-DATA KEEPALIVE restored: PATCH_LIB("libanogs.so", "0x1D9104", "00 00 80 D2 C0 03 5F D6");
 // CLIENT-DATA KEEPALIVE restored: PATCH_LIB("libanogs.so", "0x1DB4B4", "00 00 80 D2 C0 03 5F D6");
@@ -585,17 +605,11 @@ static void apply_anogs_fix() {
 // CLIENT-DATA KEEPALIVE #36 restored: PATCH_LIB("libanogs.so", "0x1DBBAC", "00 00 80 D2 C0 03 5F D6");
     PATCH_LIB("libanogs.so", "0x21813C", "C0 03 5F D6");
     PATCH_LIB("libanogs.so", "0x22F374", "C0 03 5F D6");
-    PATCH_LIB("libanogs.so", "0x270818", "1F 20 03 D5");
-    PATCH_LIB("libanogs.so", "0x270840", "1F 20 03 D5");
-    PATCH_LIB("libanogs.so", "0x27084C", "1F 20 03 D5");
     PATCH_LIB("libanogs.so", "0x379EE0", "00 00 80 D2 C0 03 5F D6");
     PATCH_LIB("libanogs.so", "0x381CE8", "C0 03 5F D6");
     PATCH_LIB("libanogs.so", "0x382134", "C0 03 5F D6");
     PATCH_LIB("libanogs.so", "0x489764", "00 00 80 D2 C0 03 5F D6");
     PATCH_LIB("libanogs.so", "0x4AEF80", "C0 03 5F D6");
-    PATCH_LIB("libanogs.so", "0x4C3BDC", "C0 03 5F D6");
-    PATCH_LIB("libanogs.so", "0x4C40BC", "04 00 00 14");
-    PATCH_LIB("libanogs.so", "0x4C40C8", "1F 20 03 D5");
 // DATA-SAFE #31 DISABLED:     PATCH_LIB("libanogs.so", "0x4D376C", "00 00 80 D2 C0 03 5F D6");
     PATCH_LIB("libanogs.so", "0x4D7F80", "C0 03 5F D6");
     PATCH_LIB("libanogs.so", "0x4D7FB0", "C0 03 5F D6");
@@ -604,7 +618,6 @@ static void apply_anogs_fix() {
     PATCH_LIB("libanogs.so", "0x4DCED4", "C0 03 5F D6");
 // DATA-SAFE #31 DISABLED:     PATCH_LIB("libanogs.so", "0x4E7BAC", "00 00 80 D2 C0 03 5F D6");
     PATCH_LIB("libanogs.so", "0x4E8E04", "00 00 80 D2 C0 03 5F D6");
-    PATCH_LIB("libanogs.so", "0x51D5F0", "C0 03 5F D6");
 // CLIENT-DATA KEEPALIVE restored: PATCH_LIB("libanogs.so", "0x4D0930", "00 00 80 D2 C0 03 5F D6");
 // CLIENT-DATA KEEPALIVE restored: PATCH_LIB("libanogs.so", "0x4B1748", "C0 03 5F D6");
 
@@ -623,6 +636,11 @@ static void apply_anogs_fix() {
     HOOK_LIB("libanogs.so", "0x23A390", hsub_33a390, osub_33a390);
     HOOK_LIB("libanogs.so", "0x51DF20", hsub_mincore, osub_mincore);
     HOOK_LIB("libanogs.so", "0x51DA00", hsub_ptrace, osub_ptrace);
+#endif
+    __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
+        "BanFix: libanogs.so %s (clean client-data=%d)",
+        GUEST_CLEAN_CLIENT_DATA ? "kill/crash guards only" : "selective shields",
+        GUEST_CLEAN_CLIENT_DATA);
 }
 
 static void apply_anort_fix() {
