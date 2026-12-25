@@ -271,10 +271,47 @@ static bool ComputeTargetAimPos(ASTExtraPlayerCharacter *Target, float BulletFir
 
     float Distance = g_PlayerCharacter->GetDistanceTo(Target);
     // ONECORE BT uses 0.9x early prediction for server sync; Silent Aim uses 1.0x
-    float leadScale = (AimMode == 2) ? 0.9f : 1.0f;
+    float leadScale = AimPrediction ? ((AimMode == 2) ? 0.9f : 1.0f) : 0.0f;
     float TimeToTravel = (Distance / BulletFireSpeed) * leadScale;
     OutPos = AddVectors(OutPos, MultiplyVectorFloat(CurrentPlayerVelocity, TimeToTravel));
     return true;
+}
+
+// Fix #55: Aim Humanization — tiny head-box jitter + bounded per-shot direction
+// change so silent/BT aim does not snap with identical machine-precise angles.
+// Only active for AimMode 1/2/3; never touches camera/ControlRotation.
+static void ApplyAimHumanize(FVector &Origin, FVector &Target)
+{
+    if (!AimEnable || !AimHumanize || (AimMode != 1 && AimMode != 2 && AimMode != 3))
+        return;
+    double t = GhopOverlay::GetMonotonicSeconds();
+    Target.X += sinf((float)(t * 7.3)) * 1.5f;
+    Target.Y += cosf((float)(t * 5.9)) * 1.5f;
+    FVector d = Target - Origin;
+    float len = sqrtf(d.X * d.X + d.Y * d.Y + d.Z * d.Z);
+    if (len < 0.001f) return;
+    d = {d.X / len, d.Y / len, d.Z / len};
+
+    static FVector s_lastDir{0.f, 0.f, 0.f};
+    static double s_lastT = 0.0;
+    if (t - s_lastT > 0.5f) s_lastDir = {0.f, 0.f, 0.f}; // fresh burst
+    if (s_lastDir.X != 0.f || s_lastDir.Y != 0.f || s_lastDir.Z != 0.f)
+    {
+        float dot = d.X * s_lastDir.X + d.Y * s_lastDir.Y + d.Z * s_lastDir.Z;
+        if (dot < 0.951f) // >18 deg instant snap -> smooth 55% toward new direction
+        {
+            FVector blend{ s_lastDir.X * 0.45f + d.X * 0.55f,
+                           s_lastDir.Y * 0.45f + d.Y * 0.55f,
+                           s_lastDir.Z * 0.45f + d.Z * 0.55f };
+            float bl = sqrtf(blend.X * blend.X + blend.Y * blend.Y + blend.Z * blend.Z);
+            if (bl > 0.001f) {
+                d = {blend.X / bl, blend.Y / bl, blend.Z / bl};
+                Target = Origin + d * len;
+            }
+        }
+    }
+    s_lastDir = d;
+    s_lastT = t;
 }
 
 ASTExtraPlayerCharacter *GetBestLineTarget()
@@ -481,6 +518,7 @@ void hShootBulletInner_Impl(USTExtraShootWeaponComponent *ShootComponent, FVecto
                         }
                         if (allowShotLock)
                         {
+                            ApplyAimHumanize(BulletStart, TargetAimPosition); // Fix #55
                             FVector ShootDirection = TargetAimPosition - BulletStart;
                             float shootLenSq = ShootDirection.X * ShootDirection.X + ShootDirection.Y * ShootDirection.Y + ShootDirection.Z * ShootDirection.Z;
                             if (shootLenSq > 0.0001f)
@@ -538,6 +576,11 @@ void hUpdateVolley(USTExtraShootWeaponComponent *ShootComponent, const FVector &
                         }
                         if (allowShotLock)
                         {
+                            FVector volleyOrigin = Tools::IsPtrValid(StartLoc) ? *StartLoc : FVector{};
+                            if (volleyOrigin.X == 0.f && volleyOrigin.Y == 0.f && volleyOrigin.Z == 0.f &&
+                                Tools::IsPtrValid(g_PlayerController->PlayerCameraManager))
+                                volleyOrigin = g_PlayerController->PlayerCameraManager->CameraCache.POV.Location;
+                            ApplyAimHumanize(volleyOrigin, targetAimPos); // Fix #55
                             patchedTarget = targetAimPos;
                             hasTarget = true;
                             lockedDistM = g_PlayerCharacter->GetDistanceTo(Target) / 100.f;
@@ -670,12 +713,27 @@ void ProcessEventModule(AHUD *HUD, int ScreenWidth, int ScreenHeight)
                                 canFire = g_PlayerController->LineOfSightTo(Target, camLoc, true);
                             }
 
-                            if (canFire)
+                            // Fix #56: Smart Fire-Macro Burst Limiter — human tap-fire
+                            // cadence (release fire for a short pause every N rounds)
+                            static int s_burstRounds = 0;
+                            static double s_burstPauseUntil = 0.0;
+                            double nowBurst = GhopOverlay::GetMonotonicSeconds();
+                            bool burstPause = (AutoFireBurst && nowBurst < s_burstPauseUntil);
+                            if (canFire && !burstPause)
                             {
                                 wantAutoFireHold = true;
                                 g_PlayerController->bIsPressingFireBtn = true;
                                 g_PlayerController->OnPressFire();
                                 AutoFireModules = false;
+                                if (AutoFireBurst)
+                                {
+                                    int rounds = std::max(1, AutoFireBurstRounds);
+                                    if (++s_burstRounds >= rounds)
+                                    {
+                                        s_burstRounds = 0;
+                                        s_burstPauseUntil = nowBurst + std::max(0.05f, AutoFireBurstPause);
+                                    }
+                                }
                             }
                         }
                     }
@@ -898,11 +956,15 @@ static void GhopApplyImGuiStyleAndFonts()
     io.Fonts->AddFontDefault(&cfg);
 }
 
+static void DrawSafeStatusHUD(int w, int h);
+
 static void GhopRenderMenuAndHUD(int viewW, int viewH, const GhopIslandSnapshot &islandSnap,
                                  const GhopGameInfoSnapshot &giSnap, bool streamMode,
                                  float invScaleX, float invScaleY)
 {
     RenderGameInformationUI(giSnap, streamMode || !HideESP);
+    if (streamMode || !HideESP)
+        DrawSafeStatusHUD(viewW, viewH);
 
     ImGuiIO &Io = ImGui::GetIO();
     if (!Io.MouseDown[0] && !Io.MouseReleased[0])
@@ -1784,6 +1846,9 @@ ImGui::EndChild();
 
                                 ImGui::TextColored(ImVec4(0.000f, 0.898f, 1.000f, 1.00f), (OBFUSCATE("Aiming Line")));
                                 GhopToggle(OBFUSCATE("Show Line To Target"), &MethodAimLine);
+                                GhopToggle(OBFUSCATE("Aim Prediction"), &AimPrediction);
+                                GhopToggle(OBFUSCATE("Aim Humanize"), &AimHumanize);
+                                GhopToggle(OBFUSCATE("Risk Auto-Cooldown"), &RiskCooldown);
                                 ImGui::SameLine();
                                 ImGui::ColorEdit4(OBFUSCATE("###Aimlinexolor"), (float *)&Settings::ESP::Color::Aimline, ImGuiColorEditFlags_NoLabel | ImGuiColorEditFlags_NoInputs);
                                 ImGui::SameLine();
@@ -1795,6 +1860,12 @@ ImGui::EndChild();
                             if (Aimtab == 1)
                             {
                                 GhopToggle(OBFUSCATE("Fire Macro"), &AutoFire, 2);
+                                GhopToggle(OBFUSCATE("Burst Limiter"), &AutoFireBurst);
+                                if (AutoFireBurst)
+                                {
+                                    ImGui::SliderInt(OBFUSCATE("Burst Rounds"), &AutoFireBurstRounds, 4, 16);
+                                    ImGui::SliderFloat(OBFUSCATE("Burst Pause (s)"), &AutoFireBurstPause, 0.05f, 0.30f, "%.2f");
+                                }
                             }
 
                             if (Aimtab == 2)
@@ -1863,6 +1934,11 @@ ImGui::EndChild();
                             GhopToggle(OBFUSCATE("Universal Holo Camo"), &HoloCamo, 1);
                             GhopToggle(OBFUSCATE("Smart Loot"), &SmartLoot, 2);
                             GhopToggle(OBFUSCATE("Sticky / Homing Grenade"), &GrenadeAim, 2);
+                            GhopToggle(OBFUSCATE("God View"), &GodView, 1);
+                            GhopToggle(OBFUSCATE("Black Sky"), &BlackSky, 1);
+                            GhopToggle(OBFUSCATE("Auto Speed Flash"), &AutoSpeedFlash, 1);
+                            GhopToggle(OBFUSCATE("Weapon Safe Profile"), &WeaponSafeProfile);
+                            GhopToggle(OBFUSCATE("Safe Status HUD"), &SafeStatusHUD);
                         }
                         ImGui::EndChild();
 
@@ -2932,6 +3008,26 @@ static float g_origRecoilKick = 0.f, g_origRecoilKickADS = 0.f, g_origAnimKick =
 static float g_origAccVRecoil = 1.f, g_origAccHRecoil = 1.f, g_origAccRecovery = 1.f;
 static float g_origGameDevFactor = 0.f, g_origGameDevAccuracy = 0.f, g_origAccDevFactor = 1.f;
 static float g_origCustomTimeDilation = 1.0f;
+// Fix #49: movement fields (ECoronaClientData__MaxAcceleration=18, GravityZ=3)
+static USTCharacterMovementComponent *g_guardWalkComp = nullptr;
+static UCharacterMovementComponent *g_guardCharMove = nullptr;
+static float g_origMaxWalkSpeed = 480.f, g_origMaxWalkSpeedCrouched = 300.f;
+static float g_origMaxAccel = 2048.f, g_origWalkCurveScale = 1.f;
+static float g_origGravityScale = 1.0f;
+static float g_origSwitchWeaponSpeedScale = 1.0f; // ECoronaClientData__SwitchWeaponSpeedScale=8
+// Fix #51/#52: stock values for FastParachute server-tolerance fields and ServerFixStucks capsule heights
+struct FParaStock {
+    float Fall, AccelFall, MaxFreeFall, AccelFwd, MaxFwdExtra,
+          OpenAccelFall, OpenMaxFreeFall, OpenAccelFwd, OpenMaxFwd,
+          OpenMaxFwdExtra, AllowMaxDistSq, MaxZAllow;
+};
+static UCharacterParachuteComponent *g_guardParachute = nullptr;
+static FParaStock g_paraStock{};
+static float g_origStandHalfHeight = 0.f, g_origCrouchHalfHeight = 0.f;
+// Fix #50: true only during the firing window, else stock weapon fields are live
+static bool g_weaponWindowActive = false;
+// Fix #58: true when InstantHit/FastShoot are auto-suppressed on precision weapons
+static std::atomic<bool> g_weaponSafeSuppressed{false};
 static std::atomic<double> g_SpeedSyncCooldownUntil{0.0};
 
 // Runs on UE4 GameThread from ProcessEventModule (ReceiveDrawHUD) so UObjects cannot be GC'd mid-tick
@@ -2939,6 +3035,11 @@ void RunMemoryFeatures()
 {
     if (!CheckAccess || CheckAccess2 != 1)
         return;
+
+    // Fix #57: 10s auto-cooldown after a server ClientAdjustPosition correction
+    // suspends risky mutations (all have clean restore branches) and resumes safely.
+    const bool riskCooling = RiskCooldown &&
+        (GhopOverlay::GetMonotonicSeconds() < g_SpeedSyncCooldownUntil.load(std::memory_order_relaxed));
 
     if (isObjectInvalid(g_PlayerController) || isObjectInvalid(g_PlayerCharacter) ||
         !g_PlayerController->IsA(ASTExtraPlayerController::StaticClass()) ||
@@ -3392,6 +3493,8 @@ void RunMemoryFeatures()
     static bool s_scopeAimFovWasOn = false;
     static bool s_instantHitWasOn = false;
 
+    g_weaponWindowActive = false; // Fix #50: recomputed each frame from live fire state
+    g_weaponSafeSuppressed.store(false, std::memory_order_relaxed);
     auto WeaponManagerComponent = g_PlayerCharacter->WeaponManagerComponent;
     if (Tools::IsPtrValid(WeaponManagerComponent))
     {
@@ -3465,10 +3568,31 @@ void RunMemoryFeatures()
                         g_origGameDevAccuracy = s_origGameDevAccuracy;
                         g_origAccDevFactor = s_origAccDevFactor;
                     }
+                    // Fix #50: firing-window gating for ECoronaClientData weapon fields.
+                    // bIsPressingFireBtn is locally predicted (opens BEFORE first shot);
+                    // bIsWeaponFiring is server-replicated (covers continuous fire);
+                    // 90ms tail covers fire-rate timers and bullet spawn. Outside this
+                    // window, stock values are live so native Corona sampling (which
+                    // reads live fields via UFuzzyObject::GetFloatValueByName outside
+                    // ProcessEvent) also sees clean client data. No feature is disabled.
+                    static double s_lastWeaponWindowSec = -1000.0;
+                    double nowWeaponSec = GhopOverlay::GetMonotonicSeconds();
+                    bool fireInput = (!isObjectInvalid(g_PlayerController) && g_PlayerController->bIsPressingFireBtn);
+                    bool netFiring = g_PlayerCharacter->bIsWeaponFiring;
+                    if (fireInput || netFiring) s_lastWeaponWindowSec = nowWeaponSec;
+                    bool weaponWindow = !riskCooling && (fireInput || netFiring || (nowWeaponSec - s_lastWeaponWindowSec) < 0.09);
+                    g_weaponWindowActive = weaponWindow;
+                    // Fix #58: Per-Weapon Safe Profile — slow-fire precision weapons
+                    // (stock ShootInterval >= 0.60s: bolt/sniper/DMR) have strict
+                    // BulletFireSpeed/ShootInterval verification, so auto-suppress
+                    // InstantHit & FastShoot on them while keeping NoRecoil/NoSpread.
+                    bool allowAggressive = !WeaponSafeProfile || s_origShootInterval < 0.60f;
+                    g_weaponSafeSuppressed.store((InstantHit || FastShoot) && !allowAggressive, std::memory_order_relaxed);
+
                     // Do not mutate ShootWeaponEntityComp->BulletTrackDistanceFix (triggers server "Stop Session, reason:7").
                     // FixFakeDamage is safely enforced via VerifyConfig + pre-shot LineOfSightTo validation.
 
-                    if (NoRecoil)
+                    if (NoRecoil && weaponWindow)
                     {
                         s_noRecoilWasOn = true;
                         ShootWeaponEntityComp->VehicleWeaponDeviationAngle = 0.0f;
@@ -3504,7 +3628,7 @@ void RunMemoryFeatures()
                         ShootWeaponEntityComp->AccessoriesHRecoilFactor = s_origAccHRecoil;
                         ShootWeaponEntityComp->AccessoriesRecoveryFactor = s_origAccRecovery;
                         ShootWeaponEntityComp->RecoilInfo = s_origRecoilInfo;
-                        if (!NoSpread)
+                        if (!(NoSpread && weaponWindow))
                         {
                             ShootWeaponEntityComp->VehicleWeaponDeviationAngle = s_origVehDevAngle;
                             ShootWeaponEntityComp->AccessoriesDeviationFactor = s_origAccDevFactor;
@@ -3515,7 +3639,7 @@ void RunMemoryFeatures()
                         }
                     }
 
-                    if (NoSpread)
+                    if (NoSpread && weaponWindow)
                     {
                         s_noSpreadWasOn = true;
                         ShootWeaponEntityComp->GameDeviationFactor = 0.0f;
@@ -3536,7 +3660,7 @@ void RunMemoryFeatures()
                         s_noSpreadWasOn = false;
                         ShootWeaponEntityComp->GameDeviationFactor = s_origGameDevFactor;
                         ShootWeaponEntityComp->DeviationInfo = s_origDevInfo;
-                        if (!NoRecoil)
+                        if (!(NoRecoil && weaponWindow))
                         {
                             ShootWeaponEntityComp->GameDeviationAccuracy = s_origGameDevAccuracy;
                             ShootWeaponEntityComp->AccessoriesDeviationFactor = s_origAccDevFactor;
@@ -3562,7 +3686,7 @@ void RunMemoryFeatures()
                         ShootWeaponEntityComp->CrossHairBurstIncreaseSpeed = s_origCrossBurstIncSpeed;
                     }
 
-                    if (FastShoot)
+                    if (FastShoot && weaponWindow && allowAggressive)
                     {
                         s_fastShootWasOn = true;
                         float factor = 1.0f - (float)FastShootValue / 105.0f;
@@ -3599,7 +3723,7 @@ void RunMemoryFeatures()
                         ShootWeaponEntityComp->WeaponAimFOV = s_origWeaponAimFov;
                     }
 
-                    if (InstantHit)
+                    if (InstantHit && weaponWindow && allowAggressive)
                     {
                         s_instantHitWasOn = true;
                         ShootWeaponEntityComp->LaunchGravityScale = 0.0f;
@@ -3791,10 +3915,17 @@ void RunMemoryFeatures()
         }
     }
 
+    // Fix #53 (SDK-verified): server-sanctioned Auto Vehicle Recovery.
+    // Old version called local K2_SetActorLocationAndRotation(+95cm Z) and hard-zeroed
+    // physics velocity -> client/server vehicle divergence and server position/velocity
+    // validation risk. Now we invoke the game's own ServerResetToPosition RPC with the
+    // EXACT current location, upright rotation (yaw preserved) and bResetVelocity=false,
+    // so the server validates and applies the recovery itself. No local teleport, no
+    // local velocity/angular-velocity manipulation, strict flip-only + cooldown gate.
     if (AutoVehicleRecovery)
     {
         static ASTExtraVehicleBase *s_lastVeh = nullptr;
-        static double s_stuckSinceSec = 0.0;
+        static double s_flipSinceSec = 0.0;
         static double s_lastRecoverSec = 0.0;
         ASTExtraVehicleBase *CurrentVehicle = g_PlayerCharacter->CurrentVehicle;
         if (!isObjectInvalid(CurrentVehicle))
@@ -3802,7 +3933,7 @@ void RunMemoryFeatures()
             if (CurrentVehicle != s_lastVeh)
             {
                 s_lastVeh = CurrentVehicle;
-                s_stuckSinceSec = 0.0;
+                s_flipSinceSec = 0.0;
             }
             auto normDeg = [](float a) {
                 while (a > 180.f) a -= 360.f;
@@ -3813,66 +3944,38 @@ void RunMemoryFeatures()
             float roll = normDeg(rot.Roll);
             float pitch = normDeg(rot.Pitch);
             FVector vel = CurrentVehicle->GetVelocity();
-            float speedSq = vel.X * vel.X + vel.Y * vel.Y + vel.Z * vel.Z;
             bool extremeFlip = (fabsf(roll) > 72.0f || fabsf(pitch) > 72.0f) && fabsf(vel.Z) < 120.0f;
-            bool tiltedStuck = CurrentVehicle->bIsEngineStarted &&
-                               (fabsf(roll) > 42.0f || fabsf(pitch) > 42.0f) &&
-                               speedSq < (35.0f * 35.0f);
             double nowVehSec = GhopOverlay::GetMonotonicSeconds();
-            if (extremeFlip || tiltedStuck)
+            if (extremeFlip)
             {
-                if (s_stuckSinceSec <= 0.0)
-                    s_stuckSinceSec = nowVehSec;
-                double waitThresh = extremeFlip ? 0.75 : 1.25;
-                if ((nowVehSec - s_stuckSinceSec) >= waitThresh && (nowVehSec - s_lastRecoverSec) >= 1.5)
+                if (s_flipSinceSec <= 0.0)
+                    s_flipSinceSec = nowVehSec;
+                if ((nowVehSec - s_flipSinceSec) >= 1.2 && (nowVehSec - s_lastRecoverSec) >= 4.0)
                 {
-                    FVector loc = CurrentVehicle->K2_GetActorLocation();
-                    loc.Z += 95.0f;
-                    FRotator uprightRot{};
-                    uprightRot.Pitch = 0.0f;
-                    uprightRot.Yaw = rot.Yaw;
-                    uprightRot.Roll = 0.0f;
-                    FHitResult hit{};
-                    CurrentVehicle->K2_SetActorLocationAndRotation(loc, uprightRot, false, true, &hit);
-                    UPrimitiveComponent *VehComp = !isObjectInvalid(CurrentVehicle->Mesh)
-                        ? static_cast<UPrimitiveComponent *>(CurrentVehicle->Mesh)
-                        : static_cast<UPrimitiveComponent *>(CurrentVehicle->K2_GetRootComponent());
-                    if (Tools::IsPtrValid(VehComp))
+                    static UFunction *resetFn = UObject::FindObject<UFunction>(
+                        "Function ShadowTrackerExtra.STExtraVehicleBase.ServerResetToPosition");
+                    if (resetFn)
                     {
-                        VehComp->SetAllPhysicsAngularVelocity({0.0f, 0.0f, 0.0f}, false);
-                        VehComp->SetAllPhysicsLinearVelocity({0.0f, 0.0f, 0.0f}, false);
+                        ASTExtraVehicleBase_ServerResetToPosition_Params params{};
+                        params.NewLocation = CurrentVehicle->K2_GetActorLocation(); // no +95cm teleport
+                        params.NewRotation = FRotator{0.0f, rot.Yaw, 0.0f};
+                        params.bResetVelocity = false;
+                        CurrentVehicle->ProcessEvent(resetFn, &params);
+                        s_lastRecoverSec = nowVehSec;
+                        s_flipSinceSec = 0.0;
+                        GhopDebug::log(1, "AutoVehicleRecovery: server reset requested (roll=%.1f pitch=%.1f)", roll, pitch);
                     }
-                    s_lastRecoverSec = nowVehSec;
-                    s_stuckSinceSec = 0.0;
-                    GhopDebug::log(1, "AutoVehicleRecovery: righted vehicle (roll=%.1f pitch=%.1f)", roll, pitch);
                 }
             }
             else
             {
-                s_stuckSinceSec = 0.0;
-                // Drive-By Stabilizer: dampen roll/pitch wobble while driving or firing from vehicle seats
-                if (speedSq > (90.0f * 90.0f) || g_PlayerCharacter->bIsGunADS || g_PlayerCharacter->bIsWeaponFiring)
-                {
-                    if (fabsf(roll) > 9.0f || fabsf(pitch) > 11.0f)
-                    {
-                        UPrimitiveComponent *VehComp = !isObjectInvalid(CurrentVehicle->Mesh)
-                            ? static_cast<UPrimitiveComponent *>(CurrentVehicle->Mesh)
-                            : static_cast<UPrimitiveComponent *>(CurrentVehicle->K2_GetRootComponent());
-                        if (Tools::IsPtrValid(VehComp))
-                        {
-                            FVector angVel = VehComp->GetPhysicsAngularVelocity(FName());
-                            angVel.X *= 0.62f;
-                            angVel.Y *= 0.62f;
-                            VehComp->SetAllPhysicsAngularVelocity(angVel, false);
-                        }
-                    }
-                }
+                s_flipSinceSec = 0.0;
             }
         }
         else
         {
             s_lastVeh = nullptr;
-            s_stuckSinceSec = 0.0;
+            s_flipSinceSec = 0.0;
         }
     }
 
@@ -4432,7 +4535,15 @@ void RunMemoryFeatures()
 
     static bool s_flyPlayerWasOn = false;
     UCharacterMovementComponent *CharMove = g_PlayerCharacter->CharacterMovement;
-    if (FlyPlayer)
+    static bool s_gravityOrigCaptured = false;
+    if (Tools::IsPtrValid(CharMove)) {
+        g_guardCharMove = CharMove;
+        if (!s_gravityOrigCaptured) {
+            g_origGravityScale = CharMove->GravityScale;
+            s_gravityOrigCaptured = true;
+        }
+    }
+    if (FlyPlayer && !riskCooling)
     {
         if (Tools::IsPtrValid(CharMove))
         {
@@ -4447,11 +4558,26 @@ void RunMemoryFeatures()
             CharMove->GravityScale = 1.0f;
     }
 
-    if (FastParachute)
+    // Fix #51: stock capture + clean restore for FastParachute (incl. server-distance tolerance fields)
+    static bool s_fastParaWasOn = false;
+    static bool s_paraStockCaptured = false;
+    if (FastParachute && !riskCooling)
     {
         UCharacterParachuteComponent *ParachuteComponent = g_PlayerCharacter->ParachuteComponent;
         if (Tools::IsPtrValid(ParachuteComponent))
         {
+            if (!s_paraStockCaptured)
+            {
+                s_paraStockCaptured = true;
+                g_guardParachute = ParachuteComponent;
+                g_paraStock = { ParachuteComponent->CurrentFallSpeed, ParachuteComponent->FreeFall_AcceFall,
+                    ParachuteComponent->FreeFall_MaxFreeFallSpeed, ParachuteComponent->FreeFall_AcceForward,
+                    ParachuteComponent->FreeFall_MaxForwardExtraFallSpeed, ParachuteComponent->Opened_AcceFall,
+                    ParachuteComponent->Opened_MaxFreeFallSpeed, ParachuteComponent->Opened_AcceForward,
+                    ParachuteComponent->Opened_MaxForwardSpeed, ParachuteComponent->Opened_MaxForwardExtraFallSpeed,
+                    ParachuteComponent->AllowMaxDiatanceSqAtServer, ParachuteComponent->MaxZAllowDistance };
+            }
+            s_fastParaWasOn = true;
             ParachuteComponent->CurrentFallSpeed = 8300;
             ParachuteComponent->FreeFall_AcceFall = 25000;
             ParachuteComponent->FreeFall_MaxFreeFallSpeed = 25000;
@@ -4464,6 +4590,26 @@ void RunMemoryFeatures()
             ParachuteComponent->Opened_MaxForwardExtraFallSpeed = 5000;
             ParachuteComponent->AllowMaxDiatanceSqAtServer = 40000;
             ParachuteComponent->MaxZAllowDistance = 40000;
+        }
+    }
+    else if (s_fastParaWasOn)
+    {
+        s_fastParaWasOn = false;
+        UCharacterParachuteComponent *ParachuteComponent = g_guardParachute;
+        if (Tools::IsPtrValid(ParachuteComponent) && !isObjectInvalid(ParachuteComponent))
+        {
+            ParachuteComponent->CurrentFallSpeed = g_paraStock.Fall;
+            ParachuteComponent->FreeFall_AcceFall = g_paraStock.AccelFall;
+            ParachuteComponent->FreeFall_MaxFreeFallSpeed = g_paraStock.MaxFreeFall;
+            ParachuteComponent->FreeFall_AcceForward = g_paraStock.AccelFwd;
+            ParachuteComponent->FreeFall_MaxForwardExtraFallSpeed = g_paraStock.MaxFwdExtra;
+            ParachuteComponent->Opened_AcceFall = g_paraStock.OpenAccelFall;
+            ParachuteComponent->Opened_MaxFreeFallSpeed = g_paraStock.OpenMaxFreeFall;
+            ParachuteComponent->Opened_AcceForward = g_paraStock.OpenAccelFwd;
+            ParachuteComponent->Opened_MaxForwardSpeed = g_paraStock.OpenMaxFwd;
+            ParachuteComponent->Opened_MaxForwardExtraFallSpeed = g_paraStock.OpenMaxFwdExtra;
+            ParachuteComponent->AllowMaxDiatanceSqAtServer = g_paraStock.AllowMaxDistSq;
+            ParachuteComponent->MaxZAllowDistance = g_paraStock.MaxZAllow;
         }
     }
 
@@ -4656,14 +4802,22 @@ void RunMemoryFeatures()
     static bool s_noGrassWasOn = false;
     static bool s_noFogWasOn = false;
     static bool s_noSmokeWasOn = false;
-    if (NoGrass || NoFog || NoSmoke || s_noGrassWasOn || s_noFogWasOn || s_noSmokeWasOn)
+    static bool s_blackSkyWasOn = false;
+    if (NoGrass || NoFog || NoSmoke || BlackSky ||
+        s_noGrassWasOn || s_noFogWasOn || s_noSmokeWasOn || s_blackSkyWasOn)
     {
         long long worldScanInterval = NoSmoke ? 180 : 500;
         if (nowMs - s_lastSlowScanMs >= worldScanInterval ||
             (NoSmoke != s_noSmokeWasOn) || (NoGrass != s_noGrassWasOn) || (NoFog != s_noFogWasOn))
         {
             s_lastSlowScanMs = nowMs;
+            s_noGrassWasOn = NoGrass;
+            s_noFogWasOn = NoFog;
+            s_noSmokeWasOn = NoSmoke;
+            s_blackSkyWasOn = BlackSky;
             const auto &Actors = GetFrameActors();
+            UClass *skyCls = (BlackSky || s_blackSkyWasOn) ? ASkyAtmosphere::StaticClass() : nullptr;
+            UClass *cloudCls = (BlackSky || s_blackSkyWasOn) ? AVolumetricCloud::StaticClass() : nullptr;
             UClass *landscapeCls = (NoGrass || s_noGrassWasOn) ? ALandscapeProxy::StaticClass() : nullptr;
             UClass *fogCls = (NoFog || s_noFogWasOn) ? AExponentialHeightFog::StaticClass() : nullptr;
             UClass *smokeRangeCls = (NoSmoke || s_noSmokeWasOn) ? AASTExtraSmokeRangeActor::StaticClass() : nullptr;
@@ -4674,6 +4828,19 @@ void RunMemoryFeatures()
             {
                 if (isObjectInvalid(Actor))
                     continue;
+                // Fix #54: BlackSky — local render visibility only on AInfo sky/cloud components
+                if (skyCls && Actor->IsA(skyCls))
+                {
+                    auto Sky = (ASkyAtmosphere *)Actor;
+                    if (Tools::IsPtrValid(Sky->SkyAtmosphereComponent) && !isObjectInvalid(Sky->SkyAtmosphereComponent))
+                        Sky->SkyAtmosphereComponent->SetVisibility(!BlackSky, false);
+                }
+                if (cloudCls && Actor->IsA(cloudCls))
+                {
+                    auto Cloud = (AVolumetricCloud *)Actor;
+                    if (Tools::IsPtrValid(Cloud->VolumetricCloudComponent) && !isObjectInvalid(Cloud->VolumetricCloudComponent))
+                        Cloud->VolumetricCloudComponent->SetVisibility(!BlackSky, false);
+                }
                 if (landscapeCls && Actor->IsA(landscapeCls))
                 {
                     ((ALandscapeProxy *)Actor)->bHasLandscapeGrass = !NoGrass;
@@ -4709,6 +4876,36 @@ void RunMemoryFeatures()
             s_noFogWasOn = NoFog;
             s_noSmokeWasOn = NoSmoke;
         }
+    }
+
+    // Fix #54: GodView — visual camera/mesh offset with stock restore (no Net/server fields)
+    static bool s_godViewWasOn = false;
+    static bool s_godViewOrigCaptured = false;
+    static FVector s_origGodMeshLoc{0.f, 0.f, 0.f}, s_origGodArmLoc{0.f, 0.f, 0.f};
+    if (GodView)
+    {
+        USceneComponent *MeshContainer = g_PlayerCharacter->MeshContainer;
+        UCustomSpringArmComponent *SpringArmComp = g_PlayerCharacter->SpringArmComp;
+        if (Tools::IsPtrValid(MeshContainer) && Tools::IsPtrValid(SpringArmComp))
+        {
+            if (!s_godViewOrigCaptured)
+            {
+                s_origGodMeshLoc = MeshContainer->RelativeLocation;
+                s_origGodArmLoc = SpringArmComp->RelativeLocation;
+                s_godViewOrigCaptured = true;
+            }
+            s_godViewWasOn = true;
+            MeshContainer->RelativeLocation = s_origGodMeshLoc + FVector{0.f, 0.f, 65.f};
+            SpringArmComp->RelativeLocation = s_origGodArmLoc + FVector{0.f, 0.f, 35.f};
+        }
+    }
+    else if (s_godViewWasOn)
+    {
+        s_godViewWasOn = false;
+        USceneComponent *MeshContainer = g_PlayerCharacter->MeshContainer;
+        UCustomSpringArmComponent *SpringArmComp = g_PlayerCharacter->SpringArmComp;
+        if (Tools::IsPtrValid(MeshContainer)) MeshContainer->RelativeLocation = s_origGodMeshLoc;
+        if (Tools::IsPtrValid(SpringArmComp)) SpringArmComp->RelativeLocation = s_origGodArmLoc;
     }
 
     static bool s_godWasOn = false;
@@ -4849,10 +5046,26 @@ void RunMemoryFeatures()
             SpinMeshContainer->RelativeRotation = s_origMeshRot;
     }
 
-    if (ServerFixStucks)
+    // Fix #52: stock capture + clean restore for ServerFixStucks capsule heights
+    static bool s_stuckFixWasOn = false;
+    static bool s_stuckStockCaptured = false;
+    if (ServerFixStucks && !riskCooling)
     {
+        if (!s_stuckStockCaptured)
+        {
+            s_stuckStockCaptured = true;
+            g_origStandHalfHeight = g_PlayerCharacter->StandHalfHeight;
+            g_origCrouchHalfHeight = g_PlayerCharacter->CrouchHalfHeight;
+        }
+        s_stuckFixWasOn = true;
         g_PlayerCharacter->StandHalfHeight = 98.0f;
         g_PlayerCharacter->CrouchHalfHeight = 80.0f;
+    }
+    else if (s_stuckFixWasOn)
+    {
+        s_stuckFixWasOn = false;
+        g_PlayerCharacter->StandHalfHeight = g_origStandHalfHeight;
+        g_PlayerCharacter->CrouchHalfHeight = g_origCrouchHalfHeight;
     }
 
     static bool s_peekGodWasOn = false;
@@ -4886,7 +5099,7 @@ void RunMemoryFeatures()
     }
 
     static bool s_fastSwitchWasOn = false;
-    if (FastSwich)
+    if (FastSwich && !riskCooling)
     {
         s_fastSwitchWasOn = true;
         g_PlayerCharacter->SwitchWeaponSpeedScale = 200;
@@ -4951,11 +5164,17 @@ void RunMemoryFeatures()
         s_origMaxDecideDelta = STCharMove->MaxDecideClientTimeSpeedDeltaTime;
         s_origTimeSpeedCheck = STCharMove->bUseTimeSpeedAntiCheatCheck;
         s_origAdjustWithSpeed = STCharMove->bAdjustAllowablePositionWithSpeed;
+        // Fix #49: mirror stock movement values for CoronaFeatureGuard
+        g_guardWalkComp = STCharMove;
+        g_origWalkCurveScale = s_origWalkCurveScale;
+        g_origMaxWalkSpeed = s_origMaxWalkSpeed;
+        g_origMaxWalkSpeedCrouched = s_origMaxWalkSpeedCrouched;
+        g_origMaxAccel = s_origMaxAccel;
     }
 
     if (Tools::IsPtrValid(STCharMove) && s_lastWalkComp == STCharMove)
     {
-        if ((FastRun || FlashV1) && !inVehicle)
+        if ((FastRun || FlashV1 || AutoSpeedFlash) && !inVehicle)
         {
             s_speedGuardWasOn = true;
             STCharMove->bUseTimeSpeedAntiCheatCheck = 0;
@@ -5065,8 +5284,16 @@ void RunMemoryFeatures()
                 s_origFrameCaptured = true;
             }
             float flashVal = std::max(0.020f, std::min(0.140f, FlashV1Value));
+            // Fix #54: AutoSpeedFlash — adapt flash cadence to horizontal speed,
+            // capped at 0.042f so it stays inside the safe low-anomaly band.
+            if (AutoSpeedFlash)
+            {
+                FVector fVel = g_PlayerCharacter->GetVelocity();
+                float hSpeed = sqrtf(fVel.X * fVel.X + fVel.Y * fVel.Y);
+                flashVal = std::max(0.020f, std::min(0.042f, 0.020f + hSpeed / 12000.0f));
+            }
             bool flashPulseOn = (flashVal <= 0.042f) || (fmod(nowSpeed, 0.220) < 0.165);
-            if (FlashV1 && safeMoveWindow && flashPulseOn)
+            if ((FlashV1 || AutoSpeedFlash) && safeMoveWindow && !riskCooling && flashPulseOn)
             {
                 s_flashV1WasOn = true;
                 worldSettings->MaxUndilatedFrameTime = std::max(s_origMaxUndilated, flashVal + 0.01f);
@@ -5084,7 +5311,7 @@ void RunMemoryFeatures()
     }
 
     static bool s_slowWasOn = false;
-    if (SlowMotion)
+    if (SlowMotion && !riskCooling)
     {
         s_slowWasOn = true;
         ManuelSlow = (SlowMode == 1) ? isCrouch : true;
@@ -5137,11 +5364,16 @@ void *(*oProcessEvent)(UObject *pObj, UFunction *pFunc, void *pArgs);
 struct CoronaFeatureGuard {
     AWorldSettings *ws = nullptr;
     float savedMinUndilated = 0.0f, savedDilation = 1.0f;
-    bool wsApplied = false, dilationApplied = false, weaponApplied = false;
+    bool wsApplied = false, dilationApplied = false, weaponApplied = false, moveApplied = false,
+         gravApplied = false, switchApplied = false, paraApplied = false, stuckApplied = false;
     // saved weapon fields
     float sBulletSpeed, sShootInterval, sLaunchGrav, sMaxDamage, sRecoilKick, sRecoilADS,
           sAnimKick, sAccV, sAccH, sAccRec, sGameDevF, sGameDevA, sAccDev;
     UCurveFloat *sSpeedCurve = nullptr;
+    // saved movement fields
+    float sWalkCurve, sMaxWalk, sMaxWalkCrouch, sMaxAccel, sGravityScale = 1.0f, sSwitchSpeed = 1.0f;
+    FParaStock sPara{};
+    float sStand = 0.f, sCrouch = 0.f;
 
     CoronaFeatureGuard(bool coronaFn) {
         if (!coronaFn) return;
@@ -5160,7 +5392,7 @@ struct CoronaFeatureGuard {
             dilationApplied = true;
         }
         UShootWeaponEntity *wp = g_guardWeapon;
-        if (!isObjectInvalid(wp) && (InstantHit || FastShoot || NoRecoil || NoSpread)) {
+        if (!isObjectInvalid(wp) && g_weaponWindowActive) {
             sBulletSpeed = wp->BulletFireSpeed; wp->BulletFireSpeed = g_origBulletFireSpeed;
             sShootInterval = wp->ShootInterval; wp->ShootInterval = g_origShootInterval;
             sLaunchGrav = wp->LaunchGravityScale; wp->LaunchGravityScale = g_origLaunchGravityScale;
@@ -5176,6 +5408,57 @@ struct CoronaFeatureGuard {
             sGameDevA = wp->GameDeviationAccuracy; wp->GameDeviationAccuracy = g_origGameDevAccuracy;
             sAccDev = wp->AccessoriesDeviationFactor; wp->AccessoriesDeviationFactor = g_origAccDevFactor;
             weaponApplied = true;
+        }
+        USTCharacterMovementComponent *walk = g_guardWalkComp;
+        if (!isObjectInvalid(walk) && FastRun) {
+            sWalkCurve = walk->WalkSpeedCurveScale; walk->WalkSpeedCurveScale = g_origWalkCurveScale;
+            sMaxWalk = walk->MaxWalkSpeed; walk->MaxWalkSpeed = g_origMaxWalkSpeed;
+            sMaxWalkCrouch = walk->MaxWalkSpeedCrouched; walk->MaxWalkSpeedCrouched = g_origMaxWalkSpeedCrouched;
+            sMaxAccel = walk->MaxAcceleration; walk->MaxAcceleration = g_origMaxAccel;
+            moveApplied = true;
+        }
+        UCharacterMovementComponent *cm = g_guardCharMove;
+        if (!isObjectInvalid(cm) && FlyPlayer) {
+            sGravityScale = cm->GravityScale; cm->GravityScale = g_origGravityScale;
+            gravApplied = true;
+        }
+        if (!isObjectInvalid(g_PlayerCharacter) && FastSwich) {
+            static bool s_switchOrigCaptured = false;
+            if (!s_switchOrigCaptured) {
+                g_origSwitchWeaponSpeedScale = (g_PlayerCharacter->SwitchWeaponSpeedScale > 0.f && g_PlayerCharacter->SwitchWeaponSpeedScale < 20.f)
+                    ? g_PlayerCharacter->SwitchWeaponSpeedScale : 1.0f;
+                s_switchOrigCaptured = true;
+            }
+            sSwitchSpeed = g_PlayerCharacter->SwitchWeaponSpeedScale;
+            g_PlayerCharacter->SwitchWeaponSpeedScale = g_origSwitchWeaponSpeedScale;
+            switchApplied = true;
+        }
+        UCharacterParachuteComponent *para = g_guardParachute;
+        if (!isObjectInvalid(para) && FastParachute) {
+            sPara = { para->CurrentFallSpeed, para->FreeFall_AcceFall, para->FreeFall_MaxFreeFallSpeed,
+                para->FreeFall_AcceForward, para->FreeFall_MaxForwardExtraFallSpeed, para->Opened_AcceFall,
+                para->Opened_MaxFreeFallSpeed, para->Opened_AcceForward, para->Opened_MaxForwardSpeed,
+                para->Opened_MaxForwardExtraFallSpeed, para->AllowMaxDiatanceSqAtServer, para->MaxZAllowDistance };
+            para->CurrentFallSpeed = g_paraStock.Fall;
+            para->FreeFall_AcceFall = g_paraStock.AccelFall;
+            para->FreeFall_MaxFreeFallSpeed = g_paraStock.MaxFreeFall;
+            para->FreeFall_AcceForward = g_paraStock.AccelFwd;
+            para->FreeFall_MaxForwardExtraFallSpeed = g_paraStock.MaxFwdExtra;
+            para->Opened_AcceFall = g_paraStock.OpenAccelFall;
+            para->Opened_MaxFreeFallSpeed = g_paraStock.OpenMaxFreeFall;
+            para->Opened_AcceForward = g_paraStock.OpenAccelFwd;
+            para->Opened_MaxForwardSpeed = g_paraStock.OpenMaxFwd;
+            para->Opened_MaxForwardExtraFallSpeed = g_paraStock.OpenMaxFwdExtra;
+            para->AllowMaxDiatanceSqAtServer = g_paraStock.AllowMaxDistSq;
+            para->MaxZAllowDistance = g_paraStock.MaxZAllow;
+            paraApplied = true;
+        }
+        if (!isObjectInvalid(g_PlayerCharacter) && ServerFixStucks) {
+            sStand = g_PlayerCharacter->StandHalfHeight;
+            sCrouch = g_PlayerCharacter->CrouchHalfHeight;
+            g_PlayerCharacter->StandHalfHeight = g_origStandHalfHeight;
+            g_PlayerCharacter->CrouchHalfHeight = g_origCrouchHalfHeight;
+            stuckApplied = true;
         }
         static long long s_lastGuardLogMs = 0;
         long long nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -5202,8 +5485,63 @@ struct CoronaFeatureGuard {
             wp->GameDeviationFactor = sGameDevF; wp->GameDeviationAccuracy = sGameDevA;
             wp->AccessoriesDeviationFactor = sAccDev;
         }
+        USTCharacterMovementComponent *walk = g_guardWalkComp;
+        if (moveApplied && !isObjectInvalid(walk)) {
+            walk->WalkSpeedCurveScale = sWalkCurve;
+            walk->MaxWalkSpeed = sMaxWalk;
+            walk->MaxWalkSpeedCrouched = sMaxWalkCrouch;
+            walk->MaxAcceleration = sMaxAccel;
+        }
+        UCharacterMovementComponent *cm = g_guardCharMove;
+        if (gravApplied && !isObjectInvalid(cm)) cm->GravityScale = sGravityScale;
+        if (switchApplied && !isObjectInvalid(g_PlayerCharacter))
+            g_PlayerCharacter->SwitchWeaponSpeedScale = sSwitchSpeed;
+        UCharacterParachuteComponent *para = g_guardParachute;
+        if (paraApplied && !isObjectInvalid(para)) {
+            para->CurrentFallSpeed = sPara.Fall;
+            para->FreeFall_AcceFall = sPara.AccelFall;
+            para->FreeFall_MaxFreeFallSpeed = sPara.MaxFreeFall;
+            para->FreeFall_AcceForward = sPara.AccelFwd;
+            para->FreeFall_MaxForwardExtraFallSpeed = sPara.MaxFwdExtra;
+            para->Opened_AcceFall = sPara.OpenAccelFall;
+            para->Opened_MaxFreeFallSpeed = sPara.OpenMaxFreeFall;
+            para->Opened_AcceForward = sPara.OpenAccelFwd;
+            para->Opened_MaxForwardSpeed = sPara.OpenMaxFwd;
+            para->Opened_MaxForwardExtraFallSpeed = sPara.OpenMaxFwdExtra;
+            para->AllowMaxDiatanceSqAtServer = sPara.AllowMaxDistSq;
+            para->MaxZAllowDistance = sPara.MaxZAllow;
+        }
+        if (stuckApplied && !isObjectInvalid(g_PlayerCharacter)) {
+            g_PlayerCharacter->StandHalfHeight = sStand;
+            g_PlayerCharacter->CrouchHalfHeight = sCrouch;
+        }
     }
 };
+
+// Fix #59: draw-only Safe Status HUD — read-only diagnostics, zero field mutation.
+// Shows 10s correction cooldown and per-weapon aggressive-feature suppression.
+static void DrawSafeStatusHUD(int w, int h)
+{
+    if (!SafeStatusHUD) return;
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    if (!dl) return;
+    float cd = RiskCooldown
+        ? (float)(g_SpeedSyncCooldownUntil.load(std::memory_order_relaxed) - GhopOverlay::GetMonotonicSeconds())
+        : 0.0f;
+    float x = 18.0f, y = (float)h * 0.5f - 90.0f;
+    const ImU32 col = IM_COL32(120, 230, 255, 235);
+    dl->AddText(ImVec2(x, y), IM_COL32(255, 210, 90, 255), "SAFE STATUS");
+    char line[160];
+    snprintf(line, sizeof(line), "Cooldown: %s", (cd > 0.f) ? "ACTIVE (risky features paused)" : "clear");
+    dl->AddText(ImVec2(x, y + 18.f), (cd > 0.f) ? IM_COL32(255, 120, 120, 235) : col, line);
+    bool weaponSafe = g_weaponSafeSuppressed.load(std::memory_order_relaxed);
+    snprintf(line, sizeof(line), "Weapon: %s",
+        weaponSafe ? "PRECISION (InstantHit/FastFire auto-OFF)" : "standard");
+    dl->AddText(ImVec2(x, y + 36.f), weaponSafe ? IM_COL32(255, 190, 90, 235) : col, line);
+    snprintf(line, sizeof(line), "Aim: Humanize %s | FakeFix %s | 360 %s",
+        AimHumanize ? "ON" : "OFF", FixFakeDamage ? "ON" : "OFF", BypassFovLimit ? "ON" : "OFF");
+    dl->AddText(ImVec2(x, y + 54.f), col, line);
+}
 
 void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
 {
@@ -5215,7 +5553,9 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
         const char *outNm = (Tools::IsPtrValid(pFunc->OuterPrivate)) ? pFunc->OuterPrivate->NamePrivate.GetName() : "";
         // Fix #49: Corona/TSS client-data sampling must be intercepted whenever ANY
         // feature mutating server-validated ECoronaClientData fields is active.
-        bool featureRiskActive = (InstantHit || FastShoot || SlowMotion || FlashV1 || NoRecoil || NoSpread);
+        bool featureRiskActive = (InstantHit || FastShoot || SlowMotion || FlashV1 || AutoSpeedFlash || NoRecoil ||
+                                  NoSpread || FastRun || FlyPlayer || FastSwich ||
+                                  FastParachute || ServerFixStucks);
         bool coronaFn = featureRiskActive && (
             (fnNm && (strstr(fnNm, "Integrity") != nullptr || strstr(fnNm, "TickEncrypt") != nullptr ||
                       strstr(fnNm, "Corona") != nullptr || strstr(fnNm, "Higgs") != nullptr)) ||
@@ -5384,6 +5724,7 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
             if (origin.X == 0.f && origin.Y == 0.f && origin.Z == 0.f && Tools::IsPtrValid(g_PlayerController->PlayerCameraManager))
                 origin = g_PlayerController->PlayerCameraManager->CameraCache.POV.Location;
 
+            ApplyAimHumanize(origin, TargetAimPosition); // Fix #55
             FVector dir = TargetAimPosition - origin;
             float len = std::sqrt(dir.X * dir.X + dir.Y * dir.Y + dir.Z * dir.Z);
             if (len > 0.001f)
@@ -5406,11 +5747,17 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
         return ret;
     }
 
-    if ((FastRun || FlashV1) &&
+    // Fix #57: Correction Auto-Cooldown — on any server position correction, pause
+    // risky feature mutations for 10s (all have clean restore branches) so the
+    // server sees stock values instead of repeated mismatches.
+    if (RiskCooldown &&
+        (FastRun || FlashV1 || AutoSpeedFlash || InstantHit || FastShoot || SlowMotion || NoRecoil || NoSpread ||
+         FastSwich || FastParachute || ServerFixStucks || FlyPlayer) &&
         (hsFull.find("ClientAdjustPosition") != std::string::npos ||
          hsFull.find("ClientVeryShortAdjustPosition") != std::string::npos))
     {
-        g_SpeedSyncCooldownUntil.store(GhopOverlay::GetMonotonicSeconds() + 0.45, std::memory_order_relaxed);
+        g_SpeedSyncCooldownUntil.store(GhopOverlay::GetMonotonicSeconds() + 10.0, std::memory_order_relaxed);
+        ban_catch("libUE4.so+ProcessEvent", "Correction auto-cooldown 10s (risky features paused)");
     }
 
     if (!isObjectInvalid(g_PlayerCharacter) && !isObjectInvalid(g_PlayerController) && (ShowDamage || XEffect) &&

@@ -25,7 +25,6 @@ bool EnemyWeapon = true;
 bool BulletPosition = false;
 bool Alert360 = true;
 bool GameInfo = false;
-bool WinMessageBox = true;
 bool RedzoneESP = false;
 bool SafezoneESP = false;
 bool CrateBoxESP = false;
@@ -40,30 +39,30 @@ bool PlayerSpectator = true;
 bool BulletTrajectory = true;
 int UpdateTickValue = 100;
 int language = 0;
-int CountStyle = 1;
 int HealthStyle = 0;
-bool onetimes;
 // Aim
 bool AimEnable;
 int AimMode = 0;
-int AimPozMode = 1;
 bool FromCenterAimLine;
-bool AimPrediction;
-int DistanceLimit = 50.f;
+bool AimPrediction = true;
+// Fix #55-#57: server-signature safety features
+bool AimHumanize = true;
+bool AutoFireBurst = true;
+int AutoFireBurstRounds = 8;
+float AutoFireBurstPause = 0.12f;
+bool RiskCooldown = true;
+// Fix #58/#59: per-weapon safe profile + draw-only status HUD
+bool WeaponSafeProfile = true;
+bool SafeStatusHUD = false;
 int AimFovValue;
-bool BulletTrackEnable;
-bool SafeSilentAimEnable;
-bool AimbotEnable;
 bool AimFov;
 bool AutoFire;
 bool AutoFireModules;
 bool VisCheck;
-bool AimDistance;
 bool BypassFovLimit;
 bool FixFakeDamage;
 bool IgnoreKnocked;
 bool IgnoreBot;
-bool SilentAimFix;
 bool MethodAimLine = false;
 bool TargetTrainingDummies = true;
 // Aim Value
@@ -77,7 +76,6 @@ int AutoHealThreshold = 45;
 bool AutoSilentGodViewFake;
 bool AutoSilentGodView;
 // Memory
-bool MagicBullet;
 bool InstantHit;
 bool FastParachute;
 bool XEffect;
@@ -85,10 +83,7 @@ bool AutoSpeedFlash;
 bool RgbXEffect;
 bool RgbCross;
 bool ShowDamage;
-bool PlayerFlash;
-bool LongJump;
 bool PeekGod;
-bool FlashCamel;
 bool IpadView = false;
 bool FastSwich;
 bool FastRun = false;
@@ -115,28 +110,21 @@ bool FastScope;
 bool ScopeFov;
 bool NoSpread;
 bool SpinPlayer;
-bool TeleportBool;
 bool ServerFixStucks;
 bool SlowMotion;
 bool ManuelSlow;
-int TeleportValue;
 
 // Memory Value
 bool HeadRandom = true;
 bool BodyRandom = true;
-bool XEffectSpin;
 bool HoloCamo = false;
 bool SmartLoot = false;
 bool GrenadeAim = false;
 bool Unlock120FPS = false;
-bool RGBCrosshair;
 float XEffectSpeed = 1.f;
 float testfuckencolor[4] = {1.0f, 0.0f, 0.0f, 1.0f};
 float testfuckencolor2[4] = {1.0f, 1.0f, 1.0f, 1.0f};
 float testfuckencolor3[4] = {1.0f, 1.0f, 1.0f, 1.0f};
-float HeadColorsDamage[4] = {1.0f, 0.0f, 0.0f, 1.0f};
-float BodyColorsDamage[4] = {1.0f, 1.0f, 1.0f, 1.0f};
-int MagicValue = 50;
 float SlowMotionValue = 0.450f;
 int SlowMode = 0;
 int InstantHitValue = 3000;
@@ -155,14 +143,7 @@ int SpinPlayerValue = 25;
 int FlyCarValue = 1500;
 int FlyCarMode = 0;
 float FlyPlayerValue = -0.500f;
-int DanceValue;
-int DancerValue;
 float PlayerSizeValue = 1.000f;
-bool recoil_compensation;
-float recoil_compensation_value = 0.850f;
-float baseFireSpeed = 0.098f;
-float CalcFireSpeed = 1.00;
-float BaseCalc;
 float IsSilentVisibleValueZ = 0;
 float IsSilentVisibleValueY = 0;
 float IsSilentVisibleValueX = 0;
@@ -175,11 +156,9 @@ struct sPatches
 sPatches Patches;
 
 // Settings
-bool ClearLog;
 bool MyKill;
 
 // Bypass
-bool IslandBypass = true;
 
 // Panel / Login toggle: 0 = Off (direct access), 1 = On (show key login screen)
 #define ENABLE_PANEL_LOGIN 0
@@ -195,7 +174,6 @@ bool CheckAccess = true;
 int CheckAccess2 = 1;
 #endif
 bool HideKey;
-bool CheckAccess3;
 
 // Menu
 bool ShowMenu;
@@ -203,11 +181,9 @@ int screenWidth = -1, glWidth, screenHeight = -1, glHeight;
 float density = -1;
 bool DrawMenu = true;
 static char savegey[64];
-bool bValid = false;
 bool initImGui = false;
 bool opened;
 bool ColorActive;
-bool HideRecoild = false;
 int tab = 1;
 int ESPtab = 0;
 int Maintab = 0;
@@ -223,7 +199,6 @@ static bool FirstGame;
 ImU32 WarnColor;
 ImU32 Alert360Color;
 ImVec4 GameInfoCircleColor;
-float countcolor;
 bool TextBorder = true;
 bool UnloadNotification = false;
 bool LoadNotification = false;
@@ -241,12 +216,6 @@ struct sGod {
 };
 sGod God {0};
 
-bool godview = false;
-bool godview1 = false;
-bool godview2 = false;
-bool godview3 = false;
-bool godview4 = false;
-bool godview5 = false;
 
 
 namespace Settings
