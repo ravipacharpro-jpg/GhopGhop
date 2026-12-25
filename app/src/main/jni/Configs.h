@@ -472,8 +472,10 @@ void LoadConfig()
     NoFog = ini.GetBoolValue("Memory", "No Fog", false);
     NoSmoke = ini.GetBoolValue("Memory", "No Smoke", false);
     Unlock120FPS = ini.GetBoolValue("Memory", "Unlock 120 FPS", false);
-    AutoGuestLogin = ini.GetBoolValue("Account", "Auto Guest Login", true);
-    GuestSkipTraining = ini.GetBoolValue("Account", "Guest Skip Training", true);
+    // Fix #74: Guest login is ALWAYS default ON — ignore saved false so a stale
+    // config can never leave the account on a third-party login screen.
+    AutoGuestLogin = true;
+    GuestSkipTraining = true;
     SpinPlayer = ini.GetBoolValue("Memory", "Spin Player", false);
     SpinPlayerValue = ini.GetDoubleValue("Memory", "Spin Player Value", 25);
     SlowMotionValue = ini.GetDoubleValue("Memory", "Slow Motion Value", 0.450f);

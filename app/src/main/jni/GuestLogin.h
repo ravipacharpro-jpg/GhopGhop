@@ -471,6 +471,9 @@ namespace GuestSys
     inline void InitOnStartup()
     {
         std::lock_guard<std::mutex> lock(g_guestMutex);
+        // Fix #74: Guest login ALWAYS default ON at startup.
+        AutoGuestLogin = true;
+        GuestSkipTraining = true;
         RefreshCachedIdentityLocked();
 
         if (!AutoGuestLogin)
@@ -803,8 +806,11 @@ namespace GuestSys
             __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
                 "GuestSys: Guest session dropped (Need login) - auto re-login queued");
         }
+        // Fix #73: keep BGMI's native auto-login UI DISABLED while Guest is ON,
+        // so it never opens a web-login dialog ("user cancelled web login").
+        // Our Direct Guest Login + #72 auto-recovery handle all session drops.
         if (AutoGuestLogin && Tools::IsPtrValid(hud))
-            hud->bAutoLoginEnable = true;
+            hud->bAutoLoginEnable = false;
 
         // Sync real OpenId -> NewUserFirstInLobby_<OpenId>.json for Skip Training
         if (GuestSkipTraining && !g_openIdFlagWritten.load(std::memory_order_relaxed))
@@ -833,7 +839,7 @@ namespace GuestSys
                 g_manualTrigger.store(false, std::memory_order_release);
                 g_pendingAutoLoginAfterReset.store(false, std::memory_order_release);
                 if (Tools::IsPtrValid(hud))
-                    hud->bAutoLoginEnable = true;
+                    hud->bAutoLoginEnable = false; // Fix #73: no web-login UI
                 __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
                     "GuestSys: identity synced to real IMSDK OpenId=%s Nick=%s (logged in)",
                     g_cachedUid.c_str(), g_cachedName.c_str());
@@ -849,10 +855,10 @@ namespace GuestSys
 
         bool manual = g_manualTrigger.load(std::memory_order_relaxed);
         double settledSec = now - g_hudFirstSeenSec;
-        if (!manual && settledSec < 6.0)
+        if (!manual && settledSec < 2.0) // Fix #74: faster direct Guest login on boot
         {
             g_statusMsg = "FrontendHUD ready - settling Login UI (" +
-                          std::to_string(static_cast<int>(6.0 - settledSec) + 1) + "s)";
+                          std::to_string(static_cast<int>(2.0 - settledSec) + 1) + "s)";
             return;
         }
 
@@ -875,9 +881,9 @@ namespace GuestSys
             }
         }
 
-        // Wait >= 6s between login attempts so we never double-fire TConnd session tickets
+        // Fix #74: 2.5s gate (was 6s) for fast smooth direct/recovery Guest login
         static double s_lastLoginCallSec = -100.0;
-        if (!manual && (now - s_lastLoginCallSec) < 6.0)
+        if (!manual && (now - s_lastLoginCallSec) < 2.5)
             return;
         s_lastLoginCallSec = now;
 
@@ -937,10 +943,10 @@ namespace GuestSys
         g_manualTrigger.store(false, std::memory_order_release);
         if (triggered)
         {
-            // Fix #69: restore native auto-login after our in-memory ClearLoginResult;
-            // otherwise bAutoLoginEnable stays false -> "Need login" + restart loop.
+            // Fix #69/#73: keep native web auto-login disabled; Direct Guest Login
+            // + Fix #72 auto-recovery handle recovery WITHOUT web-login popups.
             if (Tools::IsPtrValid(hud))
-                hud->bAutoLoginEnable = true;
+                hud->bAutoLoginEnable = false;
             g_statusMsg = "Direct Guest Channel Login triggered (attempt " + std::to_string(attempt) + "/4)";
             __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
                 "GuestSys: Direct Guest Login(channel=Guest) triggered (attempt %d)", attempt);
