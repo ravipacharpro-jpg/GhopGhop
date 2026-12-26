@@ -718,6 +718,26 @@ namespace GuestSys
 
         SDK::UIMSDKHelper *imsdk = GetImsdkSafe();
 
+        // Fix #90 (live-log verified): first process boot with a cached IMSDK
+        // OpenId from a previous run reuses the stale innerToken/ticket ->
+        // TConnd session "data conflict" / +0x13B6/7 termination on restart
+        // (while a brand-new guest account works). Clear ONLY the local login
+        // result once per process (no LogoutWith) so Direct Guest Login requests
+        // a FRESH ticket for the same guest OpenId.
+        static bool s_freshProcessSessionChecked = false;
+        if (!s_freshProcessSessionChecked)
+        {
+            s_freshProcessSessionChecked = true;
+            if (Tools::IsPtrValid(imsdk) && g_cache.fnImsdkGetOpenId &&
+                !GetImsdkOpenIdSafe(imsdk).empty())
+            {
+                PerformInMemoryLogoutLocked(hud, imsdk);
+                g_openIdFlagWritten.store(false, std::memory_order_release);
+                __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
+                    "GuestSys: restart detected - cleared stale IMSDK result for fresh ticket");
+            }
+        }
+
         // Execute queued in-memory logout / token wipe on GameThread
         if (g_pendingInMemoryLogout.exchange(false, std::memory_order_acq_rel))
         {
