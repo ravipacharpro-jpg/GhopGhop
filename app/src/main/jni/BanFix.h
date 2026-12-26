@@ -596,7 +596,7 @@ static void apply_ue4_fix() {
 // GUEST_CLEAN_CLIENT_DATA=1 keeps ONLY essential kill/crash guards and leaves
 // ALL client-data/report/heartbeat paths 100% unmodified (KEEPALIVE).
 // Set to 0 to restore the previous selective-shield set (reversible).
-#define GUEST_CLEAN_CLIENT_DATA 0 // Fix #77: clean mode did not stop reason:7 (pid 29446); restore verified selective shields
+#define GUEST_CLEAN_CLIENT_DATA 1 // Fix #89: login now works; test 10-min no-receive-client-data with 100% unmodified client data (KEEPALIVE)
 
 static void apply_anogs_fix() {
 #if BANFIX_ENABLE_ALL && (BANFIX_ENABLE_ANOGS_KILL || BANFIX_ENABLE_ANOGS_SHIELDS)
