@@ -22,6 +22,7 @@ bool BoxVisibilty = true;
 bool EnemyisAimingAtYou = true;
 bool EnemyAiming = true;
 bool EnemyWeapon = true;
+bool EnemyWeaponIcon = true;
 bool BulletPosition = false;
 bool Alert360 = true;
 bool GameInfo = false;

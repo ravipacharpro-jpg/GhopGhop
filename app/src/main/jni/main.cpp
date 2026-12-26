@@ -1462,6 +1462,7 @@ if (tab == 1)
                 GhopToggle(OBFUSCATE("Enemy Health"), &PlayerHealth);
                 GhopToggle(OBFUSCATE("Enemy Distance"), &PlayerDistance);
                 GhopToggle(OBFUSCATE("Enemy Weapon"), &EnemyWeapon);
+                GhopToggle(OBFUSCATE("Enemy Weapon Icon"), &EnemyWeaponIcon);
                 GhopToggle(OBFUSCATE("Enemy Team"), &PlayerTeamID); 
                 GhopToggle(OBFUSCATE("Enemy ID"), &PlayerID); 
                 GhopToggle(OBFUSCATE("Enemy Box"), &PlayerBox);
@@ -1572,7 +1573,7 @@ if (tab == 1)
                 }
 
                 // Weapon Settings
-                if (EnemyWeapon && ImGui::BeginTabItem(OBFUSCATE("Weapon")))
+                if ((EnemyWeapon || EnemyWeaponIcon) && ImGui::BeginTabItem(OBFUSCATE("Weapon")))
                 {
                     ImGui::Text(OBFUSCATE("Weapon color "));
                     ImGui::SameLine();

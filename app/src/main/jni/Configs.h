@@ -11,6 +11,7 @@ void SaveConfig()
     ini.SetBoolValue("ESP", "Show enemy distance", PlayerDistance);
     ini.SetBoolValue("ESP", "Show enemy name", PlayerName);
     ini.SetBoolValue("ESP", "Show enemy weapon", EnemyWeapon);
+    ini.SetBoolValue("ESP", "Show enemy weapon icon", EnemyWeaponIcon);
     ini.SetBoolValue("ESP", "Show enemy box", PlayerBox);
     ini.SetBoolValue("ESP", "Box Visibilty", BoxVisibilty);
     ini.SetBoolValue("ESP", "Show enemy count", TotalEnemy);
@@ -259,6 +260,7 @@ void LoadConfig()
     PlayerDistance = ini.GetBoolValue("ESP", "Show enemy distance", true);
     PlayerName = ini.GetBoolValue("ESP", "Show enemy name", true);
     EnemyWeapon = ini.GetBoolValue("ESP", "Show enemy weapon", true);
+    EnemyWeaponIcon = ini.GetBoolValue("ESP", "Show enemy weapon icon", true);
     PlayerBox = ini.GetBoolValue("ESP", "Show enemy box", true);
     BoxVisibilty = ini.GetBoolValue("ESP", "Box Visibilty", true);
     TotalEnemy = ini.GetBoolValue("ESP", "Show enemy count", true);
@@ -514,6 +516,7 @@ void UnloadConfig()
     EnemyisAimingAtYou = true;
     EnemyAiming = true;
     EnemyWeapon = true;
+    EnemyWeaponIcon = true;
     BulletPosition = false;
     Alert360 = true;
     GameInfo = false;

@@ -889,29 +889,78 @@ if (CheckAccess && CheckAccess2 == 1)
 							}
 						}
 
-						if (EnemyWeapon)
+						if (EnemyWeapon || EnemyWeaponIcon)
 						{
 							int baseOffsetWp = 24;
 							if (HealthStyle == 1)
 								baseOffsetWp += 10;
 
 							std::string weaponname = "Fist";
-							if (auto WeaponManagerComponent = Player->WeaponManagerComponent)
+							int weaponItemId = 0;
+							bool isActiveHand = true;
+
+							if (auto WeaponManagerComponent = Player->WeaponManagerComponent;
+								Tools::IsPtrValid(WeaponManagerComponent) && !isObjectInvalid((UObject *)WeaponManagerComponent))
 							{
 								auto PropSlot = WeaponManagerComponent->GetCurrentUsingPropSlot();
-								if ((int)PropSlot.GetValue() >= 1 && (int)PropSlot.GetValue() <= 3)
+								ASTExtraWeapon *TargetWeapon = nullptr;
+
+								if (PropSlot.GetValue() == ESurviveWeaponPropSlot::SWPS_None)
 								{
-									if (auto CurrentWeaponReplicated = WeaponManagerComponent->CurrentWeaponReplicated)
+									// Lua AK_GetFirstWeaponInBackpack parity: Primary1 -> Primary2 -> Sub
+									const ESurviveWeaponPropSlot bpSlots[3] = {
+										ESurviveWeaponPropSlot::SWPS_MainShootWeapon1,
+										ESurviveWeaponPropSlot::SWPS_MainShootWeapon2,
+										ESurviveWeaponPropSlot::SWPS_SubShootWeapon
+									};
+									for (int s = 0; s < 3; ++s)
 									{
-										weaponname = CurrentWeaponReplicated->GetWeaponName().ToString();
+										auto *w = WeaponManagerComponent->GetInventoryWeaponByPropSlot(bpSlots[s]);
+										if (!isObjectInvalid(w))
+										{
+											TargetWeapon = w;
+											isActiveHand = false;
+											break;
+										}
+									}
+								}
+								else
+								{
+									auto *w = WeaponManagerComponent->GetInventoryWeaponByPropSlot(PropSlot);
+									if (!isObjectInvalid(w))
+										TargetWeapon = w;
+									else if (!isObjectInvalid(WeaponManagerComponent->CurrentWeaponReplicated))
+										TargetWeapon = WeaponManagerComponent->CurrentWeaponReplicated;
+									isActiveHand = true;
+								}
+
+								if (!isObjectInvalid(TargetWeapon))
+								{
+									FItemDefineID defId = TargetWeapon->GetItemDefineID();
+									weaponItemId = defId.TypeSpecificID;
+									if (TargetWeapon->IsA(ASTExtraShootWeapon::StaticClass()) &&
+										static_cast<ASTExtraShootWeapon *>(TargetWeapon)->IsUsingGrenadeLaunch())
+									{
+										weaponItemId = 202100;
+									}
+									weaponname = TargetWeapon->GetWeaponName().ToString();
+									if (weaponItemId == 202100)
+									{
+										weaponname = "Grenade Launcher";
+									}
+									else if (weaponname.empty() || weaponname == "None")
+									{
+										unsigned int tmpCol = 0;
+										const char *mapped = GetDeadboxItemName(weaponItemId, tmpCol);
+										weaponname = mapped ? mapped : "Weapon";
 									}
 								}
 							}
 
-							ImU32 wpCol;
+							ImU32 wpCol = ImColor(Settings::ESP::Color::EnemyWeapon[0], Settings::ESP::Color::EnemyWeapon[1], Settings::ESP::Color::EnemyWeapon[2], Settings::ESP::Color::EnemyWeapon[3]);
 							const char *wpIcon = ICON_FA_CROSSHAIRS;
-							bool isReload = (playerstatus(Player->CurrentStates) == "RELOADING");
-							if (weaponname == "Fist")
+							bool isReload = isActiveHand && (playerstatus(Player->CurrentStates) == "RELOADING");
+							if (weaponItemId == 0 && weaponname == "Fist")
 							{
 								wpCol = IM_COL32(25, 216, 117, 255);
 								wpIcon = ICON_FA_BOLT;
@@ -921,11 +970,23 @@ if (CheckAccess && CheckAccess2 == 1)
 								wpCol = IM_COL32(240, 175, 55, 255);
 								weaponname += " [RLD]";
 							}
-							else
+							else if (!isActiveHand)
 							{
-								wpCol = ImColor(Settings::ESP::Color::EnemyWeapon[0], Settings::ESP::Color::EnemyWeapon[1], Settings::ESP::Color::EnemyWeapon[2], Settings::ESP::Color::EnemyWeapon[3]);
+								wpCol = IM_COL32(150, 175, 200, 225);
+								weaponname += " [BAG]";
 							}
-							DrawEspPillTag(draw, Screen.X, Screen.Y - baseOffsetWp, wpIcon, weaponname, -1, wpCol, Settings::ESP::Size::EnemyWeapon, false);
+
+							if (EnemyWeaponIcon)
+							{
+								draw->AddWeaponIconTag(Screen.X, Screen.Y - baseOffsetWp, weaponItemId, weaponname, wpCol, Settings::ESP::Size::EnemyWeapon, isActiveHand, EnemyWeapon);
+							}
+							else if (EnemyWeapon)
+							{
+								std::string textOnlyName = isActiveHand ? weaponname : std::string("Fist");
+								ImU32 textOnlyCol = isActiveHand ? wpCol : IM_COL32(25, 216, 117, 255);
+								const char *textOnlyIcon = isActiveHand ? wpIcon : ICON_FA_BOLT;
+								DrawEspPillTag(draw, Screen.X, Screen.Y - baseOffsetWp, textOnlyIcon, textOnlyName, -1, textOnlyCol, Settings::ESP::Size::EnemyWeapon, false);
+							}
 						}
 
 						if (PlayerHealth)

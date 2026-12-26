@@ -63,7 +63,8 @@ struct GhopDrawCmd
         CMD_BADGE_PILL,
         CMD_ESP_PILL_TAG,
         CMD_LOOT_CARD,
-        CMD_GEAR_BADGE
+        CMD_GEAR_BADGE,
+        CMD_WEAPON_ICON_TAG
     };
 
     Type        type = CMD_LINE;
@@ -293,6 +294,21 @@ public:
         c.lootHidden = armorLv;
         cmds.push_back(std::move(c));
         return topY + 17.0f;
+    }
+
+    void AddWeaponIconTag(float x, float y, int weaponId, const std::string &title, ImU32 accentCol, float rawSize, bool isActiveHand, bool showText)
+    {
+        if (title.empty() && !showText && weaponId < 0) return;
+        GhopDrawCmd c;
+        c.type = GhopDrawCmd::CMD_WEAPON_ICON_TAG;
+        c.p1 = ImVec2(x, y);
+        c.i1 = weaponId;
+        c.text = title;
+        c.col = accentCol;
+        c.f1 = rawSize;
+        c.b1 = isActiveHand;
+        c.b2 = showText;
+        cmds.push_back(std::move(c));
     }
 
     void Replay(ImDrawList *dl, ImFont *mainFont, ImFont *espFont, float sx, float sy) const
@@ -542,11 +558,242 @@ public:
                     dl->AddText(fntDefault, fSz, ImVec2(curX, ty), gearColor(c.lootHidden), aBuf);
                     break;
                 }
+                case GhopDrawCmd::CMD_WEAPON_ICON_TAG:
+                {
+                    float fontSize = std::max(11.5f, std::min(17.5f, c.f1)) * sMin;
+                    float iconH = fontSize * 1.15f;
+                    float iconW = iconH * 2.25f;
+                    bool showText = c.b2 && !c.text.empty();
+                    ImVec2 txtSz = showText ? fntDefault->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, c.text.c_str()) : ImVec2(0.0f, 0.0f);
+                    float gap = showText ? (6.5f * sMin) : 0.0f;
+                    float padX = 7.5f * sMin;
+                    float padY = 3.5f * sMin;
+                    float stripeW = 3.0f * sMin;
+                    float pillW = stripeW + padX + iconW + gap + txtSz.x + padX;
+                    float pillH = std::max(iconH, txtSz.y) + padY * 2.0f;
+                    ImVec2 pos = sc(c.p1);
+                    ImVec2 pMin(pos.x - pillW * 0.5f, pos.y - pillH * 0.5f);
+                    ImVec2 pMax(pos.x + pillW * 0.5f, pos.y + pillH * 0.5f);
+
+                    bool activeHand = c.b1;
+                    ImU32 bgCol = activeHand ? IM_COL32(11, 14, 20, 212) : IM_COL32(11, 14, 20, 165);
+                    ImU32 bdCol = activeHand ? IM_COL32(42, 56, 80, 225) : IM_COL32(55, 70, 95, 165);
+                    ImU32 stripeCol = activeHand ? c.col : ((c.col & 0x00FFFFFF) | 0x99000000);
+                    ImU32 iconCol = activeHand ? c.col : IM_COL32(165, 185, 208, 225);
+                    ImU32 textCol = activeHand ? IM_COL32(238, 244, 250, 255) : IM_COL32(175, 190, 210, 215);
+
+                    dl->AddRectFilled(pMin, pMax, bgCol, 6.0f * sMin);
+                    dl->AddRect(pMin, pMax, bdCol, 6.0f * sMin, 0, 1.0f);
+                    dl->AddRectFilled(pMin, ImVec2(pMin.x + stripeW, pMax.y), stripeCol, 3.0f * sMin);
+
+                    float curX = pMin.x + stripeW + padX;
+                    ImVec2 iMin(curX, pos.y - iconH * 0.5f);
+                    ImVec2 iMax(curX + iconW, pos.y + iconH * 0.5f);
+                    DrawWeaponSilhouette(dl, iMin, iMax, c.i1, c.text, iconCol);
+                    curX += iconW + gap;
+
+                    if (showText)
+                    {
+                        dl->AddText(fntDefault, fontSize, ImVec2(curX, pos.y - txtSz.y * 0.5f), textCol, c.text.c_str());
+                    }
+                    break;
+                }
             }
         }
     }
 
 private:
+    static void DrawWeaponSilhouette(ImDrawList *dl, const ImVec2 &bMin, const ImVec2 &bMax, int weaponId, const std::string &label, ImU32 col)
+    {
+        if (!dl) return;
+        float w = bMax.x - bMin.x;
+        float h = bMax.y - bMin.y;
+        if (w <= 2.0f || h <= 2.0f) return;
+
+        auto P = [&](float nx, float ny) -> ImVec2 {
+            return ImVec2(bMin.x + nx * w, bMin.y + ny * h);
+        };
+        auto R = [&](float x0, float y0, float x1, float y1, float rnd = 0.0f) {
+            dl->AddRectFilled(P(x0, y0), P(x1, y1), col, rnd * h);
+        };
+        auto Q = [&](float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3) {
+            dl->AddQuadFilled(P(x0, y0), P(x1, y1), P(x2, y2), P(x3, y3), col);
+        };
+
+        enum WepCat {
+            CAT_FIST = 0, CAT_GL, CAT_DP28, CAT_LMG, CAT_SNIPER,
+            CAT_AK, CAT_BULLPUP, CAT_AR, CAT_UZI, CAT_DRUM_SMG,
+            CAT_SMG, CAT_SHOTGUN, CAT_PISTOL, CAT_CROSSBOW,
+            CAT_PAN, CAT_MELEE, CAT_GRENADE
+        };
+
+        WepCat cat = CAT_AR;
+        if (weaponId == 0)
+            cat = CAT_FIST;
+        else if (weaponId == 202100)
+            cat = CAT_GL;
+        else if (weaponId == 105002)
+            cat = CAT_DP28;
+        else if (weaponId == 105001 || weaponId == 105010)
+            cat = CAT_LMG;
+        else if (weaponId >= 103001 && weaponId <= 103999)
+            cat = CAT_SNIPER;
+        else if (weaponId == 101001 || weaponId == 101008 || weaponId == 101009 || weaponId == 101012 || weaponId == 101013)
+            cat = CAT_AK;
+        else if (weaponId == 101005 || weaponId == 101100)
+            cat = CAT_BULLPUP;
+        else if (weaponId >= 101000 && weaponId <= 101999)
+            cat = CAT_AR;
+        else if (weaponId == 102001 || weaponId == 102007)
+            cat = CAT_UZI;
+        else if (weaponId == 102004 || weaponId == 102005)
+            cat = CAT_DRUM_SMG;
+        else if (weaponId >= 102000 && weaponId <= 102999)
+            cat = CAT_SMG;
+        else if (weaponId >= 104000 && weaponId <= 104999)
+            cat = CAT_SHOTGUN;
+        else if (weaponId >= 106000 && weaponId <= 106999)
+            cat = CAT_PISTOL;
+        else if (weaponId == 107001)
+            cat = CAT_CROSSBOW;
+        else if (weaponId == 108004)
+            cat = CAT_PAN;
+        else if (weaponId >= 108000 && weaponId <= 108999)
+            cat = CAT_MELEE;
+        else if (weaponId >= 602000 && weaponId <= 602999)
+            cat = CAT_GRENADE;
+        else
+        {
+            if (label.find("Fist") != std::string::npos) cat = CAT_FIST;
+            else if (label.find("Pan") != std::string::npos) cat = CAT_PAN;
+            else if (label.find("Kar") != std::string::npos || label.find("AWM") != std::string::npos || label.find("M24") != std::string::npos || label.find("SKS") != std::string::npos || label.find("SLR") != std::string::npos || label.find("Mini") != std::string::npos || label.find("Mk14") != std::string::npos) cat = CAT_SNIPER;
+            else if (label.find("DP") != std::string::npos) cat = CAT_DP28;
+            else if (label.find("M249") != std::string::npos || label.find("MG3") != std::string::npos) cat = CAT_LMG;
+            else if (label.find("AK") != std::string::npos || label.find("M762") != std::string::npos || label.find("ACE") != std::string::npos) cat = CAT_AK;
+            else if (label.find("UZI") != std::string::npos || label.find("Skorpion") != std::string::npos) cat = CAT_UZI;
+            else if (label.find("UMP") != std::string::npos || label.find("Vector") != std::string::npos || label.find("MP5") != std::string::npos || label.find("P90") != std::string::npos) cat = CAT_SMG;
+            else if (label.find("Frag") != std::string::npos || label.find("Smoke") != std::string::npos || label.find("Molotov") != std::string::npos || label.find("Stun") != std::string::npos) cat = CAT_GRENADE;
+        }
+
+        float lw = std::max(1.1f, h * 0.11f);
+        switch (cat)
+        {
+            case CAT_FIST:
+                R(0.32f, 0.24f, 0.68f, 0.64f, 0.20f);
+                R(0.38f, 0.62f, 0.62f, 0.84f, 0.10f);
+                R(0.24f, 0.34f, 0.34f, 0.56f, 0.12f);
+                break;
+            case CAT_GL:
+                R(0.06f, 0.34f, 0.30f, 0.56f, 0.08f);
+                Q(0.06f, 0.36f, 0.28f, 0.34f, 0.28f, 0.66f, 0.08f, 0.68f);
+                R(0.28f, 0.30f, 0.58f, 0.60f, 0.08f);
+                R(0.56f, 0.34f, 0.88f, 0.52f, 0.06f);
+                Q(0.34f, 0.58f, 0.44f, 0.58f, 0.40f, 0.86f, 0.30f, 0.86f);
+                break;
+            case CAT_DP28:
+                R(0.04f, 0.42f, 0.28f, 0.62f, 0.06f);
+                R(0.26f, 0.36f, 0.62f, 0.56f, 0.05f);
+                R(0.30f, 0.20f, 0.56f, 0.34f, 0.18f); // iconic top pan mag
+                R(0.62f, 0.40f, 0.96f, 0.49f, 0.03f);
+                dl->AddLine(P(0.76f, 0.49f), P(0.84f, 0.82f), col, lw);
+                dl->AddLine(P(0.74f, 0.49f), P(0.66f, 0.82f), col, lw);
+                break;
+            case CAT_LMG:
+                R(0.04f, 0.38f, 0.26f, 0.62f, 0.06f);
+                R(0.24f, 0.30f, 0.68f, 0.56f, 0.06f);
+                R(0.68f, 0.36f, 0.96f, 0.48f, 0.03f);
+                R(0.42f, 0.56f, 0.60f, 0.86f, 0.08f); // box ammo drum
+                Q(0.28f, 0.56f, 0.36f, 0.56f, 0.32f, 0.82f, 0.24f, 0.82f);
+                dl->AddLine(P(0.78f, 0.48f), P(0.86f, 0.84f), col, lw);
+                break;
+            case CAT_SNIPER:
+                Q(0.03f, 0.46f, 0.28f, 0.40f, 0.30f, 0.62f, 0.04f, 0.72f);
+                R(0.26f, 0.38f, 0.60f, 0.56f, 0.04f);
+                R(0.60f, 0.40f, 0.97f, 0.47f, 0.02f); // long slender barrel
+                R(0.92f, 0.37f, 0.98f, 0.50f, 0.02f); // muzzle brake
+                R(0.32f, 0.16f, 0.58f, 0.28f, 0.08f); // scope tube
+                R(0.36f, 0.28f, 0.40f, 0.38f);
+                R(0.50f, 0.28f, 0.54f, 0.38f);
+                R(0.40f, 0.56f, 0.50f, 0.74f, 0.03f);
+                break;
+            case CAT_AK:
+                Q(0.04f, 0.42f, 0.24f, 0.38f, 0.24f, 0.58f, 0.05f, 0.68f);
+                R(0.24f, 0.36f, 0.66f, 0.56f, 0.04f);
+                R(0.66f, 0.40f, 0.95f, 0.48f, 0.02f);
+                R(0.84f, 0.31f, 0.88f, 0.41f); // AK front sight
+                Q(0.26f, 0.56f, 0.34f, 0.56f, 0.30f, 0.82f, 0.22f, 0.82f);
+                // curved banana magazine
+                Q(0.45f, 0.56f, 0.54f, 0.56f, 0.58f, 0.74f, 0.49f, 0.74f);
+                Q(0.49f, 0.74f, 0.58f, 0.74f, 0.65f, 0.90f, 0.56f, 0.90f);
+                break;
+            case CAT_BULLPUP:
+                R(0.10f, 0.36f, 0.68f, 0.60f, 0.08f);
+                R(0.26f, 0.20f, 0.54f, 0.32f, 0.05f);
+                R(0.68f, 0.41f, 0.93f, 0.50f, 0.03f);
+                Q(0.16f, 0.60f, 0.26f, 0.60f, 0.28f, 0.88f, 0.18f, 0.88f);
+                Q(0.46f, 0.60f, 0.54f, 0.60f, 0.52f, 0.84f, 0.44f, 0.84f);
+                break;
+            case CAT_AR:
+                R(0.05f, 0.36f, 0.22f, 0.58f, 0.05f);
+                R(0.20f, 0.41f, 0.28f, 0.50f);
+                R(0.26f, 0.32f, 0.68f, 0.55f, 0.05f);
+                R(0.36f, 0.20f, 0.52f, 0.32f, 0.04f); // optic/rail
+                R(0.68f, 0.39f, 0.95f, 0.47f, 0.02f);
+                Q(0.29f, 0.55f, 0.37f, 0.55f, 0.33f, 0.84f, 0.25f, 0.84f);
+                Q(0.46f, 0.55f, 0.54f, 0.55f, 0.58f, 0.84f, 0.50f, 0.84f);
+                break;
+            case CAT_UZI:
+                dl->AddLine(P(0.14f, 0.42f), P(0.32f, 0.42f), col, lw);
+                dl->AddLine(P(0.14f, 0.42f), P(0.14f, 0.60f), col, lw);
+                R(0.30f, 0.30f, 0.68f, 0.54f, 0.06f);
+                R(0.68f, 0.37f, 0.86f, 0.46f, 0.02f);
+                R(0.45f, 0.54f, 0.55f, 0.88f, 0.04f);
+                break;
+            case CAT_DRUM_SMG:
+                Q(0.08f, 0.42f, 0.28f, 0.38f, 0.28f, 0.58f, 0.09f, 0.66f);
+                R(0.28f, 0.34f, 0.66f, 0.54f, 0.06f);
+                R(0.66f, 0.38f, 0.88f, 0.46f, 0.03f);
+                dl->AddCircleFilled(P(0.50f, 0.72f), h * 0.19f, col, 14);
+                break;
+            case CAT_SMG:
+                R(0.12f, 0.36f, 0.26f, 0.54f, 0.04f);
+                R(0.26f, 0.30f, 0.66f, 0.54f, 0.06f);
+                R(0.66f, 0.37f, 0.88f, 0.46f, 0.03f);
+                Q(0.30f, 0.54f, 0.38f, 0.54f, 0.35f, 0.82f, 0.27f, 0.82f);
+                Q(0.48f, 0.54f, 0.56f, 0.54f, 0.54f, 0.86f, 0.46f, 0.86f);
+                break;
+            case CAT_SHOTGUN:
+                Q(0.04f, 0.48f, 0.28f, 0.40f, 0.30f, 0.60f, 0.05f, 0.74f);
+                R(0.28f, 0.38f, 0.92f, 0.49f, 0.03f);
+                R(0.46f, 0.49f, 0.78f, 0.59f, 0.04f); // underbarrel pump
+                break;
+            case CAT_PISTOL:
+                R(0.24f, 0.24f, 0.74f, 0.44f, 0.05f);
+                R(0.32f, 0.44f, 0.56f, 0.52f);
+                Q(0.26f, 0.44f, 0.40f, 0.44f, 0.34f, 0.84f, 0.20f, 0.84f);
+                break;
+            case CAT_CROSSBOW:
+                R(0.10f, 0.42f, 0.84f, 0.54f, 0.04f);
+                dl->AddLine(P(0.68f, 0.14f), P(0.84f, 0.48f), col, lw);
+                dl->AddLine(P(0.68f, 0.82f), P(0.84f, 0.48f), col, lw);
+                dl->AddLine(P(0.68f, 0.14f), P(0.42f, 0.48f), col, std::max(0.8f, lw * 0.7f));
+                dl->AddLine(P(0.68f, 0.82f), P(0.42f, 0.48f), col, std::max(0.8f, lw * 0.7f));
+                break;
+            case CAT_PAN:
+                dl->AddCircleFilled(P(0.62f, 0.50f), h * 0.34f, col, 16);
+                R(0.12f, 0.43f, 0.48f, 0.57f, 0.06f);
+                break;
+            case CAT_MELEE:
+                Q(0.16f, 0.62f, 0.78f, 0.20f, 0.84f, 0.34f, 0.24f, 0.74f);
+                break;
+            case CAT_GRENADE:
+                dl->AddCircleFilled(P(0.50f, 0.58f), h * 0.30f, col, 14);
+                R(0.44f, 0.18f, 0.56f, 0.32f, 0.04f);
+                dl->AddLine(P(0.54f, 0.24f), P(0.66f, 0.38f), col, lw);
+                break;
+        }
+    }
+
     bool   m_hasArc = false;
     ImVec2 m_arcCenter{};
     float  m_arcRadius = 0.0f;
