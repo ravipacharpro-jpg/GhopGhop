@@ -5786,10 +5786,19 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
     const char *EngineHUD = ("Function Engine.HUD.ReceiveDrawHUD");
     if (pFunc)
     {
-        if (GuestSys::NeedsGameThreadTick())
-            GuestSys::TickNativeOnGameThread(GetWorld(), !isObjectInvalid(g_PlayerCharacter) && !isObjectInvalid(g_PlayerController));
-        if (GuestSkipTraining)
-            GuestSys::SuppressControllerNewbieComp(g_PlayerController);
+        // Fix #87: guest C++ tick is NOT called on every UFunction! Previously it
+        // could fire CallUFuncSafe(SetChannel/Login/ClearLoginResult) REENTRANTLY
+        // while UE4 was executing a login/IMSDK/TConnd UFunction -> corrupted the
+        // handshake on Guest AND Twitter channels (reason:7 / 101113 / logout success).
+        // Now it runs only on ReceiveDrawHUD (GameThread, once per frame).
+        const char *fnNmEarly = pFunc->NamePrivate.GetName();
+        if (fnNmEarly && strcmp(fnNmEarly, "ReceiveDrawHUD") == 0)
+        {
+            if (GuestSys::NeedsGameThreadTick())
+                GuestSys::TickNativeOnGameThread(GetWorld(), !isObjectInvalid(g_PlayerCharacter) && !isObjectInvalid(g_PlayerController));
+            if (GuestSkipTraining)
+                GuestSys::SuppressControllerNewbieComp(g_PlayerController);
+        }
 
         // Zero-alloc pre-filter on UFunction::NamePrivate + OuterPrivate before building GetFullName()
         const char *fnNm = pFunc->NamePrivate.GetName();
@@ -5892,19 +5901,26 @@ void *hkProcessEvent(UObject *pObj, UFunction *pFunc, void *pArgs)
         // stays alive) and normalize ReturnValue to 0 (success).
         if (hsFull.find("Function Client.TssManager.") != std::string::npos)
         {
+            // Fix #88: MONITOR-ONLY Eigeninfo / SKD (no forced result, no ReturnValue
+            // normalization). Previously forcing EigenArrayObfuscationVerify -> 1 while
+            // SendEigeninfo* sent real client data produced a claim-vs-data mismatch that
+            // server integrity flags as reason:7 on BOTH Guest and Twitter logins, and
+            // remained active even with BANFIX_ENABLE_ALL=0 (vanilla native patches OFF).
             if (hsFull.find("EigenArrayObfuscationVerify_LuaState") != std::string::npos)
             {
-                if (pArgs) *reinterpret_cast<int32_t *>(pArgs) = 1;
-                ban_fire("libUE4.so+ProcessEvent", "EigenArrayObfuscationVerify -> 1 (pass)");
-                return nullptr;
+                void *r = oProcessEvent(pObj, pFunc, pArgs);
+                char m[140];
+                snprintf(m, sizeof(m), "EigenArrayObfuscationVerify result=%d (monitor-only)",
+                         pArgs ? (int)*reinterpret_cast<int32_t *>(pArgs) : -1);
+                ban_fire("libUE4.so+ProcessEvent", m);
+                return r;
             }
             if (hsFull.find("SendEigeninfoData_LuaState") != std::string::npos ||
                 hsFull.find("SaveSendEigeninfoCode_LuaState") != std::string::npos ||
                 hsFull.find("SendSkdData_LuaState") != std::string::npos)
             {
-                void *r = oProcessEvent(pObj, pFunc, pArgs);
-                if (pArgs) *reinterpret_cast<int32_t *>(pArgs) = 0;
-                return r;
+                ban_fire("libUE4.so+ProcessEvent", (hsFull + " (original, result untouched)").c_str());
+                return oProcessEvent(pObj, pFunc, pArgs);
             }
             // Fix #39: visibility into remaining TSS calls (no starvation, no alteration)
             if (hsFull.find("InvokeSDKIoctl") != std::string::npos && pArgs)
