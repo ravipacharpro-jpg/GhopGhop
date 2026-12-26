@@ -16,6 +16,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#define GUEST_SKIP_TRAINING_HOOKS 0 // Fix #91: A/B off — 2nd-login NewUser flag / NewbieGuide conflict
 // BGMI-only (com.pubg.imobile) 100% Native C++ Offset/SDK Guest Auto-Login + Training Skip + Full Reset
 // Zero Lua VM hooks, zero XLOX scripts/widgets.
 namespace GuestSys
@@ -324,6 +325,9 @@ namespace GuestSys
 
     inline void WriteNewUserFlagFile(const std::string &uidOrOpenId, bool firstLogin)
     {
+#if !GUEST_SKIP_TRAINING_HOOKS
+        return;
+#endif
         std::string cleanId = SanitizeIdForFilename(uidOrOpenId);
         if (cleanId.empty()) return;
 
@@ -597,6 +601,9 @@ namespace GuestSys
     // Native Training Skip hooks inside hkProcessEvent (fast fnNm pre-filter)
     inline bool PreProcessEventSkipTraining(SDK::UObject *pObj, const char *fnNm, const char *outNm, void *pArgs)
     {
+#if !GUEST_SKIP_TRAINING_HOOKS
+        return false;
+#endif
         if (!GuestSkipTraining || !fnNm)
             return false;
 
@@ -643,6 +650,9 @@ namespace GuestSys
 
     inline void PostProcessEventSkipTraining(SDK::UObject *pObj, const char *fnNm, const char *outNm, void *pArgs)
     {
+#if !GUEST_SKIP_TRAINING_HOOKS
+        return;
+#endif
         if (!GuestSkipTraining || !fnNm)
             return;
 
@@ -662,6 +672,9 @@ namespace GuestSys
 
     inline void SuppressControllerNewbieComp(SDK::ASTExtraPlayerController *pc)
     {
+#if !GUEST_SKIP_TRAINING_HOOKS
+        return;
+#endif
         if (!GuestSkipTraining || !Tools::IsPtrValid(pc))
             return;
         SDK::UNewbieGuideComponent *comp = pc->NewbieComponent;
@@ -717,26 +730,6 @@ namespace GuestSys
             g_hudFirstSeenSec = now;
 
         SDK::UIMSDKHelper *imsdk = GetImsdkSafe();
-
-        // Fix #90 (live-log verified): first process boot with a cached IMSDK
-        // OpenId from a previous run reuses the stale innerToken/ticket ->
-        // TConnd session "data conflict" / +0x13B6/7 termination on restart
-        // (while a brand-new guest account works). Clear ONLY the local login
-        // result once per process (no LogoutWith) so Direct Guest Login requests
-        // a FRESH ticket for the same guest OpenId.
-        static bool s_freshProcessSessionChecked = false;
-        if (!s_freshProcessSessionChecked)
-        {
-            s_freshProcessSessionChecked = true;
-            if (Tools::IsPtrValid(imsdk) && g_cache.fnImsdkGetOpenId &&
-                !GetImsdkOpenIdSafe(imsdk).empty())
-            {
-                PerformInMemoryLogoutLocked(hud, imsdk);
-                g_openIdFlagWritten.store(false, std::memory_order_release);
-                __android_log_print(ANDROID_LOG_INFO, "GhopGhop",
-                    "GuestSys: restart detected - cleared stale IMSDK result for fresh ticket");
-            }
-        }
 
         // Execute queued in-memory logout / token wipe on GameThread
         if (g_pendingInMemoryLogout.exchange(false, std::memory_order_acq_rel))
